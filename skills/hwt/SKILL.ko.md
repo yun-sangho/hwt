@@ -77,7 +77,7 @@ hwt mq daemon [--interval S] [--once]  # 터미널에서 직접(macOS 밖에서�
 hwt mq run [--watch] [--interval S] [--timeout S]   # --watch는 CI와 GitHub 큐 상태를 계속 확인한다
 hwt mq run --dry-run          # 항목마다 무엇을 할지만 보여 준다. 아무것도 바꾸지 않는다
 hwt mq ls [--all] / mq next   # 줄 순서, 주인, blocked_by, 체크. next = 내 다음 항목과 그 계획
-hwt mq approve <id>           # 사용자가 승인(waiting_user → queued)
+hwt mq approve <id>           # 사용자가 승인(waiting_user → queued). 승인은 그 변경(patch id)에 대한 것: 리베이스 뒤 같은 변경으로 다시 줄 서면 다시 묻지 않고, 변경이 달라지면 다시 묻는다
 hwt mq edit <id> [--verify C]... [--post-deploy C]...   # 배포 뒤 점검 목록 바꾸기(메인만)
 hwt mq prio <id> <n> / mq drop <id> / mq log <id>   # 순서 바꾸기(클수록 먼저), 빼기, 상태 이력
 hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --force 는 사용자가 덮어쓸 때만

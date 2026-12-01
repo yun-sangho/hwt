@@ -20,7 +20,7 @@ import { readLedger, updateLedger, type Ledger, type Merge, type MergeState, typ
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { notifyMain, ownerOf } from "./session.ts";
-import { die, has, run, sleepMs, stamp, warn, type RunResult } from "./util.ts";
+import { die, has, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
 
@@ -124,7 +124,24 @@ export interface Checks {
   lines: number;
   approval: "auto" | "user";
   approval_why: string[];
+  /** The change's patch id (base...head), when it needs the person's approval: what an approval is for. */
+  patch: string | null;
   ready: boolean;
+}
+
+/** The patch id of base...head: the same for the same change, rebased or not (line numbers and commits aside). */
+export function patchId(main: string, base: string, head: string): string | null {
+  const diff = gitOut(["diff", "--no-color", "--no-ext-diff", `${base}...${head}`], main);
+  if (diff === null) return null;
+  if (diff === "") return "empty";
+  return runOut(["git", "patch-id", "--stable"], { cwd: main, stdin: `${diff}\n` })?.split(/\s/)[0] || null;
+}
+
+/** An approval holds for the change it was given to: an approval of another change (or none) doesn't. */
+export function approvalHolds(m: Pick<Merge, "approved" | "approved_patch">, c: Pick<Checks, "patch">): boolean {
+  if (!m.approved) return false;
+  // Approvals recorded before patch ids, or a patch git couldn't read: as before, the approval stands.
+  return !m.approved_patch || !c.patch || m.approved_patch === c.patch;
 }
 
 export function prInfo(main: string, pr: number): PrInfo | null {
@@ -275,6 +292,7 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
     base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, lines,
     approval: why.length ? "user" : "auto",
     approval_why: why,
+    patch: why.length ? patchId(main, base, head) : null,
     ready: !conflict && dirty !== true && ahead > 0 && (prj === null || (prj.state === "OPEN" && prj.ci === "pass")),
   };
 }
@@ -286,7 +304,7 @@ type QueueStep =
   | { act: "update"; why: string }
   | { act: "wait"; why: string }
   | { act: "blocked"; why: string }
-  | { act: "ask"; why: string }
+  | { act: "ask"; why: string; patch?: string | null }
   | { act: "return"; why: string; rebase?: boolean }
   | { act: "merged_elsewhere" }
   | { act: "drop"; why: string };
@@ -308,7 +326,10 @@ export function plan(
   if (c.conflict || c.pr.mergeable === "CONFLICTING" || c.pr.mergeStateStatus === "DIRTY") {
     return { act: "return", why: `conflicts with ${c.base}: rebase and push`, rebase: true };
   }
-  if (c.approval === "user" && !m.approved) return { act: "ask", why: c.approval_why.join("; ") };
+  if (c.approval === "user" && !approvalHolds(m, c)) {
+    const changed = m.approved ? "changed since it was approved; " : "";
+    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch };
+  }
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
   // Batching merges a PR that is only behind (GitHub says BEHIND when it requires branches up to date).
   if (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !o.batch)) {
@@ -811,7 +832,14 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         return "next";
       case "ask":
         if (x.state !== "waiting_user") {
-          moveItem(x.id, "waiting_user", s.why);
+          moveItem(x.id, "waiting_user", s.why, (y) => {
+            // An approval of another change no longer holds; the person is asked about this one.
+            delete y.approved;
+            delete y.approved_why;
+            delete y.approved_patch;
+            if (s.patch) y.asked_patch = s.patch;
+            else delete y.asked_patch;
+          });
           const owner = ownerOf(readLedger(main), x.branch);
           const checks = checkList(x);
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt mq approve ${x.id}` +

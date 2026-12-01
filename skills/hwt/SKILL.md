@@ -78,7 +78,7 @@ hwt mq daemon [--interval S] [--once]  # in a terminal yourself (also off macOS)
 hwt mq run [--watch] [--interval S] [--timeout S]   # --watch keeps checking CI and GitHub queue status
 hwt mq run --dry-run          # what it would do for each item, changing nothing
 hwt mq ls [--all] / mq next   # place in line, owner, blocked_by, checks; next = your next item and its plan
-hwt mq approve <id>           # the person said yes (waiting_user → queued)
+hwt mq approve <id>           # the person said yes (waiting_user → queued). It holds for that change (its patch id): queued again after a rebase with the same change, no new question; a changed one is asked again
 hwt mq edit <id> [--verify C]... [--post-deploy C]...   # change the post-deploy checks (main only)
 hwt mq prio <id> <n> / mq drop <id> / mq log <id>   # reorder (higher first), take out, history of moves
 hwt mq set <id> <state> [--force]   # manual move; only allowed moves unless --force (the person's override)

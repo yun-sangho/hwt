@@ -132,6 +132,10 @@ export interface Merge {
   history?: MergeEvent[];
   approved?: string;
   approved_why?: string;
+  /** What was approved: the patch id of the PR's change (base...head). A different change asks again. */
+  approved_patch?: string;
+  /** The patch id the person was asked about ([merge approval]); approve records it. */
+  asked_patch?: string;
   [stateStamp: string]: unknown;
 }
 

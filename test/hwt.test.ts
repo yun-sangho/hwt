@@ -1365,6 +1365,60 @@ describe("merge queue runner", () => {
     expect(run().merged).toEqual(["feat/db"]);
   });
 
+  test("an approval holds for the change it approved: re-queued unchanged it stands, changed it asks again", () => {
+    const db = (wt: string, body: string, msg: string) => {
+      sh(["mkdir", "-p", "db"], wt);
+      writeFileSync(join(wt, "db", "s.sql"), body);
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", msg], wt);
+    };
+    const approvals = () => hwt(["inbox"], t1).out.trim().split("\n").filter((x) => x.includes("[merge approval]"));
+    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
+    db(wt, "x\n", "db");
+    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
+    pr(1, "feat/db", "fail");
+    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    run();
+    expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
+    expect(approvals()).toHaveLength(1);
+    const asked = item("feat/db").asked_patch;
+    expect(asked).toBeTruthy();
+    hwt(["mq", "approve", item("feat/db").id], t1);
+    expect(item("feat/db").approved_patch).toBe(asked);
+    // CI fails: returned. The session rewrites its commits (same change) and queues again under a new id.
+    run();
+    expect(item("feat/db").state).toBe("returned");
+    const first = item("feat/db").id;
+    sh(["git", "commit", "-q", "--amend", "-m", "db, reworded"], wt);
+    sh(["git", "push", "-q", "-f", "origin", "feat/db"], wt);
+    checks(1, "pass");
+    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    expect(item("feat/db").id).not.toBe(first);
+    expect(item("feat/db").approved_patch).toBe(asked);
+    // The same change: no new question, it merges.
+    expect(run().merged).toEqual(["feat/db"]);
+    expect(approvals()).toHaveLength(1);
+
+    // Another branch: approved, then its change grows. The approval no longer holds.
+    const w2 = json(hwt(["new", "feat/db2", "--no-space"], t1)).path;
+    db(w2, "y\n", "db2");
+    sh(["git", "push", "-q", "-u", "origin", "feat/db2"], w2);
+    pr(2, "feat/db2", "pending");
+    hwt(["mq", "add", "--pr", "2"], { cwd: w2 });
+    run();
+    hwt(["mq", "approve", item("feat/db2").id], t1);
+    db(w2, "y\nz\n", "db2 more");
+    sh(["git", "push", "-q", "origin", "feat/db2"], w2);
+    checks(2, "pass");
+    expect(run().merged).toEqual([]);
+    expect(item("feat/db2")).toMatchObject({ state: "waiting_user" });
+    expect(item("feat/db2").why).toStartWith("changed since it was approved; ");
+    expect(item("feat/db2").approved).toBeUndefined();
+    expect(approvals()).toHaveLength(3);
+    hwt(["mq", "approve", item("feat/db2").id], t1);
+    expect(run().merged).toEqual(["feat/db2"]);
+  });
+
   test("a failed deploy check: failed, the worktree stays, the log goes back", () => {
     config({ mainSession: true, mergeQueue: { verify: "echo boom; exit 3" } });
     sh(["git", "push", "-q", "origin", "main"]);
