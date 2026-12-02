@@ -1335,11 +1335,30 @@ describe("merge queue runner", () => {
     const again = json(hwt(["mq", "add", "--pr", "3"], { cwd: ledger().worktrees["feat/c"].path }));
     expect(again.place_kept).toBe(true);
     expect(item("feat/c").seq).toBe(seq);
+    // Queuing it again stays in the log: the main heard of feat/c when it first joined the line.
+    expect(fake().sent.filter((m) => m.to === "t1" && m.text.startsWith("[merge request]")).length).toBe(3);
+    expect(hwt(["inbox", "--log"], t1).out).toContain(`[merge request] ${again.merge} feat/c PR #3`);
     // a merged meanwhile, so c is brought up to date first and waits for CI again.
     expect(run().merged).toEqual([]);
     expect(item("feat/c").state).toBe("updating");
     checks(3, "pass");
     expect(run().merged).toEqual(["feat/c"]);
+  });
+
+  test("a merge request reaches the main when the branch first joins the line, and again after its merge is done", () => {
+    const wt = work("feat/once", 1);
+    const told = () => fake().sent.filter((m) => m.to === "t1" && m.text.startsWith("[merge request]")).length;
+    expect(told()).toBe(1);
+    // Queued again while it still waits: log only.
+    expect(hwt(["mq", "add", "--pr", "1"], { cwd: wt }).code).toBe(0);
+    expect(told()).toBe(1);
+    expect(hwt(["inbox", "--log"], t1).out.split("[merge request]").length - 1).toBe(2);
+    // Its merge is done; the same branch queued anew joins the line for the first time.
+    const l = ledger();
+    for (const m of l.merges) if (m.branch === "feat/once" && m.state !== "dropped") m.state = "done";
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    expect(hwt(["mq", "add", "--pr", "1"], { cwd: wt }).code).toBe(0);
+    expect(told()).toBe(2);
   });
 
   test("approval paths and notes wait for the person; approve lets it through", () => {

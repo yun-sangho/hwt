@@ -23,8 +23,9 @@ restarted session picks up where the last one stopped. Writes take a lock and ke
 `ledger.json.bak`; a ledger hwt can't read stops the command rather than being read, and overwritten, as empty.
 
 Mains hear everything as it happens. Decisions (merge approvals, task proposals, unblocked tasks, a working
-session's `hwt tell`) wait for an ack; merge requests, returns and rebase requests are log entries, put in front
-of the main marked "FYI, nothing to do" (and kept in `hwt inbox --log`). The PR, its review and fixes stay in the
+session's `hwt tell`) wait for an ack; returns, rebase requests and a branch's first merge request are log
+entries, put in front of the main marked "FYI, nothing to do" (and kept in `hwt inbox --log`). Re-queuing the same
+branch after a return or failure stays in the log only. The PR, its review and fixes stay in the
 working session.
 
 ## Requirements

@@ -158,6 +158,7 @@ export function cmdMq(args: string[]): void {
       const initialId = shortId("M");
       let id = initialId;
       let kept: number | undefined;
+      let again = false;
       updateLedger(main, (l) => {
         const merges = l.merges ?? [];
         const flying = merges.find((m) => m.branch === b && IN_FLIGHT.includes(m.state));
@@ -168,6 +169,7 @@ export function cmdMq(args: string[]): void {
         // A branch queued again (after a return or failure) keeps its place in line, and replaces the old request.
         const old = merges.filter((m) => m.branch === b && [...WAITING, "returned", "failed"].includes(m.state));
         kept = old.map((m) => m.seq).find((x) => x !== undefined);
+        again = old.length > 0;
         const prev = old[0];
         // The main's criteria come from the worktree (hwt new --verify) or its task; the working session only adds.
         const w = l.worktrees[b];
@@ -196,8 +198,10 @@ export function cmdMq(args: string[]): void {
         const w = readLedger(main).worktrees[b];
         for (const s of herdr.spacesIn(here)) herdr.renameSpace(s, herdr.spaceName(w?.title || basename(here), pr));
       }
-      // A log entry: the runner takes it from the queue; the main hears of it, marked as needing nothing.
-      tell(`${messages(langFor(main)).tags.mergeRequest} ${id} ${b}${pr ? ` PR #${pr}` : ""}${text ? ` — ${text}` : ""}`, { wake: false });
+      // A log entry: the runner takes it from the queue. The main hears of it, marked as needing nothing, only when
+      // the branch first joins the line; queuing it again (after a return, a failure, or while it still waits)
+      // stays in hwt inbox --log. A branch queued after its earlier merge is done joins the line anew.
+      tell(`${messages(langFor(main)).tags.mergeRequest} ${id} ${b}${pr ? ` PR #${pr}` : ""}${text ? ` — ${text}` : ""}`, { wake: false, logOnly: again });
       const queued = (readLedger(main).merges ?? []).find((m) => m.id === id);
       return printJson({
         merge: id, branch: b, state: "queued", place_kept: kept !== undefined,
