@@ -119,6 +119,9 @@ hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interv
 hwt mq approve <id> | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
 ```
 
+An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
+change, a PR is not asked about again; once its change differs, it is.
+
 While a PR waits in GitHub's merge queue, the runner checks the other PRs and sends approval requests.
 It can also submit eligible PRs up to each GitHub queue's reported build limit. The runner waits for
 dependencies declared with `--after` and serializes submissions when `mergeQueue.verify` or

@@ -181,6 +181,10 @@ export function cmdMq(args: string[]): void {
           updates: 0,
           ...(verify?.length ? { verify } : {}),
           ...(post?.length ? { post_deploy: post } : {}),
+          // An approval comes along when it says what it approved: the runner asks again if the change is not that one.
+          ...(prev?.approved && prev.approved_patch
+            ? { approved: prev.approved, approved_why: prev.approved_why ?? "", approved_patch: prev.approved_patch }
+            : {}),
           history: [{ at: stamp(), from: null, to: "queued", by: herdr.myTerminal() || b, why: old.length ? `again (was ${old.map((m) => m.id).join(", ")})` : null }],
         };
         for (const m of old) move(m, "dropped", b, `replaced by ${id}`, true);
@@ -280,9 +284,15 @@ export function cmdMq(args: string[]): void {
       const a = parse(rest, { opts: ["why"] }, "hwt mq approve <id> [--why TEXT]");
       const main = projectRoot();
       const id = a.pos[0] ?? die("usage: hwt mq approve <id> [--why TEXT]");
-      const by = selfId(readLedger(main)) || "user";
+      const l = readLedger(main);
+      const by = selfId(l) || "user";
+      const before = (l.merges ?? []).find((m) => m.id === id) ?? die(`no merge request ${id}`);
+      // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
+      const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
       const item = withItem(main, id, (m) => {
         Object.assign(m, { approved: stamp(), approved_why: a.opt.why ?? "" });
+        if (patch) m.approved_patch = patch;
+        else delete m.approved_patch;
         if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
       });
       // The main goes on with its work: the runner merges, and the result comes to it as a message.
