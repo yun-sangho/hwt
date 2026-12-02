@@ -159,12 +159,32 @@ export function cmdMq(args: string[]): void {
       let id = initialId;
       let kept: number | undefined;
       let again = false;
+      let already: MergeState | undefined;
       updateLedger(main, (l) => {
         const merges = l.merges ?? [];
         const flying = merges.find((m) => m.branch === b && IN_FLIGHT.includes(m.state));
         if (flying) die(`${b} is ${flying.state} (${flying.id}); wait for it`);
         const checking = merges.find((m) => m.branch === b && m.state === "checking");
         if (checking) die(`${b} is deployed and waits for its post-deploy check (${checking.id}): hwt mq release ${checking.id} --result "…" or hwt mq problem ${checking.id} "…" first`);
+        // Still in line: the runner reads the PR's head every pass, so pushed commits need no new request. The
+        // item stays as it is (place, approval, history); only what this call names changes.
+        const inLine = merges.find((m) => m.branch === b && WAITING.includes(m.state));
+        if (inLine) {
+          id = inLine.id;
+          already = inLine.state;
+          if (text) inLine.note = text;
+          if (pr !== null && inLine.pr !== pr) inLine.pr = pr;
+          if (priority !== undefined) inLine.priority = priority;
+          if (a.opt.after) inLine.after = a.opt.after.split(",").filter(Boolean);
+          const post = a.opt["post-deploy"]?.split("\n").map((s) => s.trim()).filter(Boolean);
+          if (post) {
+            if (post.length) inLine.post_deploy = post;
+            else delete inLine.post_deploy;
+          }
+          const w = l.worktrees[b];
+          if (w && inLine.pr) w.pr = inLine.pr;
+          return;
+        }
         for (let suffix = 2; merges.some((m) => m.id === id); suffix++) id = `${initialId}-${suffix}`;
         // A branch queued again (after a return or failure) keeps its place in line, and replaces the old request.
         const old = merges.filter((m) => m.branch === b && [...WAITING, "returned", "failed"].includes(m.state));
@@ -197,6 +217,15 @@ export function cmdMq(args: string[]): void {
       if (pr) {
         const w = readLedger(main).worktrees[b];
         for (const s of herdr.spacesIn(here)) herdr.renameSpace(s, herdr.spaceName(w?.title || basename(here), pr));
+      }
+      if (already) {
+        const queued = (readLedger(main).merges ?? []).find((m) => m.id === id);
+        return printJson({
+          merge: id, branch: b, state: already, already_in_line: true,
+          ...(queued && checkList(queued) ? { after_deploy: checkList(queued) } : {}),
+          note: "already in line: the queue reads the PR's latest pushed commits on every pass; to change it, commit and push (no mq add, no mq drop)",
+          next: "end your turn: don't wait for or poll CI, the merge or the deploy; the queue messages you if there is something to fix",
+        });
       }
       // A log entry: the runner takes it from the queue. The main hears of it, marked as needing nothing, only when
       // the branch first joins the line; queuing it again (after a return, a failure, or while it still waits)

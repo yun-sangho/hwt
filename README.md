@@ -75,7 +75,7 @@ hwt init --main-session     # …and the main-session workflow
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
-| `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
+| `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
@@ -136,6 +136,15 @@ at the head of the line, the next to merge, or as many as a GitHub merge queue b
 after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
 The update is a `[base updated]` record in the working session's own log (`hwt inbox --log` in its worktree),
 not a message: there is nothing to do but `git pull` before committing more.
+
+The runner reads each PR's head on every pass, so a fix pushed while the PR is in line needs nothing else:
+`hwt mq add` again for a branch that is still in line (queued, updating, waiting for the person) keeps the
+request as it is (`already_in_line: true`; only the note and `--post-deploy`, if given, change). Queuing again
+after a return or failure makes a new request that keeps the place in line, as before.
+
+A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
+("uncommitted changes in the worktree; waiting") for `mergeQueue.dirtyGrace` seconds (300) from the first pass
+that saw it, and goes back only if it is still so. It never merges that way.
 
 While a PR waits in GitHub's merge queue, the runner checks the other PRs and sends approval requests.
 It can also submit eligible PRs up to each GitHub queue's reported build limit. The runner waits for
