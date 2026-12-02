@@ -176,6 +176,11 @@ export interface InboxMessage {
    * needs the main's decision.
    */
   wake?: boolean;
+  /**
+   * true: a log entry for the working session of <branch>, not for any main (hwt inbox --log in that worktree).
+   * Nothing is sent to a terminal: it has nothing to do.
+   */
+  worktree?: boolean;
   text: string;
 }
 

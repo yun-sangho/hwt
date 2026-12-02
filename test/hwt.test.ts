@@ -792,17 +792,19 @@ describe("merge queue runner", () => {
     hwt(["mq", "add", "--pr", "2"], { cwd: wt });
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/e")).toMatchObject({ state: "done" });
-    // Behind the base after feat/e: updated first; the person is asked once it is up to date and CI passed.
-    expect(item("feat/db")).toMatchObject({ state: "updating" });
-    checks(2, "pass");
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
+    // Behind the base after feat/e, CI passed on its own head: the person is asked about the change as it is.
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
+    expect(item("feat/db").updates ?? 0).toBe(0);
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
     const ok = json(hwt(["mq", "approve", item("feat/db").id], t1));
     expect(ok).toMatchObject({ branch: "feat/db", state: "queued", results: [{ id: item("feat/db").id, approved: true }] });
     expect(ok.runner).toStartWith("none");
     expect(ok.next).toContain("don't wait");
+    // Its turn: updated once, CI again, merged; the approval holds for the change.
+    hwt(["mq", "daemon", "--once"], { cwd: dir });
+    expect(item("feat/db")).toMatchObject({ state: "updating", updates: 1 });
+    checks(2, "pass");
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/db")).toMatchObject({ state: "done" });
   });
@@ -1304,6 +1306,86 @@ describe("merge queue runner", () => {
     r = run();
     expect(r.merged).toEqual(["feat/a"]);
     expect([originMain("feat-a").code, originMain("feat-b").code]).toEqual([0, 0]);
+  });
+
+  test("only the head of the line is updated; the rest wait for their turn; [base updated] is a record, not a message", () => {
+    work("feat/a", 1);
+    const wb = work("feat/b", 2);
+    const wc = work("feat/c", 3);
+    setFake((s) => s.terminals.push({ address: "t9", name: null, agent: "claude-code", status: "done", state: "live", cwd: wb, labels: {}, parent: null, created_ms: 2 }));
+    let r = run();
+    // a merges; b and c are behind: b, at the head, is updated; c waits for its turn.
+    expect(r.merged).toEqual(["feat/a"]);
+    expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
+    expect(item("feat/c").state).toBe("queued");
+    expect(item("feat/c").updates ?? 0).toBe(0);
+    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch").map((c) => c.arg)).toEqual([{ n: "2" }]);
+    expect(r.waiting.map((x: { branch: string; step: { why?: string } }) => [x.branch, x.step.why]))
+      .toEqual([["feat/b", "CI running"], ["feat/c", "behind; updated when its turn comes"]]);
+    // b's working session isn't woken; the update is in its own log, not the main's.
+    expect(fake().sent.filter((x) => x.to === "t9")).toEqual([]);
+    expect(hwt(["inbox", "--log"], t1).out).not.toContain("[base updated]");
+    const log = hwt(["inbox", "--log"], { cwd: wb });
+    expect(log.code).toBe(0);
+    expect(log.out).toContain("[base updated]");
+    expect(hwt(["inbox", "--log"], { cwd: wc }).out).not.toContain("[base updated]");
+    expect(hwt(["inbox"], { cwd: wb }).code).toBe(1);
+    // Still waiting for b's CI: c is not updated meanwhile.
+    run();
+    expect(item("feat/c").updates ?? 0).toBe(0);
+    checks(2, "pass");
+    r = run();
+    // b merges; now c's turn: one update, then it merges after its CI.
+    expect(r.merged).toEqual(["feat/b"]);
+    expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
+    checks(3, "pass");
+    expect(run().merged).toEqual(["feat/c"]);
+    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch")).toHaveLength(2);
+  });
+
+  test("a change that needs approval is asked about before it is updated; an item waiting for the person doesn't hold the turn", () => {
+    work("feat/a", 1);
+    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
+    mkdirSync(join(wt, "db"), { recursive: true });
+    writeFileSync(join(wt, "db", "s.sql"), "x\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "db"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
+    pr(2, "feat/db");
+    hwt(["mq", "add", "--pr", "2"], { cwd: wt });
+    work("feat/c", 3);
+    run();
+    // a merged; db is behind with CI passed: asked now, not updated. c takes the turn instead.
+    expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
+    expect(item("feat/db").updates ?? 0).toBe(0);
+    expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
+    expect(hwt(["inbox"], t1).out).toContain("[merge approval]");
+    hwt(["mq", "approve", item("feat/db").id], t1);
+    // Approved while c holds the turn: db waits; c merges, then db is updated once and merges, not asked again.
+    let r = run();
+    expect(r.waiting.find((x: { branch: string }) => x.branch === "feat/db").step).toMatchObject({ act: "wait", why: "behind; updated when its turn comes" });
+    checks(3, "pass");
+    r = run();
+    expect(r.merged).toEqual(["feat/c"]);
+    expect(item("feat/db")).toMatchObject({ state: "updating", updates: 1 });
+    checks(2, "pass");
+    expect(run().merged).toEqual(["feat/db"]);
+    expect(ledger().merges.find((m: { branch: string }) => m.branch === "feat/db").history.filter((h: { to: string }) => h.to === "waiting_user")).toHaveLength(1);
+  });
+
+  test("with a GitHub merge queue, as many behind PRs are updated as it builds at once", () => {
+    work("feat/a", 1);
+    work("feat/b", 2);
+    work("feat/c", 3);
+    // The base moves on outside the queue: all three are behind, nothing is in flight.
+    writeFileSync(join(repo, "other"), "o\n");
+    sh(["git", "add", "other"]);
+    sh(["git", "commit", "-qm", "other"]);
+    sh(["git", "push", "-q", "origin", "main"]);
+    setFake((s) => { s.nativeQueues = { main: 2 }; });
+    const r = run();
+    expect([item("feat/a").updates, item("feat/b").updates, item("feat/c").updates]).toEqual([1, 1, 0]);
+    expect(r.waiting.at(-1)).toMatchObject({ branch: "feat/c", step: { act: "wait", why: "behind; updated when its turn comes" } });
   });
 
   test("conflicts and failed CI go back to the worktree's main; a re-add keeps its place", () => {
