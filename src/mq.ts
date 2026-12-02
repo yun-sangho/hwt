@@ -339,17 +339,26 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
  * behind updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
  * asked about as it is (CI passed, no conflict), behind or not: the approval holds for the change (patch id), so
  * an update afterwards doesn't undo it.
+ *
+ * settling: the worktree has been dirty (or has unpushed commits) for less than mergeQueue.dirtyGrace: it waits
+ * instead of going back.
  */
 export function plan(
-  m: Merge, c: Checks, o: { maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; turn?: boolean },
+  m: Merge, c: Checks,
+  o: { maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; turn?: boolean; settling?: boolean },
 ): QueueStep {
   if (o.blockedBy.length) return { act: "blocked", why: `after ${o.blockedBy.join(", ")}` };
   if (m.pr == null) return { act: "return", why: "no PR: open one, then hwt mq add --pr <n>" };
   if (!c.pr) return { act: "wait", why: "can't read the PR (gh)" };
   if (c.pr.state === "MERGED") return { act: "merged_elsewhere" };
   if (c.pr.state === "CLOSED") return { act: "drop", why: "PR closed" };
-  if (c.dirty) return { act: "return", why: "uncommitted changes in the worktree: commit and push them" };
-  if (c.unpushed > 0) return { act: "return", why: `${c.unpushed} commit(s) not pushed: push them` };
+  // Uncommitted or unpushed: the working session is most likely still at it. It waits (o.settling: within
+  // mergeQueue.dirtyGrace), then goes back. Never merged like this: a merge needs a clean, pushed worktree.
+  if (c.dirty || c.unpushed > 0) {
+    const what = c.dirty ? "uncommitted changes in the worktree" : `${c.unpushed} commit(s) not pushed`;
+    if (o.settling) return { act: "wait", why: `${what}; waiting` };
+    return { act: "return", why: c.dirty ? `${what}: commit and push them` : `${what}: push them` };
+  }
   if (c.ahead === 0) return { act: "return", why: `no commits ahead of ${c.base}` };
   if (c.conflict || c.pr.mergeable === "CONFLICTING" || c.pr.mergeStateStatus === "DIRTY") {
     return { act: "return", why: `conflicts with ${c.base}: rebase and push`, rebase: true };
@@ -474,14 +483,28 @@ interface NativeAdmission {
 
 type ScheduledStep = QueueStep | { act: "enqueue"; admission: NativeAdmission };
 
-export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks">> & MergeQueueConfig => ({
+export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks" | "dirtyGrace">> & MergeQueueConfig => ({
   method: "squash",
+  dirtyGrace: 300,
   verifyTimeout: 1800,
   cleanup: true,
   maxUpdates: 3,
   requireChecks: existsSync(join(main, ".github", "workflows")),
   ...mainConfig(main).mergeQueue,
 });
+
+/** Uncommitted changes or unpushed commits in the item's worktree. */
+const unsettled = (c: Checks) => c.dirty === true || c.unpushed > 0;
+
+/**
+ * Whether an unsettled item is still within mergeQueue.dirtyGrace, counted from x.dirty_since (the runner's first
+ * sight of it; a preview that hasn't recorded one counts from now).
+ */
+export function settling(x: Pick<Merge, "dirty_since">, c: Checks, grace: number, now = Date.now()): boolean {
+  if (!unsettled(c)) return false;
+  const since = x.dirty_since ? Date.parse(x.dirty_since) : now;
+  return Number.isFinite(since) && now - since < grace * 1000;
+}
 
 function nativeAdmission(main: string, c: Checks): NativeAdmission | null {
   const pr = c.pr;
@@ -529,7 +552,7 @@ function schedule(
   main: string, x: Merge, c: Checks, l: Ledger, cfg: ReturnType<typeof queueConfig>, pending: PendingMerges, turns: Turns,
 ): ScheduledStep {
   turns.reserved.delete(x.id);
-  const o = { ...cfg, blockedBy: blockedBy(l, x) };
+  const o = { ...cfg, blockedBy: blockedBy(l, x), settling: settling(x, c, cfg.dirtyGrace) };
   let next = plan(x, c, o);
   // Only behind: updated when its turn comes, not while another item ahead of it is on its way to merge.
   if (next.act === "update" && !turnFree(main, c, cfg, turns)) next = plan(x, c, { ...o, turn: false });
@@ -946,6 +969,17 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     for (const x of line) {
       if (x.state === "waiting_user" && !x.approved) continue;
       const c = mqChecks(main, x, readLedger(main));
+      // The grace for an unsettled worktree counts from the first pass that saw it; settled, it starts over.
+      if (unsettled(c) !== !!x.dirty_since) {
+        const since = unsettled(c) ? stamp() : undefined;
+        x.dirty_since = since;
+        updateLedger(main, (l2) => {
+          const y = (l2.merges ?? []).find((z) => z.id === x.id);
+          if (!y) return;
+          if (since) y.dirty_since = since;
+          else delete y.dirty_since;
+        });
+      }
       let s = schedule(main, x, c, readLedger(main), cfg, pending, turns);
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "merge") merges++;

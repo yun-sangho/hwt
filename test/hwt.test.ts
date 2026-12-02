@@ -1232,7 +1232,11 @@ describe("merge queue runner", () => {
     const fixedId = join(dir, "fixed-id.ts");
     writeFileSync(fixedId, "Date.now = () => 1000000; Math.random = () => 0.5;\n");
     const enqueue = () => json(sh([process.execPath, "--preload", fixedId, CLI, "mq", "add", "--pr", "1"], wt)).merge;
+    // Queued again after a return: each time a new request.
+    const giveBack = (id: string) => expect(hwt(["mq", "set", id, "returned"], t1).code).toBe(0);
+    giveBack(item("feat/collision").id);
     const replaced = enqueue();
+    giveBack(replaced);
     const current = enqueue();
     expect(current).not.toBe(replaced);
     expect(json(hwt(["mq", "log", current])).state).toBe("queued");
@@ -1431,7 +1435,12 @@ describe("merge queue runner", () => {
     const wt = work("feat/once", 1);
     const told = () => fake().sent.filter((m) => m.to === "t1" && m.text.startsWith("[merge request]")).length;
     expect(told()).toBe(1);
-    // Queued again while it still waits: log only.
+    // Queued again while it still waits: the same request, nothing new anywhere.
+    expect(json(hwt(["mq", "add", "--pr", "1"], { cwd: wt }))).toMatchObject({ already_in_line: true });
+    expect(told()).toBe(1);
+    expect(hwt(["inbox", "--log"], t1).out.split("[merge request]").length - 1).toBe(1);
+    // Queued again after a return: log only.
+    expect(hwt(["mq", "set", item("feat/once").id, "returned"], t1).code).toBe(0);
     expect(hwt(["mq", "add", "--pr", "1"], { cwd: wt }).code).toBe(0);
     expect(told()).toBe(1);
     expect(hwt(["inbox", "--log"], t1).out.split("[merge request]").length - 1).toBe(2);
@@ -1441,6 +1450,72 @@ describe("merge queue runner", () => {
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     expect(hwt(["mq", "add", "--pr", "1"], { cwd: wt }).code).toBe(0);
     expect(told()).toBe(2);
+  });
+
+  test("a dirty or unpushed worktree waits for mergeQueue.dirtyGrace, then goes back; it never merges so", () => {
+    const wt = work("feat/dirty", 1);
+    writeFileSync(join(wt, "wip"), "w\n");
+    // Within the grace: waits, nothing goes back, nothing merges.
+    let r = run();
+    expect(r.merged).toEqual([]);
+    expect(r.waiting).toMatchObject([{ branch: "feat/dirty", step: { act: "wait", why: "uncommitted changes in the worktree; waiting" } }]);
+    expect(item("feat/dirty")).toMatchObject({ state: "queued" });
+    const since = item("feat/dirty").dirty_since;
+    expect(since).toBeTruthy();
+    expect(run().merged).toEqual([]);
+    expect(item("feat/dirty").dirty_since).toBe(since); // counted from the first sight
+    // Committed but not pushed: still waits.
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "wip"], wt);
+    r = run();
+    expect(r.waiting).toMatchObject([{ step: { act: "wait", why: "1 commit(s) not pushed; waiting" } }]);
+    // Pushed: settled, the clock is gone, it merges.
+    sh(["git", "push", "-q", "origin", "feat/dirty"], wt);
+    setFake((s) => void (s.prs![1]!.head = "feat/dirty"));
+    expect(run().merged).toEqual(["feat/dirty"]);
+    expect(item("feat/dirty").dirty_since).toBeUndefined();
+
+    // Past the grace: back as before.
+    const w2 = work("feat/left", 2);
+    writeFileSync(join(w2, "wip2"), "w\n");
+    run();
+    const l = ledger();
+    for (const m of l.merges) if (m.branch === "feat/left" && m.state === "queued") m.dirty_since = new Date(Date.now() - 301_000).toISOString();
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    run();
+    expect(item("feat/left")).toMatchObject({ state: "returned", why: "uncommitted changes in the worktree: commit and push them" });
+
+    // dirtyGrace 0: back at once.
+    config({ mainSession: true, mergeQueue: { dirtyGrace: 0 } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    const w3 = work("feat/now", 3);
+    writeFileSync(join(w3, "wip3"), "w\n");
+    run();
+    expect(item("feat/now")).toMatchObject({ state: "returned" });
+  });
+
+  test("mq add again while in line keeps the request: pushed commits are read, note and post-deploy change", () => {
+    const wt = work("feat/again", 1);
+    const first = item("feat/again");
+    const told = () => fake().sent.filter((m) => m.to === "t1" && m.text.startsWith("[merge request]")).length;
+    checks(1, "pending");
+    run();
+    // A new commit pushed while it waits: no new request needed, the runner reads the PR's new head.
+    writeFileSync(join(wt, "more"), "m\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "more"], wt);
+    sh(["git", "push", "-q", "origin", "feat/again"], wt);
+    const r = json(hwt(["mq", "add", "--pr", "1", "--post-deploy", "check the login page", "polished"], { cwd: wt }));
+    expect(r).toMatchObject({ merge: first.id, state: "queued", already_in_line: true, after_deploy: "post-deploy: check the login page" });
+    expect(r.note).toContain("commit and push");
+    const merges = ledger().merges.filter((m: { branch: string }) => m.branch === "feat/again");
+    expect(merges).toHaveLength(1);
+    expect(merges[0]).toMatchObject({ id: first.id, seq: first.seq, note: "polished", post_deploy: ["check the login page"] });
+    expect(merges[0].history).toHaveLength(first.history.length);
+    expect(told()).toBe(1);
+    checks(1, "pass");
+    expect(run().merged).toEqual(["feat/again"]);
+    expect(originMain("more").out).toBe("m\n");
   });
 
   test("approval paths and notes wait for the person; approve lets it through", () => {

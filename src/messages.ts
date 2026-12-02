@@ -82,6 +82,8 @@ const en: Messages = {
     `The merge queue does all of that and sends you a message only when you have something to do; when merged, it removes this worktree. ` +
     `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: mq add --post-deploy "…" (repeatable); after the deploy you get [post-deploy check]. ` +
     `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and mq add again, without telling the main; ` +
+    `while the PR is in line, a change is just commit and push: the queue reads the PR's latest commits (no mq add again, no mq drop). ` +
+    `If the person is still polishing it with you on this screen (a held task, or they keep asking for changes), mq add when they say it is done. ` +
     `When its turn comes the queue may merge the base into your PR branch without a message (a [base updated] record in ${self} inbox --log): after mq add, git pull before committing more. ` +
     `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
   taskProposal: (id, title, touches) =>
@@ -148,7 +150,9 @@ const ko: Messages = {
     `mq add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용, 이 워크트리의 기록을 보는 inbox --log 만 된다). ` +
     `그건 머지 큐가 다 하고, 할 일이 생길 때만 이 세션에 메시지가 온다. 머지되면 이 워크트리는 큐가 정리한다. ` +
     `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 mq add --post-deploy "…"(여러 번 가능)로 점검할 것을 덧붙인다. 배포 뒤 [배포 점검] 이 온다. ` +
-    `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 mq add 한다. 차례가 오면 큐가 메시지 없이 베이스를 PR 브랜치에 반영할 수 있다(${self} inbox --log 의 [베이스 반영] 기록). mq add 뒤에 더 커밋하려면 먼저 git pull 한다. ` +
+    `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 mq add 한다. ` +
+    `줄에 있는 동안 고친 것은 commit·push 만 하면 된다(큐가 PR 의 최신 커밋을 읽는다. 다시 mq add·mq drop 하지 않는다). ` +
+    `사용자가 이 화면에서 계속 다듬는 중이면(hold 작업, 계속 수정 요청) 사용자가 됐다고 할 때 mq add 한다. 차례가 오면 큐가 메시지 없이 베이스를 PR 브랜치에 반영할 수 있다(${self} inbox --log 의 [베이스 반영] 기록). mq add 뒤에 더 커밋하려면 먼저 git pull 한다. ` +
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
   taskProposal: (id, title, touches) =>
     `[작업 제안] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — hwt task ls 로 판단해 주세요`,

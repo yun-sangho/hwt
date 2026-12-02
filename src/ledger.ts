@@ -136,6 +136,8 @@ export interface Merge {
   approved_patch?: string;
   /** The patch id the person was asked about ([merge approval]); approve records it. */
   asked_patch?: string;
+  /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
+  dirty_since?: string;
   [stateStamp: string]: unknown;
 }
 

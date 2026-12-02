@@ -44,6 +44,11 @@ export interface MergeQueueConfig {
   gc?: string;
   /** Remove the worktree, its agent and its branches after a verified merge. Default true. */
   cleanup?: boolean;
+  /**
+   * Seconds an item waits while its worktree has uncommitted changes or unpushed commits (the working session is
+   * likely still at it) before it goes back. It never merges like that. 0: back at once. Default 300.
+   */
+  dirtyGrace?: number;
   /** Times the runner brings a PR up to date with its base before returning it. Default 3. */
   maxUpdates?: number;
   /**
