@@ -67,7 +67,7 @@ export function cmdMain(): void {
  * wake: false (hwt's own notes, like a merge request the runner reads from the queue anyway) it is a log entry:
  * it reaches the main marked as needing nothing (no decision, no ack), so the main knows without being asked.
  */
-export function tell(text: string, o: { wake?: boolean } = {}): { id: string; main: string | null; owner: string | null; delivered: boolean; inbox: true } {
+export function tell(text: string, o: { wake?: boolean; logOnly?: boolean } = {}): { id: string; main: string | null; owner: string | null; delivered: boolean; inbox: true } {
   const wake = o.wake ?? true;
   if (!text) die("usage: hwt tell <text>");
   const main = projectRoot();
@@ -92,7 +92,8 @@ export function tell(text: string, o: { wake?: boolean } = {}): { id: string; ma
     });
   }
   const l = readLedger(main);
-  const to = recipients(main, branch, l).filter((t) => t !== me);
+  // logOnly: a log entry the main doesn't need to hear of now (it stays in hwt inbox --log).
+  const to = o.logOnly ? [] : recipients(main, branch, l).filter((t) => t !== me);
   const w = l.worktrees[branch];
   const title = w?.title ?? "";
   const who = w ? (w.kind === "folder" ? branch : basename(w.path)) : samePath(here, main) ? "" : basename(here);
