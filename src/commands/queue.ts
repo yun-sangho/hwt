@@ -121,7 +121,7 @@ const MQ_USAGE = `hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        mq ls [--all] | next | log <id>
        mq run [--watch] [--interval S] [--timeout S] [--dry-run]
        mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-       mq approve <id> [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
+       mq approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
        mq release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
@@ -285,26 +285,46 @@ export function cmdMq(args: string[]): void {
       return printJson({ id: m.id, branch: m.branch, pr: m.pr, state: m.state, history: m.history ?? [] }, true);
     }
     case "approve": {
-      const a = parse(rest, { opts: ["why"] }, "hwt mq approve <id> [--why TEXT]");
+      const usage = "hwt mq approve <id>... | --all-waiting [--why TEXT]";
+      const a = parse(rest, { opts: ["why"], flags: ["all-waiting"] }, usage);
       const main = projectRoot();
-      const id = a.pos[0] ?? die("usage: hwt mq approve <id> [--why TEXT]");
       const l = readLedger(main);
-      const by = selfId(l) || "user";
-      const before = (l.merges ?? []).find((m) => m.id === id) ?? die(`no merge request ${id}`);
-      // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
-      const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
-      const item = withItem(main, id, (m) => {
-        Object.assign(m, { approved: stamp(), approved_why: a.opt.why ?? "" });
-        if (patch) m.approved_patch = patch;
-        else delete m.approved_patch;
-        if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
+      const me = selfId(l);
+      const by = me || "user";
+      // --all-waiting: every item of mine the person was asked about and hasn't answered yet.
+      const ids = a.flag["all-waiting"]
+        ? (l.merges ?? []).filter((m) => m.state === "waiting_user" && !m.approved && owns(me, ownerOf(l, m.branch))).map((m) => m.id)
+        : [...new Set(a.pos)];
+      if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
+      if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string };
+      const results: Result[] = ids.map((id) => {
+        const before = (l.merges ?? []).find((m) => m.id === id);
+        if (!before) return { id, error: `no merge request ${id}` };
+        if (!OPEN.includes(before.state)) return { id, branch: before.branch, state: before.state, error: `not open (${before.state})` };
+        // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
+        const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
+        const item = withItem(main, id, (m) => {
+          Object.assign(m, { approved: stamp(), approved_why: a.opt.why ?? "" });
+          if (patch) m.approved_patch = patch;
+          else delete m.approved_patch;
+          if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
+        });
+        return { id, branch: item.branch, state: item.state, approved: true };
       });
+      // One id as before: an unknown one is an error.
+      if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);
+      const one = ids.length === 1 && results[0]!.approved ? { approved: results[0]!.id, branch: results[0]!.branch, state: results[0]!.state } : {};
       // The main goes on with its work: the runner merges, and the result comes to it as a message.
-      return printJson({
-        approved: id, branch: item.branch, state: item.state,
+      printJson({
+        ...one,
+        results,
+        approved_count: results.filter((r) => r.approved).length,
         runner: liveDaemon() ? "daemon" : "none: run hwt mq run --watch in the background",
         next: "don't wait or poll for the merge; [merged], [deploy failed] or [merge returned] comes to you",
       });
+      if (results.some((r) => r.error)) process.exitCode = 1;
+      return;
     }
     case "release":
     case "problem": {

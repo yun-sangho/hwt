@@ -13,6 +13,11 @@ export interface MergeApproval {
   paths?: string[];
   /** More changed lines than this needs the user's yes. 0 or unset: no limit. */
   maxLines?: number;
+  /**
+   * Globs (Bun.Glob) of files whose lines don't count toward maxLines: tests, snapshots, lockfiles. A glob
+   * without "/" also matches a file's name in any folder ("*.lock"). paths still applies to these files.
+   */
+  ignore?: string[];
 }
 
 /** How `hwt mq run` merges, checks the deploy and cleans up. */

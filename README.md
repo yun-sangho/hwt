@@ -63,7 +63,7 @@ hwt init --main-session     # …and the main-session workflow
   "version": 1,
   "setup": "pnpm install",
   "mainSession": true,
-  "mergeApproval": { "paths": ["db/migrations/**", ".github/workflows/**"], "maxLines": 400 },
+  "mergeApproval": { "paths": ["db/migrations/**", ".github/workflows/**"], "maxLines": 400, "ignore": ["**/*.test.ts", "**/__snapshots__/**", "*.lock", "pnpm-lock.yaml"] },
   "mergeQueue": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc" },
   "agent": "claude",
   "lang": "en"
@@ -74,7 +74,7 @@ hwt init --main-session     # …and the main-session workflow
 | --- | --- |
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
-| `mergeApproval` | Merges touching these globs, or bigger than `maxLines`, need the person's yes. |
+| `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
 | `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. |
 | `agent` | Default agent command for `hwt new`. |
@@ -117,8 +117,14 @@ hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> n
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
 hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-hwt mq approve <id> | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
 ```
+
+The person is asked only once a PR could merge as it is: no conflict, up to date, CI passed. A failing CI
+returns it to its working session without a question, and CI still running waits, so an approval is never
+followed by a return for CI. `mq approve` before the question (approving ahead) works too. Several at once:
+`hwt mq approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
+has one result per item.
 
 An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
 change, a PR is not asked about again; once its change differs, it is.

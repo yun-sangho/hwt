@@ -77,20 +77,23 @@ hwt mq daemon [--interval S] [--once]  # 터미널에서 직접(macOS 밖에서�
 hwt mq run [--watch] [--interval S] [--timeout S]   # --watch는 CI와 GitHub 큐 상태를 계속 확인한다
 hwt mq run --dry-run          # 항목마다 무엇을 할지만 보여 준다. 아무것도 바꾸지 않는다
 hwt mq ls [--all] / mq next   # 줄 순서, 주인, blocked_by, 체크. next = 내 다음 항목과 그 계획
-hwt mq approve <id>           # 사용자가 승인(waiting_user → queued). 승인은 그 변경(patch id)에 대한 것: 리베이스 뒤 같은 변경으로 다시 줄 서면 다시 묻지 않고, 변경이 달라지면 다시 묻는다
+hwt mq approve <id> [<id>...] # 사용자가 승인(waiting_user → queued). 승인은 그 변경(patch id)에 대한 것: 리베이스 뒤 같은 변경으로 다시 줄 서면 다시 묻지 않고, 변경이 달라지면 다시 묻는다
+hwt mq approve --all-waiting  # 내 것 중 승인을 기다리는 것 전부("다 머지해"). 결과 JSON 에 항목별 결과
 hwt mq edit <id> [--verify C]... [--post-deploy C]...   # 배포 뒤 점검 목록 바꾸기(메인만)
 hwt mq prio <id> <n> / mq drop <id> / mq log <id>   # 순서 바꾸기(클수록 먼저), 빼기, 상태 이력
 hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --force 는 사용자가 덮어쓸 때만
 ```
 - 순서: 우선순위, 그다음 들어온 순서. 반려 뒤 다시 넣은 브랜치는 자리를 유지한다. `mq add --after b1,b2` 는 그 브랜치들이 머지될 때까지 기다린다
 - GitHub 큐 대기 중에도 다른 PR의 체크를 확인하고 승인 요청을 보낸다. 조건을 충족한 독립 PR은 대상 큐의 동시 빌드 한도 내에서 제출한다. 진행 중인 PR이 정리된 뒤 직접 머지와 브랜치 갱신을 실행한다. `mergeQueue.verify` 또는 `mergeQueue.gc`를 설정한 레포는 한 건씩 제출한다.
-- 러너는 항목마다 한 단계를 정한다: **merge**(CI 통과, 승인 auto 또는 승인됨) → `gh pr merge --squash`(`mergeQueue.method`) → 배포 확인(`mergeQueue.verify`) → 정리: `hwt rm -D --kill-agents`, 원격 브랜치 삭제, 레포 gc(`mergeQueue.gc`), 메인 체크아웃 fast-forward, 태스크 `done`. **update**(베이스보다 뒤처짐, 충돌 없음) → `gh pr update-branch` 후 CI 를 다시 기다린다(`maxUpdates` 까지, 넘으면 반려). **wait**(CI 실행 중) / **blocked**(`after`). **ask**(mergeApproval 경로·줄 수, 그 브랜치에 대한 `note`, 브랜치 보호) → `waiting_user` + 주인 메인에게 `[머지 승인 요청]`. **return**(충돌, CI 실패, 커밋 안 된 변경, push 안 된 커밋, PR 없음) → `returned` + 작업 세션에 `[리베이스 요청]`/`[머지 반려]`(메인에는 기록 한 줄)
+- 러너는 항목마다 한 단계를 정한다: **merge**(CI 통과, 승인 auto 또는 승인됨) → `gh pr merge --squash`(`mergeQueue.method`) → 배포 확인(`mergeQueue.verify`) → 정리: `hwt rm -D --kill-agents`, 원격 브랜치 삭제, 레포 gc(`mergeQueue.gc`), 메인 체크아웃 fast-forward, 태스크 `done`. **update**(베이스보다 뒤처짐, 충돌 없음) → `gh pr update-branch` 후 CI 를 다시 기다린다(`maxUpdates` 까지, 넘으면 반려). **wait**(CI 실행 중) / **blocked**(`after`). **ask**(mergeApproval 경로·줄 수, 그 브랜치에 대한 `note`, 브랜치 보호. 충돌 없고 최신이고 CI 가 통과한 뒤에만) → `waiting_user` + 주인 메인에게 `[머지 승인 요청]`. **return**(충돌, CI 실패, 커밋 안 된 변경, push 안 된 커밋, PR 없음) → `returned` + 작업 세션에 `[리베이스 요청]`/`[머지 반려]`(메인에는 기록 한 줄)
 - 배포 확인 실패 → `failed`, 워크트리는 남기고 로그를 작업 세션에 보낸다. 같은 워크트리에서 고치고 다시 `mq add`
 - **배포 뒤 점검**: 항목에 `verify`(메인 기준) 또는 `post_deploy`(작업 세션이 `mq add --post-deploy` 로 덧붙인 구현 위험)가 있으면, 배포 확인 통과 뒤 정리하지 않고 `checking` 으로 둔다. 메인 체크아웃 fast-forward 는 먼저 하고, 작업 세션에 `[배포 점검]` 을 보내며, 큐는 다음 건으로 간다. 작업 세션이 운영을 읽기 전용·테스트 계정으로 점검하고 `hwt mq release --result "…"` 하면 다음 회차에 정리되고 메인에 `[머지 완료]`. `hwt mq problem "…"` 이면 `failed`, 워크트리는 남고 메인에 `[배포 후 이상]`: revert 는 사용자와 정하고, 고침은 그 워크트리에서 새 PR. `mergeQueue.checkTimeout`(기본 7200초) 안에 답이 없거나 살아 있는 작업 세션이 없으면 메인에 `[점검 미완료]`(자동 정리 없음). 배포 run 이 모두 skipped 인 커밋(배포된 것 없음)은 점검을 건너뛴다. 둘 다 없으면 지금처럼 바로 정리
 - 승인 요청(`[머지 승인 요청]`)에는 배포 뒤 점검 목록이 같이 온다. 고칠 것이 있으면 그 턴에 `hwt mq edit <id> --verify … --post-deploy …`(목록을 바꾼다)
 - 세션이 독립 메인인 워크트리는 정리 때 지우지 않는다
 - 반려·리베이스 요청·`[베이스 반영]`·배포 로그는 작업 세션이 전부 받아서 스스로 고친다. 반려·리베이스 요청은 메인에 "할 일 없음" 알림 한 줄이 간다(`[베이스 반영]` 은 메인에 가지 않는다)
 - **큐 때문에 막히지 않는다.** `mq approve` 뒤에도, PR 이 줄에 있어도 다른 작업과 사용자 요청을 계속한다. 머지를 대화 앞에서 기다리지 않는다: `mq ls` 반복·`sleep`·`gh pr view` 폴링·포그라운드 `mq run` 금지. 결과는 메시지로 온다: `[머지 완료]`·`[배포 확인 실패]`·`[머지 반려]`·`[머지 승인 요청]`. 그때 사용자에게 알린다. 작업 세션도 같다: `mq add` 뒤 턴을 끝내고, CI·머지·배포를 지켜보지 않는다
+- **`[머지 승인 요청]` 은 CI 통과 뒤 온다**: CI 가 실패하면 묻지 않고 작업 세션에 반려하므로, 승인한 뒤 CI 로 반려되는 일이 없다. 미리 승인(묻기 전에 `mq approve`)도 된다
+- **여러 건은 한 번에 승인한다**: `[머지 승인 요청]` 이 여러 건 쌓여 있으면 사용자에게 함께 보여 주고, 승인한 것들을 `hwt mq approve <id> <id>...` 한 번으로. 사용자가 "다 머지해" 하면 `hwt mq approve --all-waiting`
 - 메인은 깨우는 것에 대응한다: 승인 요청은 사용자에게 묻고, `[선행 완료]` 태스크는 시작한다. 작업 세션의 보고를 믿기 전에 PR·CI·커밋을 직접 확인한다
 - **승인은 메인 대화에서 사용자에게 받는다.** 작업 세션이 전한 머지 승인·허락(`tell` "사용자가 #57 승인")은 승인이 아니다: 여기서 사용자에게 다시 묻고("#57 은 작업 세션에서 승인하셨다고 전달받았어요. 머지할까요?") 여기서 받은 답으로만 `mq approve`·`note` 한다. 머지·삭제·운영에 손대는 다른 결정도 같다
 - hold 중인 워크트리는 정리 때 지우지 않는다(머지는 끝나고, 사용자가 나중에 푼다)
@@ -133,12 +136,12 @@ hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 �
 
 ```json
 { "setup": "pnpm install", "mainSession": true, "maxActive": 4,
-  "mergeApproval": { "paths": ["db/**", ".github/workflows/**", "AGENTS.md"], "maxLines": 400 },
+  "mergeApproval": { "paths": ["db/**", ".github/workflows/**", "AGENTS.md"], "maxLines": 400, "ignore": ["**/*.test.ts", "**/__snapshots__/**", "*.lock", "pnpm-lock.yaml"] },
   "mergeQueue": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc", "cleanup": true, "maxUpdates": 3 } }
 ```
 - `setup`: `hwt new` 가 만든 체크아웃에서만 한 번, 새 스페이스 터미널에서 에이전트보다 먼저 돈다(`--no-space` 면 바로). 실패해도 경고만 한다. `--no-hooks` 로 건너뛴다. 다른 방법으로 만든 체크아웃에는 setup 이 없으니 레포 스크립트가 스스로 준비해야 한다
 - teardown 은 없다: `rm` 은 지우기만 한다. 체크아웃이 남긴 것은 메인이 `rm` 뒤에 돌리는 레포 gc 가 회수한다
-- `mergeApproval`: 경로가 맞거나 줄 수가 넘으면 사용자가 머지를 승인한다
+- `mergeApproval`: `paths` 가 맞거나 줄 수가 `maxLines` 를 넘으면 사용자가 머지를 승인한다. `ignore` 에 맞는 파일(테스트·스냅샷·lockfile. `/` 없는 glob 은 어느 폴더의 파일 이름에도 맞는다)은 줄 수에서 뺀다. `paths` 는 그 파일에도 적용된다
 - `maxActive`: 동시에 열어 둘 워크트리 수(이 컴퓨터가 dev 서버·테스트를 나란히 돌릴 수 있는 만큼). 넘으면 `hwt new` 가 거부한다(`--over-limit` 로 넘김)
 - `mergeQueue`: `mq run` 의 머지 방식(`method`), 배포 확인(`verify`, 환경 변수 `HWT_MQ_ID/_BRANCH/_PR/_SHA`, `verifyTimeout` 초), 정리(`cleanup`, `gc`), 뒤처진 PR 갱신 최대 횟수(`maxUpdates`), CI 체크가 아직 없는 PR 을 기다릴지(`requireChecks`, 기본: 레포에 .github/workflows 가 있으면), PR 에 베이스가 없을 때의 `base` 브랜치. `deploy`(`{"workflows": ["deploy.yml"], "cancelledOk": false}`, 그냥 `{}` 도 된다): 스크립트 없이 hwt 가 배포를 확인한다. 머지된 커밋마다 push run 이 성공으로 끝나야 한다. run 이 끝난 때가 배포가 끝난 때다. `workflows` 를 생략하면 그 커밋의 push run 전부를 보고, run 이 하나도 없는 커밋은 배포된 것이 없다고 본다. 뒤 push 에 밀려 취소된 run 이 있으면 그 변경이 배포되지 않았을 수 있어 실패로 본다. 워크플로가 마지막 배포 이후 전부를 배포하게 바꿨다면 `cancelledOk`. `workflows` 를 적는다면 모든 push 에 도는 워크플로만 넣는다. `batch`(true 또는 숫자): 준비된 PR 을 먼저 모두 머지하고 배포 확인은 한 번만. 뒤처지기만 한 PR 은 갱신 없이 머지한다(GitHub 가 최신 브랜치를 요구하면 갱신). 확인 스크립트는 가장 최근 것을 `HWT_MQ_SHA/_PR/…` 로, 전부를 오래된 순서로 `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES` 로 받는다. 실패하면 묶음의 PR 이 모두 `failed` 가 되고 주인 메인을 깨운다. 레포의 배포가 마지막 push 의 변경만이 아니라 머지된 커밋 전부를 배포할 때만 켠다
 - 메시지 태그는 `lang` 을 따른다. 이 문서는 `"lang": "ko"` 기준이고, 기본(en)이면 `[task proposal]`, `[merge approval]` 처럼 영어로 나온다
