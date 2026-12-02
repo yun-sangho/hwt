@@ -31,11 +31,13 @@ description: git 워크트리를 만들거나 지울 때, 그리고 메인 세�
 
 ```sh
 hwt claim                     # 세션 시작 시(메인 체크아웃에서는 SessionStart 훅이 한다). 다른 메인은 그대로 메인
-hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 브랜치의 메모(notes_hidden)와 긴 지시문은 뺀다. --full 은 전부
+hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부
 hwt adopt <worktree>...       # 사라진 메인의 워크트리 넘겨받기(안 읽은 메시지도 같이 온다)
 hwt mains [ls]                # 모든 메인: live, owns
 hwt mains prune [--release] [--dry-run]   # 사라진 메인 정리. 워크트리를 가진 메인은 --release 없이는 남긴다(주면 그 일은 주인 없음이 된다)
-hwt note [--branch B] "…"     # 사용자의 결정·허락은 받는 즉시 기록
+hwt note [--branch B] [--keep] "…"   # 사용자의 결정·허락은 받는 즉시 기록. --keep: 오래 가는 규칙, 기간이 지나도 보인다
+hwt note --branch B --ask-merge "…"  # 사용자가 B 의 머지를 직접 승인하고 싶을 때: 큐가 묻는다(그냥 --branch 메모는 머지를 막지 않는다)
+hwt note ls [--all]           # status 에 보이는 메모. --all 은 숨긴 것까지 전부(메모는 지워지지 않는다)
 hwt note --drop <n>           # 잘못됐거나 더는 맞지 않는 메모 지우기(n: hwt status 의 그 메모 n). status 에 notes_hint 가 나오면 정리한다
 hwt inbox [--all] / ack <id>  # 내 결정이 필요한 메시지. 처리한 것은 ack. ack --all 은 이미 내게 보여진 것(inbox·wait·status)만 처리하고 나머지는 먼저 읽으라고 출력한다
 hwt inbox --log               # 기록: 결정 없이 일어난 일(머지 요청, 반려, 배포 확인 실패)
@@ -44,6 +46,8 @@ hwt send <worktree> "…"       # 내 작업 세션에게. 지금 터미널 ID �
 hwt hold <worktree> "<이유>"  # 사용자가 풀 때까지 남긴다: rm·mq 정리가 지우지 않는다. 사용자가 말하면 hold --release <worktree>
 ```
 - `hwt note` 는 메인만 쓴다: 작업 세션은 `hwt tell "[결정 공유] …"` 로 알리고 메인이 note 한다
+- **머지 승인은 메모가 아니다.** "사용자 승인 PR #12 머지" 는 `hwt mq approve <id> --why "…"` 로 남긴다(큐가 승인한 변경과 함께 보관한다). 승인처럼 읽히는 문장을 note 하면 hwt 가 경고한다. 메모는 머지 한 번보다 오래 가는 사용자의 결정·허락에 쓴다
+- 사용자가 어떤 브랜치의 머지를 직접 승인하려면 `hwt note --branch B '사용자가 머지를 직접 승인한다…'` 대신 `hwt note --branch B --ask-merge '…'` 를 쓴다. 0.4.11 전에 쓴 브랜치 메모(장부에 `ask_merge` 가 없다)는 계속 머지를 막는다. 바꾸려면 `hwt note --drop <n>` 하고 `--ask-merge` 를 붙이거나 빼서 다시 쓴다
 
 **태스크** — 사용자가 요청한 것과 모든 `[작업 제안]` 은 장부에 넣고 메인이 판단한다.
 ```sh
@@ -85,7 +89,7 @@ hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --forc
 ```
 - 순서: 우선순위, 그다음 들어온 순서. 반려 뒤 다시 넣은 브랜치는 자리를 유지한다. `mq add --after b1,b2` 는 그 브랜치들이 머지될 때까지 기다린다
 - GitHub 큐 대기 중에도 다른 PR의 체크를 확인하고 승인 요청을 보낸다. 조건을 충족한 독립 PR은 대상 큐의 동시 빌드 한도 내에서 제출한다. 진행 중인 PR이 정리된 뒤 직접 머지와 브랜치 갱신을 실행한다. `mergeQueue.verify` 또는 `mergeQueue.gc`를 설정한 레포는 한 건씩 제출한다.
-- 러너는 항목마다 한 단계를 정한다: **merge**(CI 통과, 승인 auto 또는 승인됨) → `gh pr merge --squash`(`mergeQueue.method`) → 배포 확인(`mergeQueue.verify`) → 정리: `hwt rm -D --kill-agents`, 원격 브랜치 삭제, 레포 gc(`mergeQueue.gc`), 메인 체크아웃 fast-forward, 태스크 `done`. **update**(베이스보다 뒤처짐, 충돌 없음, 그리고 차례: 줄 맨 앞, GitHub 큐가 있으면 동시 빌드 한도만큼) → `gh pr update-branch` 후 CI 를 다시 기다린다(`maxUpdates` 까지, 넘으면 반려). 차례가 아니면 wait("behind; updated when its turn comes"): PR 은 머지 직전에 한 번 갱신된다. **wait**(CI 실행 중. 또는 워크트리에 커밋 안 된 변경·push 안 된 커밋이 있을 때 `mergeQueue.dirtyGrace`(300초)까지: 작업 세션이 아직 일하는 중일 가능성이 크다. 그 상태로는 머지하지 않는다) / **blocked**(`after`). **ask**(mergeApproval 경로·줄 수, 그 브랜치에 대한 `note`, 브랜치 보호. 충돌 없고 PR 자신의 CI 가 통과한 뒤에만. 뒤처진 것은 괜찮다: 지금 변경으로 묻고, 승인 뒤 차례가 오면 갱신한다) → `waiting_user` + 주인 메인에게 `[머지 승인 요청]`. **return**(충돌, CI 실패, `dirtyGrace` 뒤에도 커밋 안 된 변경·push 안 된 커밋, PR 없음) → `returned` + 작업 세션에 `[리베이스 요청]`/`[머지 반려]`(메인에는 기록 한 줄)
+- 러너는 항목마다 한 단계를 정한다: **merge**(CI 통과, 승인 auto 또는 승인됨) → `gh pr merge --squash`(`mergeQueue.method`) → 배포 확인(`mergeQueue.verify`) → 정리: `hwt rm -D --kill-agents`, 원격 브랜치 삭제, 레포 gc(`mergeQueue.gc`), 메인 체크아웃 fast-forward, 태스크 `done`. **update**(베이스보다 뒤처짐, 충돌 없음, 그리고 차례: 줄 맨 앞, GitHub 큐가 있으면 동시 빌드 한도만큼) → `gh pr update-branch` 후 CI 를 다시 기다린다(`maxUpdates` 까지, 넘으면 반려). 차례가 아니면 wait("behind; updated when its turn comes"): PR 은 머지 직전에 한 번 갱신된다. **wait**(CI 실행 중. 또는 워크트리에 커밋 안 된 변경·push 안 된 커밋이 있을 때 `mergeQueue.dirtyGrace`(300초)까지: 작업 세션이 아직 일하는 중일 가능성이 크다. 그 상태로는 머지하지 않는다) / **blocked**(`after`). **ask**(mergeApproval 경로·줄 수, 그 브랜치에 대한 `note --ask-merge`, 브랜치 보호. 충돌 없고 PR 자신의 CI 가 통과한 뒤에만. 뒤처진 것은 괜찮다: 지금 변경으로 묻고, 승인 뒤 차례가 오면 갱신한다) → `waiting_user` + 주인 메인에게 `[머지 승인 요청]`. **return**(충돌, CI 실패, `dirtyGrace` 뒤에도 커밋 안 된 변경·push 안 된 커밋, PR 없음) → `returned` + 작업 세션에 `[리베이스 요청]`/`[머지 반려]`(메인에는 기록 한 줄)
 - 배포 확인 실패 → `failed`, 워크트리는 남기고 로그를 작업 세션에 보낸다. 같은 워크트리에서 고치고 다시 `mq add`
 - **배포 뒤 점검**: 항목에 `verify`(메인 기준) 또는 `post_deploy`(작업 세션이 `mq add --post-deploy` 로 덧붙인 구현 위험)가 있으면, 배포 확인 통과 뒤 정리하지 않고 `checking` 으로 둔다. 메인 체크아웃 fast-forward 는 먼저 하고, 작업 세션에 `[배포 점검]` 을 보내며, 큐는 다음 건으로 간다. 작업 세션이 운영을 읽기 전용·테스트 계정으로 점검하고 `hwt mq release --result "…"` 하면 다음 회차에 정리되고 메인에 `[머지 완료]`. `hwt mq problem "…"` 이면 `failed`, 워크트리는 남고 메인에 `[배포 후 이상]`: revert 는 사용자와 정하고, 고침은 그 워크트리에서 새 PR. `mergeQueue.checkTimeout`(기본 7200초) 안에 답이 없거나 살아 있는 작업 세션이 없으면 메인에 `[점검 미완료]`(자동 정리 없음). 배포 run 이 모두 skipped 인 커밋(배포된 것 없음)은 점검을 건너뛴다. 둘 다 없으면 지금처럼 바로 정리
 - 승인 요청(`[머지 승인 요청]`)에는 배포 뒤 점검 목록이 같이 온다. 고칠 것이 있으면 그 턴에 `hwt mq edit <id> --verify … --post-deploy …`(목록을 바꾼다)

@@ -642,6 +642,51 @@ describe("main-session workflow", () => {
     expect(st.notes[0]).toMatchObject({ branch: "feat/s", text: "merge it when green" });
     expect(st.worktrees[0]).toMatchObject({ worktree: "feat-s", label: "feat-s (S)", branch: "feat/s" });
   });
+
+  test("status hides notes whose PRs and branches are over, and old ones; --keep and a live --ask-merge stay; note ls --all shows all", () => {
+    config({ mainSession: true, notes: { hideAfterDays: 14 } });
+    hwt(["new", "feat/live", "--no-space"]);
+    hwt(["note", "old general"]);
+    hwt(["note", "--keep", "standing rule"]);
+    hwt(["note", "the person approved PR #7 merge"]);
+    hwt(["note", "feat/gone waits for the API"]);
+    hwt(["note", "#7 and #8 go together"]);
+    hwt(["note", "--branch", "feat/live", "--ask-merge", "ask me"]);
+    hwt(["note", "--branch", "feat/live", "fyi"]);
+    hwt(["note", "fresh"]);
+    const l = ledger();
+    // Everything but the last note is a month old; PR #7 (feat/gone) was merged by the queue.
+    for (const n of l.notes.slice(0, -1)) n.at = "2026-01-01T10:00:00+0900";
+    l.merges = [{ id: "M1", seq: 1, branch: "feat/gone", pr: 7, path: "/x", state: "done", requested: "2026-01-01T10:00:00+0900", history: [] }];
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const st = json(hwt(["status"]));
+    expect(st.notes.map((n: { n: number; text: string }) => [n.n, n.text])).toEqual([[2, "standing rule"], [6, "ask me"], [8, "fresh"]]);
+    expect(st.notes.find((n: { n: number }) => n.n === 6).asks_merge).toBe(true);
+    expect(st.notes_hidden).toBe(5);
+    expect(st.notes_hidden_by).toEqual({ done: 2, old: 3 });
+    expect(json(hwt(["note", "ls"])).notes).toHaveLength(3);
+    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(8);
+    expect(json(hwt(["status", "--full"])).notes).toHaveLength(8);
+    // Nothing is deleted; 0 days hides nothing for age.
+    expect(ledger().notes).toHaveLength(8);
+    config({ mainSession: true, notes: { hideAfterDays: 0 } });
+    expect(json(hwt(["status"])).notes_hidden_by).toEqual({ done: 2, old: 0 });
+  });
+
+  test("note: an approval-like text warns toward mq approve; --ask-merge needs --branch; branch notes say whether they hold", () => {
+    config({ mainSession: true });
+    const w = json(hwt(["note", "사용자 승인 PR #12 머지"]));
+    expect(w.warning).toContain("mq approve");
+    const b = json(hwt(["note", "--branch", "feat/x", "사용자가 머지를 직접 승인한다"]));
+    expect(b.warning).toContain("--ask-merge");
+    expect(b.noted).toMatchObject({ branch: "feat/x", ask_merge: false });
+    const k = json(hwt(["note", "--branch", "feat/x", "--ask-merge", "사용자가 머지를 직접 승인한다"]));
+    expect(k.warning).toBeUndefined();
+    expect(k.noted.ask_merge).toBe(true);
+    expect(json(hwt(["note", "plain decision"])).warning).toBeUndefined();
+    expect(hwt(["note", "--ask-merge", "x"]).code).toBe(1);
+    expect(ledger().notes.map((n: { ask_merge?: boolean }) => n.ask_merge)).toEqual([undefined, false, true, undefined]);
+  });
 });
 
 describe("ledger safety", () => {
@@ -1173,7 +1218,7 @@ describe("merge queue runner", () => {
     const dependent = work("feat/dependent", 3);
     expect(hwt(["mq", "add", "--pr", "3", "--after", "feat/root"], { cwd: dependent }).code).toBe(0);
     work("feat/approval", 4);
-    hwt(["note", "--branch", "feat/approval", "review first"], t1);
+    hwt(["note", "--branch", "feat/approval", "--ask-merge", "review first"], t1);
     const failing = work("feat/failing", 5);
     setFake((s) => { s.nativeQueues = { main: 5 }; });
     checks(5, "fail");
@@ -1528,7 +1573,7 @@ describe("merge queue runner", () => {
     pr(1, "feat/db");
     hwt(["mq", "add", "--pr", "1"], { cwd: wt });
     work("feat/n", 2);
-    hwt(["note", "--branch", "feat/n", "hold until Friday"], t1);
+    hwt(["note", "--branch", "feat/n", "--ask-merge", "hold until Friday"], t1);
     const r = run();
     expect(r.merged).toEqual([]);
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
@@ -1642,6 +1687,18 @@ describe("merge queue runner", () => {
     expect(hwt(["inbox"], t1).out).not.toContain("[merge approval]");
   });
 
+  test("a branch note holds the merge only with --ask-merge; one from before 0.4.11 (no ask_merge) still holds", () => {
+    work("feat/fyi", 1);
+    hwt(["note", "--branch", "feat/fyi", "uses the new API"], t1);
+    expect(run().merged).toEqual(["feat/fyi"]);
+    work("feat/old", 2);
+    const l = ledger();
+    l.notes.push({ at: "2026-01-01T10:00:00+0900", owner: null, branch: "feat/old", text: "the person merges this one" });
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    expect(run().merged).toEqual([]);
+    expect(item("feat/old")).toMatchObject({ state: "waiting_user", why: "note: the person merges this one" });
+  });
+
   test("mq approve takes several ids, or --all-waiting (mine only); one result per item", () => {
     const ask = (branch: string, n: number, as: { env: Record<string, string> }) => {
       const wt = json(hwt(["new", branch, "--no-space"], as)).path;
@@ -1650,7 +1707,7 @@ describe("merge queue runner", () => {
       sh(["git", "commit", "-qm", branch], wt);
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
-      hwt(["note", "--branch", branch, "ask me"], as);
+      hwt(["note", "--branch", branch, "--ask-merge", "ask me"], as);
       hwt(["mq", "add", "--pr", String(n)], { cwd: wt });
     };
     const t2 = { env: { HC_TERMINAL_ID: "t2" } };

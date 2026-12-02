@@ -19,7 +19,7 @@ import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
-import { notifyMain, ownerOf } from "./session.ts";
+import { noteAsksMerge, notifyMain, ownerOf } from "./session.ts";
 import { die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -266,7 +266,8 @@ export function ignoreMatcher(globs: string[]): (path: string) => boolean {
 /**
  * Checks per item: worktree clean, unpushed commits, commits ahead of the base, behind it, conflicts with it
  * now (git merge-tree), PR state and CI (with gh), and who may merge: "user" when it touches a mergeApproval
- * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note names its branch.
+ * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note holds
+ * its branch (hwt note --branch B --ask-merge; a branch note from before 0.4.11).
  */
 export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">, l = readLedger(main)): Checks {
   const prj = m.pr ? prInfo(main, m.pr) : null;
@@ -299,8 +300,9 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
   }
   const maxl = cfg.maxLines ?? 0;
   if (maxl > 0 && lines > maxl) why.push(`${lines} lines > ${maxl}`);
-  // A note about this branch is the person's word on it: a main reads it before the merge goes ahead.
-  for (const n of l.notes) if (n.branch === m.branch) why.push(`note: ${n.text}`);
+  // A note that holds this branch's merge (--ask-merge, or a branch note from before 0.4.11) is the person's
+  // word on it: they say yes before the merge goes ahead. Other branch notes are only notes.
+  for (const n of l.notes) if (n.branch === m.branch && noteAsksMerge(n)) why.push(`note: ${n.text}`);
   return {
     base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, lines,
     approval: why.length ? "user" : "auto",

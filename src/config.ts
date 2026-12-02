@@ -83,6 +83,13 @@ export interface RepoConfig {
   maxActive?: number;
   /** Language of the instructions hwt gives agents and of its message tags. */
   lang?: Lang;
+  notes?: NotesConfig;
+}
+
+/** What hwt status shows of the notes. Notes are never deleted for this: hidden ones are counted. */
+export interface NotesConfig {
+  /** Notes older than this many days are left out of status (not --keep ones, nor ones holding a live merge). 0: never. Default 14. */
+  hideAfterDays?: number;
 }
 
 /** ~/.config/hwt/config.json */
