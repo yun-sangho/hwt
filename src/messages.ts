@@ -70,7 +70,7 @@ const en: Messages = {
   verifyInTask: (verify) =>
     `After the deploy, these must hold in production (you check them when the queue sends [post-deploy check]):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(FYI, nothing to do and no ack: hwt inbox --log ${id})`,
-  baseUpdated: "the merge queue merged the base into your PR branch; git pull before you commit more. CI runs again, nothing else to do",
+  baseUpdated: "its turn came and the merge queue merged the base into the PR branch; git pull before committing more. CI runs again, nothing else to do",
   requeue: "Fix it, push, then hwt mq add --pr <n> again (you keep your place in line)",
   workerInstructions: (self) =>
     `[hwt] Don't report progress, status or completion to the main session: every tell is a turn in its conversation. ` +
@@ -78,11 +78,11 @@ const en: Messages = {
     `[worktree request], [task proposal] (\`${self} task add\`), and anything that affects other work. ` +
     `To merge, push, open the PR and right away run \`${self} mq add --pr <n>\` (don't wait for CI: the queue waits for it): that is the whole report. Questions that only matter inside this task go straight to the person ` +
     `on this screen, not through the main session. If their answer is a decision other work depends on, tell the main session with [decision]. ` +
-    `After mq add, end your turn: don't wait for or poll CI, the merge or the deploy (no gh pr view/checks loops, no sleep; ${self} wait, ack and inbox are the main session's). ` +
+    `After mq add, end your turn: don't wait for or poll CI, the merge or the deploy (no gh pr view/checks loops, no sleep; ${self} wait, ack and inbox are the main session's, except inbox --log for this worktree's log). ` +
     `The merge queue does all of that and sends you a message only when you have something to do; when merged, it removes this worktree. ` +
     `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: mq add --post-deploy "…" (repeatable); after the deploy you get [post-deploy check]. ` +
     `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and mq add again, without telling the main; ` +
-    `on [base updated], git pull before committing more. ` +
+    `When its turn comes the queue may merge the base into your PR branch without a message (a [base updated] record in ${self} inbox --log): after mq add, git pull before committing more. ` +
     `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
   taskProposal: (id, title, touches) =>
     `[task proposal] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — please decide with hwt task ls`,
@@ -138,17 +138,17 @@ const ko: Messages = {
   verifyInTask: (verify) =>
     `배포 뒤 운영에서 성립해야 할 것(큐가 [배포 점검] 을 보내면 점검한다):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(알림: 할 일 없음, ack 불필요 · hwt inbox --log ${id})`,
-  baseUpdated: "머지 큐가 베이스 브랜치를 PR 브랜치에 반영했다. 더 커밋하기 전에 git pull 한다. CI 는 다시 돌고, 따로 할 일은 없다",
+  baseUpdated: "차례가 와서 머지 큐가 베이스 브랜치를 PR 브랜치에 반영했다. 더 커밋하기 전에 git pull 한다. CI 는 다시 돌고, 따로 할 일은 없다",
   requeue: "고쳐서 push 한 뒤 hwt mq add --pr <n> 을 다시 한다(줄 순서는 유지된다)",
   workerInstructions: (self) =>
     `[hwt] 메인 세션에 진행 상황·완료를 보고하지 않는다(tell 하나하나가 메인 대화의 한 턴이 된다). ` +
     `메인이 판단할 것만 \`${self} tell "..."\` 로 보낸다(hc send 금지): [워크트리 요청]·[작업 제안](\`${self} task add\`)·다른 작업에 영향을 주는 일. ` +
     `머지는 push 하고 PR 을 열자마자 \`${self} mq add --pr <n>\` 만 하면 된다(CI 를 기다리지 않는다, 큐가 기다린다. 그게 보고 전부다). 이 작업 안에서만 필요한 질문은 메인을 거치지 않고 이 화면에서 ` +
     `사용자에게 직접 묻는다. 그 답이 다른 작업에도 걸리는 결정이면 [결정 공유] 로 메인에 알린다. ` +
-    `mq add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용). ` +
+    `mq add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용, 이 워크트리의 기록을 보는 inbox --log 만 된다). ` +
     `그건 머지 큐가 다 하고, 할 일이 생길 때만 이 세션에 메시지가 온다. 머지되면 이 워크트리는 큐가 정리한다. ` +
     `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 mq add --post-deploy "…"(여러 번 가능)로 점검할 것을 덧붙인다. 배포 뒤 [배포 점검] 이 온다. ` +
-    `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 mq add 한다. [베이스 반영] 이 오면 더 커밋하기 전에 git pull 한다. ` +
+    `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 mq add 한다. 차례가 오면 큐가 메시지 없이 베이스를 PR 브랜치에 반영할 수 있다(${self} inbox --log 의 [베이스 반영] 기록). mq add 뒤에 더 커밋하려면 먼저 git pull 한다. ` +
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
   taskProposal: (id, title, touches) =>
     `[작업 제안] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — hwt task ls 로 판단해 주세요`,

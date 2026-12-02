@@ -120,14 +120,22 @@ hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interv
 hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
 ```
 
-The person is asked only once a PR could merge as it is: no conflict, up to date, CI passed. A failing CI
+The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
 returns it to its working session without a question, and CI still running waits, so an approval is never
-followed by a return for CI. `mq approve` before the question (approving ahead) works too. Several at once:
+followed by a return for CI. Being behind the base doesn't hold the question back: the PR is asked about as it
+is and updated when its turn comes; the approval holds for its change across the update. `mq approve` before the question (approving ahead) works too. Several at once:
 `hwt mq approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
 has one result per item.
 
 An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
 change, a PR is not asked about again; once its change differs, it is.
+
+A PR that is only behind the base (no conflict) is updated (`gh pr update-branch`) only when its turn comes:
+at the head of the line, the next to merge, or as many as a GitHub merge queue builds at once. The rest wait
+("behind; updated when its turn comes"), so each PR is usually updated once, right before it merges, instead of
+after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
+The update is a `[base updated]` record in the working session's own log (`hwt inbox --log` in its worktree),
+not a message: there is nothing to do but `git pull` before committing more.
 
 While a PR waits in GitHub's merge queue, the runner checks the other PRs and sends approval requests.
 It can also submit eligible PRs up to each GitHub queue's reported build limit. The runner waits for

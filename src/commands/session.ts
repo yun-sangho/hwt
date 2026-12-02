@@ -119,12 +119,20 @@ function myMessages(main: string, list: InboxMessage[], l: Ledger = readLedger(m
 /**
  * hwt inbox [--all] [--log]: this main's messages that need it, not yet acked (--all: acked ones too), one JSON
  * object per line. --log: the log entries instead (what happened that needs no decision: merge requests,
- * returns, deploy failures, promotions).
+ * returns, deploy failures, promotions). In a working session, --log is its own worktree's log.
  */
 export function cmdInbox(args: string[]): void {
   const main = projectRoot();
-  mainOnly(main, "inbox");
   const log = args.includes("--log");
+  // A working session reads its own worktree's log (what the queue did to its branch, like [base updated]).
+  if (log && !process.env.HWT_ANYWHERE && !actsAsMain(main)) {
+    const branch = childKey(main, readLedger(main));
+    if (branch) {
+      for (const m of logInbox(main).filter((x) => x.branch === branch)) process.stdout.write(JSON.stringify(m) + "\n");
+      return;
+    }
+  }
+  mainOnly(main, "inbox");
   const all = args.includes("--all");
   const list = myMessages(main, log ? logInbox(main) : all ? readInbox(main).filter((m) => m.wake !== false) : unackedInbox(main));
   for (const m of list) process.stdout.write(JSON.stringify(m) + "\n");

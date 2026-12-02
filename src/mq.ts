@@ -16,11 +16,11 @@ import { hostname } from "node:os";
 import { langFor, mainConfig, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, git, gitOut, isDirty } from "./git.ts";
 import * as herdr from "./herdr.ts";
-import { readLedger, updateLedger, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
+import { appendInbox, readLedger, updateLedger, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { notifyMain, ownerOf } from "./session.ts";
-import { die, has, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
+import { die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
 
@@ -315,7 +315,7 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
 type QueueStep =
   | { act: "merge" }
   | { act: "update"; why: string }
-  | { act: "wait"; why: string }
+  | { act: "wait"; why: string; holds?: true }
   | { act: "blocked"; why: string }
   | { act: "ask"; why: string; patch?: string | null }
   | { act: "return"; why: string; rebase?: boolean }
@@ -324,9 +324,24 @@ type QueueStep =
 
 export type Step = QueueStep | { act: "enqueue" };
 
-/** The next step for an item in line. Pure: the runner does what it says. */
+export const BEHIND_WAIT = "behind; updated when its turn comes";
+
+/**
+ * Whether an item takes a turn at the head of the line: it was just updated, or it is up to date and only
+ * waits for its CI, with nothing left to ask the person. Items behind it are updated only once it is gone.
+ */
+export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" && !!s.holds);
+
+/**
+ * The next step for an item in line. Pure: the runner does what it says.
+ *
+ * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is merely
+ * behind updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
+ * asked about as it is (CI passed, no conflict), behind or not: the approval holds for the change (patch id), so
+ * an update afterwards doesn't undo it.
+ */
 export function plan(
-  m: Merge, c: Checks, o: { maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number },
+  m: Merge, c: Checks, o: { maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; turn?: boolean },
 ): QueueStep {
   if (o.blockedBy.length) return { act: "blocked", why: `after ${o.blockedBy.join(", ")}` };
   if (m.pr == null) return { act: "return", why: "no PR: open one, then hwt mq add --pr <n>" };
@@ -340,18 +355,21 @@ export function plan(
     return { act: "return", why: `conflicts with ${c.base}: rebase and push`, rebase: true };
   }
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
+  const ask = c.approval === "user" && !approvalHolds(m, c);
   // Batching merges a PR that is only behind (GitHub says BEHIND when it requires branches up to date).
-  if (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !o.batch)) {
+  if (!ask && (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !o.batch))) {
+    if (o.turn === false) return { act: "wait", why: BEHIND_WAIT };
     if ((m.updates ?? 0) >= o.maxUpdates) {
       return { act: "return", why: `still behind ${c.base} after ${m.updates} update(s): rebase and push`, rebase: true };
     }
     return { act: "update", why: `${c.behind} commit(s) behind ${c.base}` };
   }
-  if (c.pr.ci === "pending" || c.pr.mergeable === "UNKNOWN") return { act: "wait", why: "CI running" };
-  if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet" };
-  // The person is asked only about a change that can merge as it is (no conflict, up to date, CI passed):
+  const holds = ask ? {} : { holds: true as const };
+  if (c.pr.ci === "pending" || c.pr.mergeable === "UNKNOWN") return { act: "wait", why: "CI running", ...holds };
+  if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet", ...holds };
+  // The person is asked only about a change that can merge as it is (no conflict, CI passed on its own head):
   // an approval is never followed by a return for CI. Approved ahead (mq approve before the ask), it holds.
-  if (c.approval === "user" && !approvalHolds(m, c)) {
+  if (ask) {
     const changed = m.approved ? "changed since it was approved; " : "";
     return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch };
   }
@@ -483,10 +501,39 @@ function nativeAdmission(main: string, c: Checks): NativeAdmission | null {
   return { ref, head: c.head, queue: key, capacity };
 }
 
+/**
+ * Turns at the head of the line in one pass: how many items took one, how many there are (lazily read), and the
+ * items already updated (state updating) not yet looked at: they keep their turn even behind an item that moved
+ * up in line meanwhile (an approval, a priority), so their update isn't wasted.
+ */
+interface Turns {
+  held: number;
+  capacity?: number;
+  reserved: Set<string>;
+}
+
+const newTurns = (items: Merge[]): Turns => ({ held: 0, reserved: new Set(items.filter((x) => x.state === "updating").map((x) => x.id)) });
+
+/**
+ * Whether the head of the line has room for one more: one at a time, or with a GitHub merge queue (and no deploy
+ * check or gc, which take merges one by one) as many as it builds at once.
+ */
+function turnFree(main: string, c: Checks, cfg: ReturnType<typeof queueConfig>, turns: Turns): boolean {
+  const taken = turns.held + turns.reserved.size;
+  if (taken === 0) return true;
+  turns.capacity ??= cfg.verify || cfg.deploy || cfg.gc ? 1 : (nativeAdmission(main, c)?.capacity ?? 1);
+  return taken < turns.capacity;
+}
+
 function schedule(
-  main: string, x: Merge, c: Checks, l: Ledger, cfg: ReturnType<typeof queueConfig>, pending: PendingMerges,
+  main: string, x: Merge, c: Checks, l: Ledger, cfg: ReturnType<typeof queueConfig>, pending: PendingMerges, turns: Turns,
 ): ScheduledStep {
-  const next = plan(x, c, { ...cfg, blockedBy: blockedBy(l, x) });
+  turns.reserved.delete(x.id);
+  const o = { ...cfg, blockedBy: blockedBy(l, x) };
+  let next = plan(x, c, o);
+  // Only behind: updated when its turn comes, not while another item ahead of it is on its way to merge.
+  if (next.act === "update" && !turnFree(main, c, cfg, turns)) next = plan(x, c, { ...o, turn: false });
+  if (holdsTurn(next)) turns.held++;
   if (!pending.size) return next;
   const wait: QueueStep = { act: "wait", why: "waiting for in-flight merges" };
   if (next.act === "update" || next.act === "merged_elsewhere") return wait;
@@ -521,6 +568,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges)
   const pending = new Map(observed);
   const inFlight = items.filter((x) => IN_FLIGHT.includes(x.state));
   const inFlightSteps = new Map<string, Step>();
+  const turns = newTurns(items);
   for (const x of inFlight) {
     const status = observed ? null : mergeStatus(main, x.pr);
     const entry: PendingMerge = pending.get(x.id) ?? (status
@@ -549,7 +597,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges)
       continue;
     }
     const checks = mqChecks(main, x, l);
-    const step = schedule(main, x, checks, l, cfg, pending);
+    const step = schedule(main, x, checks, l, cfg, pending, turns);
     yield { ...row, step: step.act === "enqueue" ? { act: "enqueue" } : step, checks };
     if (step.act !== "enqueue" && step.act !== "merge") continue;
     const admission = step.act === "enqueue" ? step.admission : nativeAdmission(main, checks);
@@ -839,7 +887,11 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         moveItem(x.id, "updating", s.why, (y) => {
           y.updates = (y.updates ?? 0) + 1;
         });
-        giveBack(x, `${m.tags.baseUpdated} ${x.id} ${x.branch}: ${m.baseUpdated}`, false);
+        // Nothing for the working session to do: a record in its log (hwt inbox --log), no turn in its conversation.
+        appendInbox(main, {
+          id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true,
+          text: `${m.tags.baseUpdated} ${x.id} ${x.branch}: ${m.baseUpdated}`,
+        });
         return "next";
       }
       case "return":
@@ -889,10 +941,12 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     if (finalized) return "restart";
     l = readLedger(main);
     let merges = 0;
-    for (const x of ordered(l).filter((y) => y.state === "queued" || y.state === "updating" || y.state === "waiting_user")) {
+    const line = ordered(l).filter((y) => y.state === "queued" || y.state === "updating" || y.state === "waiting_user");
+    const turns = newTurns(line);
+    for (const x of line) {
       if (x.state === "waiting_user" && !x.approved) continue;
       const c = mqChecks(main, x, readLedger(main));
-      let s = schedule(main, x, c, readLedger(main), cfg, pending);
+      let s = schedule(main, x, c, readLedger(main), cfg, pending, turns);
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "merge") merges++;
       const progress = step(x, s);

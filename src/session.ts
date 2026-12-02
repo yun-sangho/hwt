@@ -191,8 +191,9 @@ export function noteIsOver(l: Ledger, branch: string | null): boolean {
     (w?.state === "removed" || (l.merges ?? []).some((x) => x.branch === branch && x.state === "done"));
 }
 
-/** Whether <me> reads message <m>: addressed to it, or from a worktree it owns (or nobody owns). */
+/** Whether main <me> reads message <m>: addressed to it, or from a worktree it owns (or nobody owns); never a working session's log. */
 export function readsMessage(l: Ledger, me: string, m: InboxMessage): boolean {
+  if (m.worktree) return false;
   if (!me) return true;
   if (m.to) return m.to === me;
   return owns(me, ownerOf(l, m.branch));
