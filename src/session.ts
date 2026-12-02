@@ -8,7 +8,7 @@ import { mainConfig, langFor } from "./config.ts";
 import { currentBranch, samePath, toplevel } from "./git.ts";
 import { childKey, isGit, workDir } from "./project.ts";
 import * as herdr from "./herdr.ts";
-import { appendInbox, readLedger, updateLedger, type InboxMessage, type Ledger, type MainRecord } from "./ledger.ts";
+import { appendInbox, readLedger, updateLedger, type InboxMessage, type Ledger, type MainRecord, type Note } from "./ledger.ts";
 import { sessionFromEnv } from "./agents.ts";
 import { messages } from "./messages.ts";
 import { die, inboxId, stamp } from "./util.ts";
@@ -189,6 +189,81 @@ export function noteIsOver(l: Ledger, branch: string | null): boolean {
   const w = branch ? l.worktrees[branch] : undefined;
   return !!branch && w?.state !== "active" &&
     (w?.state === "removed" || (l.merges ?? []).some((x) => x.branch === branch && x.state === "done"));
+}
+
+/**
+ * Whether a note holds its branch's merge for the person's yes. Only hwt note --branch B --ask-merge does now;
+ * a branch note from before 0.4.11 (no ask_merge field) still does, as it did when it was written.
+ */
+export function noteAsksMerge(n: Pick<Note, "branch" | "ask_merge">): boolean {
+  return !!n.branch && n.ask_merge !== false;
+}
+
+/** PR states from GitHub (hwt status --prs), when they were read. */
+export type PrStates = { number: number; state: string }[] | null;
+
+/** A PR is over when GitHub says MERGED/CLOSED, else when the queue merged it or every request for it was dropped. */
+function prIsOver(l: Ledger, pr: number, prs: PrStates): boolean {
+  const g = prs?.find((p) => p.number === pr);
+  if (g) return g.state === "MERGED" || g.state === "CLOSED";
+  const ms = (l.merges ?? []).filter((m) => m.pr === pr);
+  return ms.length > 0 && (ms.some((m) => m.state === "done") || ms.every((m) => m.state === "dropped"));
+}
+
+/** A branch is over when its worktree is gone and its merge is done (or every request for it was dropped). */
+function branchIsOver(l: Ledger, b: string): boolean {
+  if (noteIsOver(l, b)) return true;
+  const ms = (l.merges ?? []).filter((m) => m.branch === b);
+  return l.worktrees[b]?.state !== "active" && ms.length > 0 && ms.every((m) => m.state === "dropped");
+}
+
+/** A branch with work going on: its worktree is open, or a merge request for it is. */
+function branchIsLive(l: Ledger, b: string): boolean {
+  return l.worktrees[b]?.state === "active" ||
+    (l.merges ?? []).some((m) => m.branch === b && !["done", "failed", "dropped"].includes(m.state));
+}
+
+/**
+ * What a note's text points at: PR numbers (#12) and branch names the ledger knows. A branch name counts only
+ * when it has a "/" or "-" in it and stands alone, so a plain word ("docs") isn't read as one.
+ */
+function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[] } {
+  const prs = [...text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1]));
+  const known = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)]);
+  const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const branches = [...known].filter(
+    (b) => /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text),
+  );
+  return { prs, branches };
+}
+
+/** Days after which a note leaves status (.hwt.json notes.hideAfterDays; 0: never). */
+export function noteHideDays(main: string): number {
+  const d = mainConfig(main).notes?.hideAfterDays;
+  return typeof d === "number" && d >= 0 ? d : 14;
+}
+
+/**
+ * Why status leaves a note out, or null to show it. Never a note that holds a live branch's merge. "done": its
+ * branch is over, or everything its text points at (PRs, branches) is over. "old": older than days, unless --keep.
+ * Nothing is deleted: hwt status --full and hwt note ls --all show every note.
+ */
+export function noteHidden(
+  l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep">, o: { days: number; prs?: PrStates; now?: number },
+): "done" | "old" | null {
+  if (n.branch && noteAsksMerge(n) && branchIsLive(l, n.branch)) return null;
+  if (n.branch && branchIsOver(l, n.branch)) return "done";
+  const r = noteRefs(l, n.text);
+  if (r.prs.length + r.branches.length > 0 &&
+    r.prs.every((p) => prIsOver(l, p, o.prs ?? null)) && r.branches.every((b) => branchIsOver(l, b))) return "done";
+  const at = Date.parse(n.at);
+  if (!n.keep && o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
+  return null;
+}
+
+/** Text that reads like a merge approval ("the person approved PR #12", "사용자 승인 #12 머지"). */
+export function looksLikeApproval(text: string): boolean {
+  return /승인|approv/i.test(text) && /머지|merge|#\d+/i.test(text);
 }
 
 /** Whether main <me> reads message <m>: addressed to it, or from a worktree it owns (or nobody owns); never a working session's log. */

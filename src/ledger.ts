@@ -28,6 +28,14 @@ export interface Note {
   owner?: string | null;
   branch: string | null;
   text: string;
+  /**
+   * A note on a branch holds its merge for the person's yes (hwt note --branch B --ask-merge). Notes written
+   * before 0.4.11 have no field: a branch note then still holds the merge, as it always did. Notes written since
+   * carry it, true or false, so only an explicit --ask-merge holds.
+   */
+  ask_merge?: boolean;
+  /** hwt note --keep: a standing rule, never hidden from status for its age. */
+  keep?: boolean;
 }
 
 export interface WorktreeRecord {

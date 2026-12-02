@@ -5,9 +5,10 @@ import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts"
 import * as herdr from "../herdr.ts";
 import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds, unackedInbox, updateLedger } from "../ledger.ts";
 import {
-  actsAsMain, claimMain, followBranch, liveTerminal, mainOnly, myMain, noteIsOver, ownerOf, owns, readsMessage, recipients, selfId,
+  actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId,
 } from "../session.ts";
-import type { InboxMessage, Ledger } from "../ledger.ts";
+import type { InboxMessage, Ledger, Note } from "../ledger.ts";
+import type { PrStates } from "../session.ts";
 import { parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
 import { langFor } from "../config.ts";
@@ -163,7 +164,8 @@ export function cmdAck(args: string[]): void {
   printJson({ acked: args });
 }
 
-const NOTE_USAGE = "hwt note [--branch B] <text> | note --drop <n>  (n: 1 = oldest note in hwt status)";
+const NOTE_USAGE =
+  "hwt note [--branch B [--ask-merge]] [--keep] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
 
 /** The notes this main keeps: its own and the ones nobody owns, oldest first (what hwt status shows). */
 function myNotes(l: Ledger) {
@@ -171,9 +173,37 @@ function myNotes(l: Ledger) {
   return l.notes.filter((n) => owns(me, n.owner));
 }
 
-/** hwt note [--branch B] TEXT: a user decision or standing permission this main session must not lose. */
+/**
+ * This main's notes, each with n (what --drop takes, so hiding some doesn't shift them) and asks_merge when it
+ * holds its branch's merge. Without all, the ones over or old are left out and counted by why.
+ */
+function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrStates }) {
+  const days = noteHideDays(main);
+  const every = myNotes(l).map((n, i) => ({ n: i + 1, ...n, ...(noteAsksMerge(n) ? { asks_merge: true } : {}) }));
+  const hidden = { done: 0, old: 0 };
+  const notes = every.filter((n) => {
+    const why = o.all ? null : noteHidden(l, n, { days, prs: o.prs });
+    if (why) hidden[why]++;
+    return !why;
+  });
+  return { notes, hidden, total: every.length };
+}
+
+/**
+ * hwt note [--branch B [--ask-merge]] [--keep] TEXT: a user decision or standing permission this main session
+ * must not lose. A merge approval is not one: it goes in hwt mq approve <id> --why, and text that reads like
+ * one gets a warning. --ask-merge: the queue asks the person before merging B. --keep: a standing rule that
+ * status shows however old it is. hwt note ls [--all]: the notes as status shows them (--all: every one).
+ */
 export function cmdNote(args: string[]): void {
-  const a = parse(args, { opts: ["branch", "drop"] }, NOTE_USAGE);
+  if (args[0] === "ls") {
+    const a = parse(args.slice(1), { flags: ["all"] }, "hwt note ls [--all]");
+    const main = projectRoot();
+    const r = shownNotes(main, readLedger(main), { all: !!a.flag.all });
+    const n = r.hidden.done + r.hidden.old;
+    return printJson({ notes: r.notes, ...(n ? { notes_hidden: n, notes_hidden_by: r.hidden, hint: "hwt note ls --all shows them" } : {}) }, true);
+  }
+  const a = parse(args, { opts: ["branch", "drop"], flags: ["ask-merge", "keep"] }, NOTE_USAGE);
   mainOnly(projectRoot(), "note");
   if (a.opt.drop !== undefined) {
     const main = projectRoot();
@@ -188,13 +218,31 @@ export function cmdNote(args: string[]): void {
     return printJson({ dropped: want });
   }
   if (!a.pos.length) die(`usage: ${NOTE_USAGE}`);
+  const branch = a.opt.branch ?? null;
+  const ask = !!a.flag["ask-merge"];
+  if (ask && !branch) die("--ask-merge holds a branch's merge: give it --branch B");
+  const text = a.pos.join(" ");
   const main = projectRoot();
   const asMain = actsAsMain(main);
+  const note: Note = {
+    at: stamp(), owner: null, branch, text,
+    // Every branch note says whether it holds the merge, so only notes from before 0.4.11 hold it by default.
+    ...(branch ? { ask_merge: ask } : {}),
+    ...(a.flag.keep ? { keep: true } : {}),
+  };
   updateLedger(main, (l) => {
     // A working session's note belongs to its main.
     const owner = asMain ? selfId(l) : ownerOf(l, childKey(main, l));
-    l.notes.push({ at: stamp(), owner: owner || null, branch: a.opt.branch ?? null, text: a.pos.join(" ") });
+    note.owner = owner || null;
+    l.notes.push(note);
   });
+  let warning: string | undefined;
+  if (!ask && looksLikeApproval(text)) {
+    warning = branch
+      ? `this note doesn't hold ${branch}'s merge. For the person to approve it in the queue: hwt note --branch ${branch} --ask-merge "…"; for an approval already given: hwt mq approve <id> --why "…" (then hwt note --drop this one)`
+      : `a merge approval goes in hwt mq approve <id> --why "…", not in a note: the queue keeps it with the change it approved. hwt note --drop this one if that is what it was`;
+  }
+  printJson({ noted: note, ...(warning ? { warning } : {}) });
 }
 
 /** Codex sessions can't be named up front: find the ones the ledger is missing from Codex's own records. */
@@ -217,7 +265,8 @@ function fillCodexSessions(main: string): void {
  * hwt status [--prs] [--full]: everything a restarted main session needs, in one JSON object. Every main and every
  * worktree is listed (with its owner, and mine: true for this main's); notes, tasks and the inbox are this main's.
  * It is read at every start, so by default it leaves out what is over: notes about a branch whose worktree was
- * removed or whose merge is done (counted in notes_hidden), and long task texts are cut. --full shows all.
+ * removed or whose merge is done, notes whose PRs and branches are all over, notes older than notes.hideAfterDays
+ * (not --keep ones, nor ones holding a live merge), all counted in notes_hidden; long task texts are cut. --full shows all.
  */
 export function cmdStatus(args: string[]): void {
   const a = parse(args, { flags: ["prs", "full"] }, "hwt status [--prs] [--full]");
@@ -242,8 +291,9 @@ export function cmdStatus(args: string[]): void {
   const mine = (owner: string | null | undefined) => owns(me, owner);
   const under = (p: string | undefined, d: string) => !!p && (p === d || p.startsWith(d + "/"));
   // Notes carry n, the number hwt note --drop takes, so hiding some doesn't shift them.
-  const allNotes = myNotes(l).map((n, i) => ({ n: i + 1, ...n }));
-  const notes = full ? allNotes : allNotes.filter((n) => !noteIsOver(l, n.branch));
+  const shown = shownNotes(main, l, { all: full, prs });
+  const notes = shown.notes;
+  const hiddenCount = shown.hidden.done + shown.hidden.old;
   const cut = (t: string | undefined) => (full || !t || t.length <= 200 ? t : `${t.slice(0, 200)}… (hwt status --full)`);
   const unacked = myMessages(main, unackedInbox(main), l);
   markShown(main, unacked.map((m) => m.id));
@@ -255,7 +305,8 @@ export function cmdStatus(args: string[]): void {
         live: !!liveTerminal(r), me: id === me,
       })),
       notes,
-      ...(notes.length < allNotes.length ? { notes_hidden: allNotes.length - notes.length } : {}),
+      // Notes are never deleted for this: over (done) or older than notes.hideAfterDays (old), counted here.
+      ...(hiddenCount ? { notes_hidden: hiddenCount, notes_hidden_by: shown.hidden } : {}),
       ...(notes.length > 30 ? { notes_hint: `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>)` } : {}),
       tasks: (l.tasks ?? []).filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner)),
       // One queue for the repo (merges go one at a time), each item marked with the main that handles it.

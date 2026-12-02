@@ -66,7 +66,8 @@ hwt init --main-session     # …and the main-session workflow
   "mergeApproval": { "paths": ["db/migrations/**", ".github/workflows/**"], "maxLines": 400, "ignore": ["**/*.test.ts", "**/__snapshots__/**", "*.lock", "pnpm-lock.yaml"] },
   "mergeQueue": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc" },
   "agent": "claude",
-  "lang": "en"
+  "lang": "en",
+  "notes": { "hideAfterDays": 14 }
 }
 ```
 
@@ -79,6 +80,7 @@ hwt init --main-session     # …and the main-session workflow
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
+| `notes` | `hideAfterDays` (14; 0 = never): notes older than this leave `hwt status` (counted in `notes_hidden`), except `--keep` ones and ones holding a live branch's merge. |
 
 User defaults go in `~/.config/hwt/config.json` (`root`, `agent`, `lang`). Checkouts go where Herdr's own
 *New worktree* puts them (`worktrees.directory` in Herdr's settings, default `~/.herdr/worktrees`), or
@@ -112,7 +114,8 @@ Main-session workflow
 ```
 hwt claim | adopt <worktree>... | main | status [--prs] | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
-hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] TEXT|--drop N
+hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
+hwt note [--branch B [--ask-merge]] [--keep] TEXT | note ls [--all] | note --drop N
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -158,6 +161,14 @@ dependencies declared with `--after` and serializes submissions when `mergeQueue
 launchd on macOS (log: `~/Library/Logs/hwt/mq-daemon.log`); it records your current `PATH`, so
 `gh`, `hc` and your repos' `verify`/`gc` commands resolve the same as in your shell. Rerun install
 after changing `PATH`. A long deploy check in one repo delays the others for that round.
+
+Notes (`hwt note`) are the person's decisions and permissions a main must not lose. A merge approval is not
+one: it goes in `hwt mq approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note
+holds that branch's merge for the person's yes only with `--ask-merge`; branch notes written before 0.4.11 (no
+`ask_merge` in the ledger) still hold it, as they did. `hwt status` leaves out notes that are over (their branch,
+or every `#PR` and branch their text names, merged or dropped) and notes older than `notes.hideAfterDays`
+(14), except `--keep` ones and ones holding a live merge, and counts them in `notes_hidden` / `notes_hidden_by`.
+Nothing is deleted: `hwt status --full` and `hwt note ls --all` show every note.
 
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 
