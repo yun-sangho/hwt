@@ -792,17 +792,17 @@ describe("merge queue runner", () => {
     hwt(["mq", "add", "--pr", "2"], { cwd: wt });
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/e")).toMatchObject({ state: "done" });
+    // Behind the base after feat/e: updated first; the person is asked once it is up to date and CI passed.
+    expect(item("feat/db")).toMatchObject({ state: "updating" });
+    checks(2, "pass");
+    hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
     const ok = json(hwt(["mq", "approve", item("feat/db").id], t1));
-    expect(ok).toMatchObject({ branch: "feat/db", state: "queued", });
+    expect(ok).toMatchObject({ branch: "feat/db", state: "queued", results: [{ id: item("feat/db").id, approved: true }] });
     expect(ok.runner).toStartWith("none");
     expect(ok.next).toContain("don't wait");
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
-    // Behind the base after feat/e: updated first, merged on a later round.
-    expect(item("feat/db")).toMatchObject({ state: "updating" });
-    checks(2, "pass");
     hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(item("feat/db")).toMatchObject({ state: "done" });
   });
@@ -1397,6 +1397,15 @@ describe("merge queue runner", () => {
     sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
     pr(1, "feat/db", "fail");
     hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    // CI fails before anyone is asked: returned, no question.
+    run();
+    expect(item("feat/db").state).toBe("returned");
+    expect(approvals()).toHaveLength(0);
+    // Fixed (same change, rewritten), CI passes: now the person is asked, about this change.
+    sh(["git", "commit", "-q", "--amend", "-m", "db, fixed"], wt);
+    sh(["git", "push", "-q", "-f", "origin", "feat/db"], wt);
+    checks(1, "pass");
+    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
     run();
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
     expect(approvals()).toHaveLength(1);
@@ -1404,7 +1413,8 @@ describe("merge queue runner", () => {
     expect(asked).toBeTruthy();
     hwt(["mq", "approve", item("feat/db").id], t1);
     expect(item("feat/db").approved_patch).toBe(asked);
-    // CI fails: returned. The session rewrites its commits (same change) and queues again under a new id.
+    // Returned anyway (CI rerun failed): the session rewrites its commits (same change) and queues again.
+    checks(1, "fail");
     run();
     expect(item("feat/db").state).toBe("returned");
     const first = item("feat/db").id;
@@ -1418,14 +1428,18 @@ describe("merge queue runner", () => {
     expect(run().merged).toEqual(["feat/db"]);
     expect(approvals()).toHaveLength(1);
 
-    // Another branch: approved, then its change grows. The approval no longer holds.
+    // Another branch, approved ahead while CI runs (no question yet), then its change grows: asked again.
     const w2 = json(hwt(["new", "feat/db2", "--no-space"], t1)).path;
     db(w2, "y\n", "db2");
     sh(["git", "push", "-q", "-u", "origin", "feat/db2"], w2);
     pr(2, "feat/db2", "pending");
     hwt(["mq", "add", "--pr", "2"], { cwd: w2 });
     run();
+    expect(item("feat/db2")).toMatchObject({ state: "queued" });
+    expect(item("feat/db2").asked_patch).toBeUndefined();
+    expect(approvals()).toHaveLength(1);
     hwt(["mq", "approve", item("feat/db2").id], t1);
+    expect(item("feat/db2").approved_patch).toBeTruthy();
     db(w2, "y\nz\n", "db2 more");
     sh(["git", "push", "-q", "origin", "feat/db2"], w2);
     checks(2, "pass");
@@ -1433,9 +1447,110 @@ describe("merge queue runner", () => {
     expect(item("feat/db2")).toMatchObject({ state: "waiting_user" });
     expect(item("feat/db2").why).toStartWith("changed since it was approved; ");
     expect(item("feat/db2").approved).toBeUndefined();
-    expect(approvals()).toHaveLength(3);
+    expect(item("feat/db2").asked_patch).toBeTruthy();
+    expect(approvals()).toHaveLength(2);
     hwt(["mq", "approve", item("feat/db2").id], t1);
+    expect(item("feat/db2").approved_patch).toBe(item("feat/db2").asked_patch);
     expect(run().merged).toEqual(["feat/db2"]);
+
+    // Approved ahead and unchanged: merges once CI passes, without a question.
+    const w3 = json(hwt(["new", "feat/db3", "--no-space"], t1)).path;
+    db(w3, "w\n", "db3");
+    sh(["git", "push", "-q", "-u", "origin", "feat/db3"], w3);
+    pr(3, "feat/db3", "pending");
+    hwt(["mq", "add", "--pr", "3"], { cwd: w3 });
+    hwt(["mq", "approve", item("feat/db3").id], t1);
+    run();
+    checks(3, "pass");
+    expect(run().merged).toEqual(["feat/db3"]);
+    expect(approvals()).toHaveLength(2);
+  });
+
+  test("approval is asked only after CI passes: pending waits, failing returns without asking", () => {
+    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
+    sh(["mkdir", "-p", "db"], wt);
+    writeFileSync(join(wt, "db", "s.sql"), "x\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "db"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
+    pr(1, "feat/db", "pending");
+    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    const r = run();
+    expect(item("feat/db")).toMatchObject({ state: "queued" });
+    expect(r.waiting).toMatchObject([{ branch: "feat/db", step: { act: "wait", why: "CI running" } }]);
+    expect(hwt(["inbox"], t1).out).not.toContain("[merge approval]");
+    checks(1, "fail");
+    run();
+    expect(item("feat/db")).toMatchObject({ state: "returned", why: "CI failed: ci" });
+    expect(hwt(["inbox"], t1).out).not.toContain("[merge approval]");
+  });
+
+  test("mq approve takes several ids, or --all-waiting (mine only); one result per item", () => {
+    const ask = (branch: string, n: number, as: { env: Record<string, string> }) => {
+      const wt = json(hwt(["new", branch, "--no-space"], as)).path;
+      writeFileSync(join(wt, `${branch.replace("/", "-")}.txt`), "x\n");
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", branch], wt);
+      sh(["git", "push", "-q", "-u", "origin", branch], wt);
+      pr(n, branch);
+      hwt(["note", "--branch", branch, "ask me"], as);
+      hwt(["mq", "add", "--pr", String(n)], { cwd: wt });
+    };
+    const t2 = { env: { HC_TERMINAL_ID: "t2" } };
+    hwt(["claim"], t2);
+    ask("feat/a", 1, t1);
+    ask("feat/b", 2, t1);
+    ask("feat/c", 3, t1);
+    ask("feat/other", 4, t2);
+    run();
+    for (const b of ["feat/a", "feat/b", "feat/c", "feat/other"]) expect(item(b).state).toBe("waiting_user");
+    const two = hwt(["mq", "approve", item("feat/a").id, item("feat/b").id, "M0"], t1);
+    expect(two.code).toBe(1);
+    const o = json(two);
+    expect(o.results).toMatchObject([
+      { id: item("feat/a").id, branch: "feat/a", state: "queued", approved: true },
+      { id: item("feat/b").id, branch: "feat/b", state: "queued", approved: true },
+      { id: "M0", error: "no merge request M0" },
+    ]);
+    expect(o.approved_count).toBe(2);
+    const all = json(hwt(["mq", "approve", "--all-waiting"], t1));
+    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true }]);
+    expect(item("feat/other")).toMatchObject({ state: "waiting_user" });
+    expect(json(hwt(["mq", "approve", "--all-waiting"], t1)).results).toEqual([]);
+  });
+
+  test("mergeApproval.ignore: matching files don't count toward maxLines; paths still apply", () => {
+    config({ mainSession: true, mergeApproval: { maxLines: 5, paths: ["db/**"], ignore: ["**/*.test.ts", "*.lock", "db/big.sql"] } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    const many = Array.from({ length: 20 }, (_, i) => `l${i}`).join("\n") + "\n";
+    const wt = json(hwt(["new", "feat/ign", "--no-space"], t1)).path;
+    sh(["mkdir", "-p", "src/deep"], wt);
+    writeFileSync(join(wt, "src", "deep", "x.test.ts"), many);
+    writeFileSync(join(wt, "src", "deep", "bun.lock"), many);
+    writeFileSync(join(wt, "small.ts"), "a\nb\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "ign"], wt);
+    const c = (branch: string) => json(hwt(["mq", "ls", "--all"], t1)).find((x: { branch: string }) => x.branch === branch).checks;
+    sh(["git", "push", "-q", "-u", "origin", "feat/ign"], wt);
+    pr(1, "feat/ign");
+    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    expect(c("feat/ign")).toMatchObject({ lines: 2, approval: "auto" });
+    // Not ignored: over maxLines.
+    writeFileSync(join(wt, "big.ts"), many);
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "big"], wt);
+    sh(["git", "push", "-q", "origin", "feat/ign"], wt);
+    expect(c("feat/ign")).toMatchObject({ lines: 22, approval: "user", approval_why: ["22 lines > 5"] });
+    // An ignored file under an approval path: no lines, but the path still asks.
+    const w2 = json(hwt(["new", "feat/ign2", "--no-space"], t1)).path;
+    sh(["mkdir", "-p", "db"], w2);
+    writeFileSync(join(w2, "db", "big.sql"), many);
+    sh(["git", "add", "."], w2);
+    sh(["git", "commit", "-qm", "db"], w2);
+    sh(["git", "push", "-q", "-u", "origin", "feat/ign2"], w2);
+    pr(2, "feat/ign2");
+    hwt(["mq", "add", "--pr", "2"], { cwd: w2 });
+    expect(c("feat/ign2")).toMatchObject({ lines: 0, approval: "user", approval_why: ["db/**: db/big.sql"] });
   });
 
   test("a failed deploy check: failed, the worktree stays, the log goes back", () => {

@@ -252,10 +252,21 @@ export function baseBranch(main: string, prBase?: string | null): string {
 /** A branch as the remote has it when there is one (that is what the PR merges), else the local branch. */
 const remoteOr = (main: string, b: string) => (hasRef(main, `refs/remotes/origin/${b}`) ? `origin/${b}` : b);
 
+/** A file of --numstat: a rename ("a => b", "dir/{a => b}/f") is the new path. */
+export function numstatPath(p: string): string {
+  return p.replace(/\{[^{}]* => ([^{}]*)\}/g, "$1").replace(/^.* => /, "").replace(/\/{2,}/g, "/");
+}
+
+/** mergeApproval.ignore: a glob matches the path, and one without "/" also a file's name in any folder. */
+export function ignoreMatcher(globs: string[]): (path: string) => boolean {
+  const gs = globs.map((pat) => ({ g: new Bun.Glob(pat), name: !pat.includes("/") }));
+  return (path) => gs.some(({ g, name }) => g.match(path) || (name && g.match(path.slice(path.lastIndexOf("/") + 1))));
+}
+
 /**
  * Checks per item: worktree clean, unpushed commits, commits ahead of the base, behind it, conflicts with it
  * now (git merge-tree), PR state and CI (with gh), and who may merge: "user" when it touches a mergeApproval
- * path, changes more than mergeApproval.maxLines lines, or a note names its branch.
+ * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note names its branch.
  */
 export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">, l = readLedger(main)): Checks {
   const prj = m.pr ? prInfo(main, m.pr) : null;
@@ -271,13 +282,15 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
   const unpushed = headRef === m.branch ? 0 : count(`${head}..${m.branch}`);
   const dirty = existsSync(m.path) ? isDirty(m.path) : null;
   const files = (gitOut(["diff", "--name-only", `${base}...${head}`], main) ?? "").split("\n").filter(Boolean);
+  const cfg = mainConfig(main).mergeApproval ?? {};
+  const ignored = ignoreMatcher(cfg.ignore ?? []);
   const lines = (gitOut(["diff", "--numstat", `${base}...${head}`], main) ?? "")
     .split("\n")
     .reduce((s, x) => {
-      const [a, d] = x.split("\t");
+      const [a, d, path = ""] = x.split("\t");
+      if (path && ignored(numstatPath(path))) return s;
       return s + (Number(a) || 0) + (Number(d) || 0);
     }, 0);
-  const cfg = mainConfig(main).mergeApproval ?? {};
   const why: string[] = [];
   for (const pat of cfg.paths ?? []) {
     const g = new Bun.Glob(pat);
@@ -326,10 +339,6 @@ export function plan(
   if (c.conflict || c.pr.mergeable === "CONFLICTING" || c.pr.mergeStateStatus === "DIRTY") {
     return { act: "return", why: `conflicts with ${c.base}: rebase and push`, rebase: true };
   }
-  if (c.approval === "user" && !approvalHolds(m, c)) {
-    const changed = m.approved ? "changed since it was approved; " : "";
-    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch };
-  }
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
   // Batching merges a PR that is only behind (GitHub says BEHIND when it requires branches up to date).
   if (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !o.batch)) {
@@ -340,6 +349,12 @@ export function plan(
   }
   if (c.pr.ci === "pending" || c.pr.mergeable === "UNKNOWN") return { act: "wait", why: "CI running" };
   if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet" };
+  // The person is asked only about a change that can merge as it is (no conflict, up to date, CI passed):
+  // an approval is never followed by a return for CI. Approved ahead (mq approve before the ask), it holds.
+  if (c.approval === "user" && !approvalHolds(m, c)) {
+    const changed = m.approved ? "changed since it was approved; " : "";
+    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch };
+  }
   if (c.pr.mergeStateStatus === "BLOCKED") return { act: "ask", why: "branch protection blocks the merge (review?)" };
   return { act: "merge" };
 }

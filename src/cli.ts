@@ -29,7 +29,7 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
   hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
                    (one process per computer that drains every repo's queue; install = launchd, macOS)
-  hwt mq approve <id> | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+  hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
 
 Setup
   hwt init [--main-session] [--setup CMD] [--lang en|ko]
