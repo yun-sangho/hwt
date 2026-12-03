@@ -12,7 +12,7 @@ import { tell } from "./session.ts";
 import { followBranch } from "../session.ts";
 import { removeWorktree } from "./worktree.ts";
 import {
-  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, ordered, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
+  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, notifyMain, ownerOf, owns, selfId } from "../session.ts";
@@ -147,15 +147,16 @@ export function cmdMq(args: string[]): void {
       const a = parse(rest, { opts: ["pr", "after", "priority", "post-deploy"] }, "hwt mq add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT]");
       const main = projectRoot();
       const text = a.pos.join(" ");
-      const pr = a.opt.pr ? Number(a.opt.pr) : null;
-      if (a.opt.pr && !Number.isInteger(pr)) die(`--pr needs a number: ${a.opt.pr}`);
+      const given = a.opt.pr ? Number(a.opt.pr) : null;
+      if (a.opt.pr && !Number.isInteger(given)) die(`--pr needs a number: ${a.opt.pr}`);
       const priority = a.opt.priority !== undefined ? Number(a.opt.priority) : undefined;
       if (priority !== undefined && !Number.isInteger(priority)) die(`--priority needs a whole number: ${a.opt.priority}`);
       const here = toplevel();
       if (!here || samePath(here, main)) die("mq add runs in the working worktree (it queues that branch)");
       followBranch(main);
       const b = currentBranch();
-      const prBranch = pr === null ? null : prHeadBranch(main, pr);
+      const pr = given ?? (b ? openPrFor(main, b) : null);
+      const prBranch = given === null ? null : prHeadBranch(main, given);
       if (prBranch && prBranch !== b) {
         die(`PR #${pr} is from ${prBranch}, but this worktree is on ${b}: mq add queues this worktree's own PR. Run it in ${prBranch}'s worktree`);
       }

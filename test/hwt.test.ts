@@ -1551,6 +1551,17 @@ describe("merge queue runner", () => {
     expect(told()).toBe(2);
   });
 
+  test("mq add without --pr finds the branch's open PR", () => {
+    const wt = json(hwt(["new", "feat/no-number", "--no-space"], t1)).path;
+    writeFileSync(join(wt, "n"), "n\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "n"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/no-number"], wt);
+    pr(71, "feat/no-number");
+    expect(hwt(["mq", "add"], { cwd: wt }).code).toBe(0);
+    expect(item("feat/no-number")).toMatchObject({ pr: 71, state: "queued" });
+  });
+
   test("mq add --pr refuses a PR from another branch than the worktree's", () => {
     const wt = json(hwt(["new", "feat/tool-qa", "--no-space"], t1)).path;
     writeFileSync(join(wt, "q"), "q\n");

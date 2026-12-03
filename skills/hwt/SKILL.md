@@ -118,7 +118,7 @@ hwt mq problem "what and how"          # [post-deploy check] found a problem →
 ```
 - Don't report progress, status or completion: every `tell` is a turn in the main's conversation. Send only what it decides: `[worktree request]`, `[task proposal]`, `[decision]` (an answer from the person that other work depends on), anything affecting other work. Short; long text goes in a file or the PR body
 - The PR, its review, CI and the merge are yours: `mq add` is the whole report. When a `[rebase request]`, `[merge returned]` or `[deploy failed]` comes back, fix it here and `mq add` again without telling the main
-- `mq add --pr <n>` takes only this worktree's own PR; another branch's PR is refused (run it in that branch's worktree)
+- `mq add --pr <n>` takes only this worktree's own PR; another branch's PR is refused (run it in that branch's worktree). Without `--pr` it finds the branch's open PR
 - **In line, a fix is just commit and push**: the queue reads the PR's latest commits every pass. No `mq add` again while it is in line (it would only answer `already_in_line`), and never `mq drop` before queuing again. A changed change that needs approval is asked about again by itself
 - **Polishing with the person** (a `--hold` task, or the person keeps asking for changes on this screen): commit and push as you go, but `mq add` only when the person says it is done. Each `mq add` is a request to merge
 - Questions that only matter inside this task: ask the person directly on your screen

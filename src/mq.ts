@@ -144,6 +144,13 @@ export function approvalHolds(m: Pick<Merge, "approved" | "approved_patch">, c: 
   return !m.approved_patch || !c.patch || m.approved_patch === c.patch;
 }
 
+/** The open PR of a branch, or null when it has none or gh can't say. */
+export function openPrFor(main: string, branch: string): number | null {
+  if (!has("gh")) return null;
+  const v = readGhJson(main, ["pr", "view", branch, "--json", "number,state"]);
+  return v?.state === "OPEN" && Number.isInteger(v.number) ? (v.number as number) : null;
+}
+
 /** The branch a PR comes from, or null when gh can't say. */
 export function prHeadBranch(main: string, pr: number): string | null {
   return has("gh") ? nonemptyString(readGhJson(main, ["pr", "view", String(pr), "--json", "headRefName"])?.headRefName) : null;

@@ -80,8 +80,9 @@ else if (args[0] === "api" && args[1] === "graphql") {
     autoMergeRequest: pr.autoMerge ? { enabledAt: "2026-11-26T00:00:00Z" } : null,
   });
 } else if (args[0] === "pr") {
-  const [, sub, n] = args;
-  const pr = s.prs?.[n!];
+  const [, sub, ref] = args;
+  const n = s.prs?.[ref!] ? ref : Object.keys(s.prs ?? {}).find((k) => s.prs![k]!.head === ref && s.prs![k]!.state === "OPEN");
+  const pr = n === undefined ? undefined : s.prs?.[n];
   if (!pr) process.exit(1);
   s.calls.push({ cmd: `gh pr ${sub}`, arg: { n } });
   if (sub === "view") {
@@ -89,6 +90,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
     const behind = pr.state === "OPEN" && count(`${pr.head}..${pr.base}`) > 0;
     out({
       id: "PR_" + n,
+      number: Number(n),
       url: "https://github.com/test/repo/pull/" + n,
       headRefOid: git("rev-parse", pr.head).out,
       state: pr.state,
