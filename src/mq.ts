@@ -144,6 +144,24 @@ export function approvalHolds(m: Pick<Merge, "approved" | "approved_patch">, c: 
   return !m.approved_patch || !c.patch || m.approved_patch === c.patch;
 }
 
+/** The open PR of a branch, or null when it has none or gh can't say. */
+export function openPrFor(main: string, branch: string): number | null {
+  if (!has("gh")) return null;
+  const v = readGhJson(main, ["pr", "view", branch, "--json", "number,state"]);
+  return v?.state === "OPEN" && Number.isInteger(v.number) ? (v.number as number) : null;
+}
+
+/** The branch a PR comes from, or null when gh can't say. */
+export function prHeadBranch(main: string, pr: number): string | null {
+  return has("gh") ? nonemptyString(readGhJson(main, ["pr", "view", String(pr), "--json", "headRefName"])?.headRefName) : null;
+}
+
+/** mergeQueue.ignoreChecks: "*" and "?" match any characters, "/" included (check names read "workflow / job"). */
+export function checkNameMatcher(globs: string[]): (name: string) => boolean {
+  const res = globs.map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`));
+  return (name) => res.some((re) => re.test(name));
+}
+
 export function prInfo(main: string, pr: number): PrInfo | null {
   if (!has("gh")) return null;
   const v = readGhJson(main, ["pr", "view", String(pr), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup,baseRefName,headRefOid,id,url"]);
@@ -151,14 +169,29 @@ export function prInfo(main: string, pr: number): PrInfo | null {
   const rollup: unknown = v.statusCheckRollup ?? [];
   if (!Array.isArray(rollup) || !rollup.every(isObject)) return null;
   const word = (x: Record<string, unknown>) => nonemptyString(x.conclusion) ?? nonemptyString(x.state) ?? "";
-  const failing = rollup
+  const label = (x: Record<string, unknown>) => nonemptyString(x.name) ?? nonemptyString(x.context) ?? "?";
+  const ignored = checkNameMatcher(queueConfig(main).ignoreChecks ?? []);
+  // A check re-run on the same head repeats in the rollup; only its latest run says where it stands.
+  const latest = new Map<string, Record<string, unknown>>();
+  for (const x of rollup) {
+    const key = nonemptyString(x.context) ?? `${nonemptyString(x.workflowName) ?? ""}\0${label(x)}`;
+    // A run still queued has no start yet (GitHub: empty or 0001-01-01): it is the newest of its check.
+    const at = (e: Record<string, unknown>) => {
+      const t = nonemptyString(e.startedAt) ?? nonemptyString(e.createdAt) ?? "";
+      return !t || t.startsWith("0001-") ? "9999" : t;
+    };
+    const prev = latest.get(key);
+    if (!prev || at(x) >= at(prev)) latest.set(key, x);
+  }
+  const checks = [...latest.values()].filter((x) => !ignored(label(x)));
+  const failing = checks
     .filter((x) => ["FAILURE", "CANCELLED", "TIMED_OUT", "ERROR", "ACTION_REQUIRED"].includes(word(x)))
-    .map((x) => nonemptyString(x.name) ?? nonemptyString(x.context) ?? "?");
-  const ci = rollup.length === 0
+    .map(label);
+  const ci = checks.length === 0
     ? null
     : failing.length
       ? "fail"
-      : rollup.every((x) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(word(x)))
+      : checks.every((x) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(word(x)))
         ? "pass"
         : "pending";
   return {

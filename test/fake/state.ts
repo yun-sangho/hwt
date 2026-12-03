@@ -45,6 +45,8 @@ export interface FakePr {
   base: string;
   state: "OPEN" | "MERGED" | "CLOSED";
   checks: "pass" | "fail" | "pending" | "none";
+  /** The statusCheckRollup as GitHub returns it, in place of the one `checks` makes. */
+  rollup?: Record<string, unknown>[];
   mergeQueue?: "required" | "queued";
   autoMerge?: boolean;
   mergeAfterPolls?: number;

@@ -117,6 +117,7 @@ hwt mq problem "무엇이 어떻게"          # [배포 점검] 에 이상 있�
 ```
 - 진행 상황·상태·완료를 보고하지 않는다: `tell` 하나하나가 메인 대화의 한 턴이다. 메인이 판단할 것만 보낸다: `[워크트리 요청]`, `[작업 제안]`, `[결정 공유]`(다른 작업이 기대는 사용자의 답), 다른 작업에 영향을 주는 일. 짧게, 긴 내용은 파일이나 PR 본문에
 - PR·리뷰·CI·머지는 작업 세션 몫이다: `mq add` 가 보고의 전부다. `[리베이스 요청]`·`[머지 반려]`·`[배포 확인 실패]` 가 오면 메인에 알리지 말고 여기서 고쳐 다시 `mq add`
+- `mq add --pr <n>` 은 이 워크트리 자신의 PR 만 받는다. 다른 브랜치의 PR 은 거절한다(그 브랜치의 워크트리에서 실행). `--pr` 없이 실행하면 이 브랜치의 열린 PR 을 찾는다
 - **줄에 있는 동안 고친 것은 commit·push 만 하면 된다**: 큐가 회차마다 PR 의 최신 커밋을 읽는다. 줄에 있는 동안 다시 `mq add` 하지 않고(`already_in_line` 만 답한다), 다시 넣으려고 `mq drop` 하지 않는다. 승인이 필요한 변경이 달라지면 큐가 알아서 다시 묻는다
 - **사용자와 다듬는 중**(`--hold` 작업, 사용자가 이 화면에서 계속 수정을 요청): 그때그때 commit·push 하되 `mq add` 는 사용자가 됐다고 할 때 한다. `mq add` 하나하나가 머지 요청이다
 - 이 작업 안에서만 필요한 질문은 내 화면에서 사용자에게 직접 묻는다
@@ -132,6 +133,7 @@ hwt new feat/x --agent none        # 셸만
 hwt new feat/x --no-space          # 체크아웃만
 hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 폴더(또는 sub)에 자식
 ```
+- 새 브랜치는 HEAD 에서 시작한다. HEAD 가 upstream 보다 뒤처졌으면 방금 fetch 한 upstream 에서 시작한다(stderr 에 알린다). 로컬 커밋이 있거나 upstream 이 없거나 fetch 가 실패하면 HEAD 그대로. 체크아웃 자체는 움직이지 않는다
 - 새 워크트리는 내 것(`owner`)이다. 그 `hwt tell` 은 나에게만 온다
 - 태스크가 에이전트의 첫 프롬프트가 된다. Claude 는 미리 정한 `--session-id` 를 받고 장부에 기록된다
 - 작업 세션은 항상 독립 에이전트다(부모 없음). 내 자식 에이전트가 필요하면 `hc run` 을 쓴다
@@ -149,7 +151,7 @@ hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 �
 - teardown 은 없다: `rm` 은 지우기만 한다. 체크아웃이 남긴 것은 메인이 `rm` 뒤에 돌리는 레포 gc 가 회수한다
 - `mergeApproval`: `paths` 가 맞거나 줄 수가 `maxLines` 를 넘으면 사용자가 머지를 승인한다. `ignore` 에 맞는 파일(테스트·스냅샷·lockfile. `/` 없는 glob 은 어느 폴더의 파일 이름에도 맞는다)은 줄 수에서 뺀다. `paths` 는 그 파일에도 적용된다
 - `maxActive`: 동시에 열어 둘 워크트리 수(이 컴퓨터가 dev 서버·테스트를 나란히 돌릴 수 있는 만큼). 넘으면 `hwt new` 가 거부한다(`--over-limit` 로 넘김)
-- `mergeQueue`: `mq run` 의 머지 방식(`method`), 배포 확인(`verify`, 환경 변수 `HWT_MQ_ID/_BRANCH/_PR/_SHA`, `verifyTimeout` 초), 정리(`cleanup`, `gc`), 뒤처진 PR 갱신 최대 횟수(`maxUpdates`), 워크트리에 커밋 안 된 변경·push 안 된 커밋이 있는 PR 을 반려 전에 기다릴 시간(`dirtyGrace` 초, 기본 300, 0 이면 바로), CI 체크가 아직 없는 PR 을 기다릴지(`requireChecks`, 기본: 레포에 .github/workflows 가 있으면), PR 에 베이스가 없을 때의 `base` 브랜치. `deploy`(`{"workflows": ["deploy.yml"], "cancelledOk": false}`, 그냥 `{}` 도 된다): 스크립트 없이 hwt 가 배포를 확인한다. 머지된 커밋마다 push run 이 성공으로 끝나야 한다. run 이 끝난 때가 배포가 끝난 때다. `workflows` 를 생략하면 그 커밋의 push run 전부를 보고, run 이 하나도 없는 커밋은 배포된 것이 없다고 본다. 뒤 push 에 밀려 취소된 run 이 있으면 그 변경이 배포되지 않았을 수 있어 실패로 본다. 워크플로가 마지막 배포 이후 전부를 배포하게 바꿨다면 `cancelledOk`. `workflows` 를 적는다면 모든 push 에 도는 워크플로만 넣는다. `batch`(true 또는 숫자): 준비된 PR 을 먼저 모두 머지하고 배포 확인은 한 번만. 뒤처지기만 한 PR 은 갱신 없이 머지한다(GitHub 가 최신 브랜치를 요구하면 갱신). 확인 스크립트는 가장 최근 것을 `HWT_MQ_SHA/_PR/…` 로, 전부를 오래된 순서로 `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES` 로 받는다. 실패하면 묶음의 PR 이 모두 `failed` 가 되고 주인 메인을 깨운다. 레포의 배포가 마지막 push 의 변경만이 아니라 머지된 커밋 전부를 배포할 때만 켠다
+- `mergeQueue`: `mq run` 의 머지 방식(`method`), 배포 확인(`verify`, 환경 변수 `HWT_MQ_ID/_BRANCH/_PR/_SHA`, `verifyTimeout` 초), 정리(`cleanup`, `gc`), 뒤처진 PR 갱신 최대 횟수(`maxUpdates`), 워크트리에 커밋 안 된 변경·push 안 된 커밋이 있는 PR 을 반려 전에 기다릴 시간(`dirtyGrace` 초, 기본 300, 0 이면 바로), CI 체크가 아직 없는 PR 을 기다릴지(`requireChecks`, 기본: 레포에 .github/workflows 가 있으면), PR 의 CI 에서 뺄 체크 이름(`ignoreChecks`, glob: 필수가 아니고 끝나지 않는 봇 체크. 같은 커밋에서 다시 돈 체크는 가장 최근 run 만 본다), PR 에 베이스가 없을 때의 `base` 브랜치. `deploy`(`{"workflows": ["deploy.yml"], "cancelledOk": false}`, 그냥 `{}` 도 된다): 스크립트 없이 hwt 가 배포를 확인한다. 머지된 커밋마다 push run 이 성공으로 끝나야 한다. run 이 끝난 때가 배포가 끝난 때다. `workflows` 를 생략하면 그 커밋의 push run 전부를 보고, run 이 하나도 없는 커밋은 배포된 것이 없다고 본다. 뒤 push 에 밀려 취소된 run 이 있으면 그 변경이 배포되지 않았을 수 있어 실패로 본다. 워크플로가 마지막 배포 이후 전부를 배포하게 바꿨다면 `cancelledOk`. `workflows` 를 적는다면 모든 push 에 도는 워크플로만 넣는다. `batch`(true 또는 숫자): 준비된 PR 을 먼저 모두 머지하고 배포 확인은 한 번만. 뒤처지기만 한 PR 은 갱신 없이 머지한다(GitHub 가 최신 브랜치를 요구하면 갱신). 확인 스크립트는 가장 최근 것을 `HWT_MQ_SHA/_PR/…` 로, 전부를 오래된 순서로 `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES` 로 받는다. 실패하면 묶음의 PR 이 모두 `failed` 가 되고 주인 메인을 깨운다. 레포의 배포가 마지막 push 의 변경만이 아니라 머지된 커밋 전부를 배포할 때만 켠다
 - 메시지 태그는 `lang` 을 따른다. 이 문서는 `"lang": "ko"` 기준이고, 기본(en)이면 `[task proposal]`, `[merge approval]` 처럼 영어로 나온다
 
 ## hwt rm

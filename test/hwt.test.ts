@@ -88,6 +88,60 @@ describe("new / rm", () => {
     expect(ledger().worktrees["feat/x"].state).toBe("removed");
   });
 
+  describe("a new branch starts from the latest upstream", () => {
+    let origin: string;
+    const head = (cwd: string) => sh(["git", "rev-parse", "HEAD"], cwd).out.trim();
+    const advanceOrigin = () => {
+      const other = join(dir, "other");
+      sh(["git", "clone", "-q", origin, other], dir);
+      sh(["git", "commit", "-q", "--allow-empty", "-m", "upstream work"], other);
+      sh(["git", "push", "-q", "origin", "main"], other);
+      return head(other);
+    };
+    beforeEach(() => {
+      origin = join(dir, "origin.git");
+      sh(["git", "init", "-q", "--bare", "-b", "main", origin], dir);
+      sh(["git", "remote", "add", "origin", origin]);
+      sh(["git", "push", "-q", "-u", "origin", "main"]);
+    });
+
+    test("a checkout behind its upstream: the branch starts from the upstream, the checkout stays", () => {
+      const behind = head(repo);
+      const tip = advanceOrigin();
+      const r = hwt(["new", "feat/fresh", "--no-space"]);
+      expect(r.code).toBe(0);
+      expect(head(json(r).path)).toBe(tip);
+      expect(r.err).toContain("behind origin/main");
+      expect(head(repo)).toBe(behind);
+    });
+
+    test("local commits not on the upstream: the branch starts from HEAD", () => {
+      advanceOrigin();
+      sh(["git", "commit", "-q", "--allow-empty", "-m", "local only"]);
+      const local = head(repo);
+      const r = hwt(["new", "feat/local", "--no-space"]);
+      expect(r.code).toBe(0);
+      expect(head(json(r).path)).toBe(local);
+      expect(r.err).not.toContain("behind");
+    });
+
+    test("no upstream: the branch starts from HEAD", () => {
+      sh(["git", "checkout", "-q", "-b", "scratch"]);
+      const r = hwt(["new", "feat/noup", "--no-space"]);
+      expect(r.code).toBe(0);
+      expect(head(json(r).path)).toBe(head(repo));
+    });
+
+    test("a fetch that fails warns and starts from HEAD", () => {
+      const local = head(repo);
+      sh(["git", "remote", "set-url", "origin", join(dir, "gone.git")]);
+      const r = hwt(["new", "feat/offline", "--no-space"]);
+      expect(r.code).toBe(0);
+      expect(head(json(r).path)).toBe(local);
+      expect(r.err).toContain("could not fetch");
+    });
+  });
+
   test("with Herdr: one space.new, setup before the agent, task last, worktree label", () => {
     config({ setup: "pnpm install", mainSession: true, lang: "ko" });
     const r = hwt(["new", "feat/y", "--title", "Y 작업", "--task", "do 'it'", "--name", "old", "--detach"]);
@@ -1495,6 +1549,112 @@ describe("merge queue runner", () => {
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     expect(hwt(["mq", "add", "--pr", "1"], { cwd: wt }).code).toBe(0);
     expect(told()).toBe(2);
+  });
+
+  test("mq add without --pr finds the branch's open PR", () => {
+    const wt = json(hwt(["new", "feat/no-number", "--no-space"], t1)).path;
+    writeFileSync(join(wt, "n"), "n\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "n"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/no-number"], wt);
+    pr(71, "feat/no-number");
+    expect(hwt(["mq", "add"], { cwd: wt }).code).toBe(0);
+    expect(item("feat/no-number")).toMatchObject({ pr: 71, state: "queued" });
+  });
+
+  test("mq add --pr refuses a PR from another branch than the worktree's", () => {
+    const wt = json(hwt(["new", "feat/tool-qa", "--no-space"], t1)).path;
+    writeFileSync(join(wt, "q"), "q\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "q"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/tool-qa"], wt);
+    pr(68, "release/2026-12");
+    const r = hwt(["mq", "add", "--pr", "68"], { cwd: wt });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("release/2026-12");
+    expect(r.err).toContain("feat/tool-qa");
+    expect(r.err).toContain("own PR");
+    expect(ledger().merges ?? []).toEqual([]);
+    pr(69, "feat/tool-qa");
+    expect(hwt(["mq", "add", "--pr", "69"], { cwd: wt }).code).toBe(0);
+    expect(item("feat/tool-qa")).toMatchObject({ pr: 69, state: "queued" });
+  });
+
+  describe("check runs repeated on one commit", () => {
+    const run1 = (name: string, conclusion: string, startedAt: string, extra: object = {}) =>
+      ({ __typename: "CheckRun", workflowName: "lint", name, conclusion, status: "COMPLETED", startedAt, ...extra });
+    const rollup = (...entries: object[]) => setFake((s) => void (s.prs![1]!.rollup = entries as Record<string, unknown>[]));
+
+    test("a later passing run replaces an earlier failed one", () => {
+      work("feat/rerun", 1);
+      rollup(run1("Lint", "CANCELLED", "2026-12-01T08:31:16Z"), run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"));
+      expect(run().merged).toEqual(["feat/rerun"]);
+    });
+
+    test("a later passing run wins whichever order GitHub lists them in", () => {
+      work("feat/order", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("Lint", "FAILURE", "2026-12-01T08:31:16Z"));
+      expect(run().merged).toEqual(["feat/order"]);
+    });
+
+    test("a later failing run fails the PR even though an earlier one passed", () => {
+      work("feat/regress", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:16Z"), run1("Lint", "FAILURE", "2026-12-01T08:31:36Z"));
+      expect(run().merged).toEqual([]);
+      expect(item("feat/regress")).toMatchObject({ state: "returned", why: "CI failed: Lint" });
+    });
+
+    test("same job name in another workflow is a different check", () => {
+      work("feat/two", 1);
+      rollup(run1("Lint", "FAILURE", "2026-12-01T08:31:36Z"), run1("Lint", "SUCCESS", "2026-12-01T08:31:16Z", { workflowName: "other" }));
+      expect(run().merged).toEqual([]);
+      expect(item("feat/two")).toMatchObject({ state: "returned" });
+    });
+
+    test("a re-run still queued waits instead of returning on the old failure", () => {
+      work("feat/queued", 1);
+      rollup(run1("Lint", "FAILURE", "2026-12-01T08:31:16Z"), run1("Lint", "", "0001-01-01T00:00:00Z", { status: "QUEUED" }));
+      expect(run().merged).toEqual([]);
+      expect(item("feat/queued")).toMatchObject({ state: "queued" });
+    });
+
+    test("a status context counts by its latest report", () => {
+      work("feat/ctx", 1);
+      rollup(
+        { __typename: "StatusContext", context: "ci/legacy", state: "ERROR", createdAt: "2026-12-01T08:00:00Z" },
+        { __typename: "StatusContext", context: "ci/legacy", state: "SUCCESS", createdAt: "2026-12-01T09:00:00Z" },
+      );
+      expect(run().merged).toEqual(["feat/ctx"]);
+    });
+
+    test("mergeQueue.ignoreChecks drops a bot check that never finishes", () => {
+      config({ mainSession: true, mergeQueue: { ignoreChecks: ["CodeRabbit*"] } });
+      work("feat/bot", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
+      expect(run().merged).toEqual(["feat/bot"]);
+    });
+
+    test("without ignoreChecks the pending bot check holds the PR", () => {
+      work("feat/botwait", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
+      expect(run().merged).toEqual([]);
+      expect(item("feat/botwait").state).toBe("queued");
+    });
+
+    test("ignoreChecks matches names that contain a slash", () => {
+      config({ mainSession: true, mergeQueue: { ignoreChecks: ["chart-lint / *"] } });
+      work("feat/slash", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("chart-lint / chart Lint", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
+      expect(run().merged).toEqual(["feat/slash"]);
+    });
+
+    test("when every check is ignored, a repo that requires checks keeps waiting", () => {
+      config({ mainSession: true, mergeQueue: { ignoreChecks: ["*"], requireChecks: true } });
+      work("feat/allign", 1);
+      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"));
+      expect(run().merged).toEqual([]);
+      expect(item("feat/allign").state).toBe("queued");
+    });
   });
 
   test("a dirty or unpushed worktree waits for mergeQueue.dirtyGrace, then goes back; it never merges so", () => {
