@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { parse } from "../args.ts";
 import { adapterFor } from "../agents.ts";
 import { checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot } from "../config.ts";
-import { currentBranch, git, gitOut, isDirty, realpath, samePath, toplevel, worktreeList } from "../git.ts";
+import { currentBranch, git, gitOut, isDirty, newBranchStart, realpath, samePath, toplevel, worktreeList } from "../git.ts";
 import { childKey, findChild, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
@@ -91,7 +91,7 @@ export function cmdNew(args: string[]): void {
       }
     }
     const exists = git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], main).ok;
-    const add = exists ? ["worktree", "add", wt, branch] : ["worktree", "add", "-b", branch, wt, "HEAD"];
+    const add = exists ? ["worktree", "add", wt, branch] : ["worktree", "add", "-b", branch, wt, newBranchStart(toplevel() ?? main)];
     if (!run(["git", ...add], { cwd: toplevel() ?? main, passthrough: true }).ok) die("git worktree add failed");
     created = true;
   }

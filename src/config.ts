@@ -49,6 +49,11 @@ export interface MergeQueueConfig {
    * likely still at it) before it goes back. It never merges like that. 0: back at once. Default 300.
    */
   dirtyGrace?: number;
+  /**
+   * Patterns of check names ("*" and "?" match any characters, "/" included) (a check's name, or a status's context) the runner leaves out of a PR's CI:
+   * a bot check that is not required and never finishes. A check re-run on the same commit counts by its latest run.
+   */
+  ignoreChecks?: string[];
   /** Times the runner brings a PR up to date with its base before returning it. Default 3. */
   maxUpdates?: number;
   /**

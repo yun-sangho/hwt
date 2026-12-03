@@ -1,6 +1,6 @@
 // Git queries. Every hwt command runs from inside a checkout of the repo (main or linked).
 import { realpathSync } from "node:fs";
-import { die, run, runOut } from "./util.ts";
+import { die, run, runOut, warn } from "./util.ts";
 
 export function git(args: string[], cwd?: string) {
   return run(["git", ...args], { cwd });
@@ -76,4 +76,27 @@ export function touchedPaths(wt: string, main: string): string[] {
   if (base) for (const f of (gitOut(["diff", "--name-only", base], wt) ?? "").split("\n")) if (f) set.add(f);
   for (const l of (gitOut(["status", "--porcelain"], wt) ?? "").split("\n")) if (l.length > 3) set.add(l.slice(3));
   return [...set].sort();
+}
+
+/**
+ * Where a new branch starts: HEAD, unless HEAD is a strict ancestor of its upstream (a local master left behind),
+ * then the freshly fetched upstream. Local commits, no upstream, or a failed fetch (offline) leave it at HEAD.
+ */
+export function newBranchStart(cwd: string): string {
+  const upstream = gitOut(["rev-parse", "--abbrev-ref", "@{upstream}"], cwd);
+  const branch = currentBranch(cwd);
+  const remote = branch ? gitOut(["config", `branch.${branch}.remote`], cwd) : null;
+  const merge = branch ? gitOut(["config", `branch.${branch}.merge`], cwd) : null;
+  if (!upstream || !remote || !merge) return "HEAD";
+  if (remote !== ".") {
+    if (!git(["fetch", "--quiet", remote, merge], cwd).ok) {
+      warn(`could not fetch ${upstream}; branching from HEAD`);
+      return "HEAD";
+    }
+  }
+  if (!git(["merge-base", "--is-ancestor", "HEAD", "@{upstream}"], cwd).ok) return "HEAD";
+  const [head, up] = [gitOut(["rev-parse", "HEAD"], cwd), gitOut(["rev-parse", "@{upstream}"], cwd)];
+  if (!head || !up || head === up) return "HEAD";
+  warn(`${branch} is behind ${upstream}; branching from ${upstream}`);
+  return up;
 }
