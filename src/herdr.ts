@@ -13,6 +13,8 @@ export interface Terminal {
   labels?: Record<string, string>;
   parent?: string | null;
   created_ms?: number;
+  /** Turns the agent finished (hc counts one when a turn ends). */
+  turn?: number;
 }
 
 export interface Space {
@@ -154,6 +156,21 @@ export const inDir = (t: Terminal, dir: string) => under(t.cwd, dir);
 export function statusWord(t: Terminal): string | null {
   if (!t.status) return null;
   return typeof t.status === "string" ? t.status : (t.status.state ?? null);
+}
+
+/** The live agent terminal working in <dir> (a worktree), if any. */
+export function agentIn(dir: string): Terminal | null {
+  return terminals().find((t) => isLive(t) && isAgent(t) && inDir(t, dir)) ?? null;
+}
+
+/**
+ * Where a talk with the agent in <dir> stands: its terminal, and the turn it reaches once the turn it is in now
+ * ends (hc counts a turn when it ends). Null when that can't be read (no hc, Herdr off, no agent, no turn).
+ */
+export function talkMark(dir: string): { terminal: string; turn: number } | null {
+  const t = agentIn(dir);
+  if (!t || typeof t.turn !== "number") return null;
+  return { terminal: t.address, turn: t.turn + (statusWord(t) === "working" ? 1 : 0) };
 }
 
 export const myTerminal = () => process.env.HC_TERMINAL_ID || "";

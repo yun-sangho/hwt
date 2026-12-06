@@ -22,6 +22,7 @@ export interface Messages {
     postDeploy: string;
     postDeployProblem: string;
     checkOverdue: string;
+    cleanupHeld: string;
   };
   /** To the working session once its PR is deployed: what to check, and how to answer. */
   postDeployCheck(id: string, verify: string[], post: string[]): string;
@@ -29,6 +30,10 @@ export interface Messages {
   verifyInTask(verify: string[]): string;
   /** After the runner merged the base into a PR branch: what the working session does. */
   baseUpdated: string;
+  /** Why cleanup kept a merged worktree whose session the person is still talking with (its hold reason). */
+  stillTalking(how: string): string;
+  /** To the owning main: the worktree stayed for that talk; ask the person, then remove it. */
+  cleanupHeld(wt: string, why: string): string;
   /** After a return: how to get back in line. */
   requeue: string;
   /** Appended to a log entry put in front of a main: it only keeps the main's picture current. */
@@ -61,6 +66,7 @@ const en: Messages = {
     postDeploy: "[post-deploy check]",
     postDeployProblem: "[post-deploy problem]",
     checkOverdue: "[check overdue]",
+    cleanupHeld: "[cleanup held]",
   },
   postDeployCheck: (id, verify, post) =>
     `deployed. Check production now, read-only and with test accounts only:\n` +
@@ -92,6 +98,10 @@ const en: Messages = {
     `[hwt] You are child session "${name}" in ${folder}, a plain folder (no git): other sessions work in the same folder, ` +
     `so change only the files your task is about and say in hwt tell which ones you changed. There is no PR or merge queue here; ` +
     `report [done] with hwt tell when finished.`,
+  stillTalking: (how) => `still talking after the merge (${how})`,
+  cleanupHeld: (wt, why) =>
+    `merged, but the worktree ${wt} and its session stay: ${why}. Ask the person whether they are done talking with that session; ` +
+    `once they say so, hwt hold --release ${wt} and hwt rm -D --kill-agents ${wt} (or hwt rm --release-hold -D --kill-agents ${wt})`,
   promoted: (wt, branch) =>
     `[now a main] ${wt} (${branch}) is a main session of its own now: it owns this worktree and its PR, and no longer reports to you`,
   mainOnly: (main, cmd, now) =>
@@ -131,6 +141,7 @@ const ko: Messages = {
     postDeploy: "[배포 점검]",
     postDeployProblem: "[배포 후 이상]",
     checkOverdue: "[점검 미완료]",
+    cleanupHeld: "[정리 보류]",
   },
   postDeployCheck: (id, verify, post) =>
     `배포됐다. 지금 운영에서 아래를 점검한다(읽기 전용, 테스트 계정만):\n` +
@@ -159,6 +170,10 @@ const ko: Messages = {
   folderChild: (name, folder) =>
     `[hwt] 이 세션은 ${folder} 의 자식 세션 "${name}" 이다. git 이 아닌 일반 폴더라 다른 세션도 같은 폴더에서 일한다. ` +
     `맡은 작업의 파일만 고치고, 바꾼 파일을 hwt tell 로 알린다. 여기엔 PR·머지 큐가 없으니 끝나면 hwt tell 로 [완료] 를 보고한다.`,
+  stillTalking: (how) => `머지 뒤에도 대화 중이라 남김 (${how})`,
+  cleanupHeld: (wt, why) =>
+    `머지는 끝났지만 워크트리 ${wt} 와 그 세션을 남겼다: ${why}. 사용자에게 그 세션과 이야기가 끝났는지 묻고, ` +
+    `끝났다고 하면 hwt hold --release ${wt} 후 hwt rm -D --kill-agents ${wt} (또는 hwt rm --release-hold -D --kill-agents ${wt})`,
   promoted: (wt, branch) =>
     `[메인 독립] ${wt} (${branch}) 는 이제 독립된 메인 세션이다: 이 워크트리와 PR 을 스스로 맡고, 더는 이쪽에 보고하지 않는다`,
   mainOnly: (main, cmd, now) =>

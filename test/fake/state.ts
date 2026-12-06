@@ -12,6 +12,8 @@ export interface FakeTerminal {
   parent: string | null;
   created_ms: number;
   argv?: string[];
+  /** Turns the agent finished, as the real hc counts them (one when a turn ends). */
+  turn?: number;
 }
 
 export interface FakeState {
