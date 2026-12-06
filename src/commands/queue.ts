@@ -160,6 +160,8 @@ export function cmdMq(args: string[]): void {
       if (prBranch && prBranch !== b) {
         die(`PR #${pr} is from ${prBranch}, but this worktree is on ${b}: mq add queues this worktree's own PR. Run it in ${prBranch}'s worktree`);
       }
+      // Where this session's talk stands: cleanup after the merge leaves it if the person talks on with it.
+      const talk = herdr.talkMark(here);
       const initialId = shortId("M");
       let id = initialId;
       let kept: number | undefined;
@@ -208,6 +210,7 @@ export function cmdMq(args: string[]): void {
           updates: 0,
           ...(verify?.length ? { verify } : {}),
           ...(post?.length ? { post_deploy: post } : {}),
+          ...(talk ? { talk } : {}),
           // An approval comes along when it says what it approved: the runner asks again if the change is not that one.
           ...(prev?.approved && prev.approved_patch
             ? { approved: prev.approved, approved_why: prev.approved_why ?? "", approved_patch: prev.approved_patch }
@@ -373,9 +376,11 @@ export function cmdMq(args: string[]): void {
       const text = sub === "release" ? (a.opt.result ?? a.pos.join(" ")) : a.pos.join(" ");
       if (sub === "problem" && !text) die(`say what is wrong; usage: ${usage}`);
       const by = herdr.myTerminal() || selfId(l) || "user";
+      // The [post-deploy check] made a turn of its own: the talk is measured from this one on.
+      const talk = sub === "release" ? herdr.talkMark(l.merges?.find((m) => m.id === id)?.path ?? toplevel() ?? "") : null;
       const item = withItem(main, id, (m) => {
         if (m.state !== "checking") die(`${id} is ${m.state}, not checking`);
-        if (sub === "release") Object.assign(m, { released: stamp(), check_result: text });
+        if (sub === "release") Object.assign(m, { released: stamp(), check_result: text, ...(talk ? { talk } : {}) });
         else {
           m.check_result = text;
           move(m, "failed", by, `post-deploy check: ${text}`);

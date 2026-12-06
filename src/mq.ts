@@ -20,7 +20,7 @@ import { appendInbox, readLedger, updateLedger, type Ledger, type Merge, type Me
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf } from "./session.ts";
-import { die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
+import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
 
@@ -700,7 +700,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
    * front of it: the working session handles it), or nothing with toMain false.
    */
   const giveBack = (x: Merge, text: string, toMain = true): boolean => {
-    const agent = herdr.terminals().find((t) => herdr.isLive(t) && herdr.isAgent(t) && herdr.inDir(t, x.path))?.address;
+    const agent = herdr.agentIn(x.path)?.address;
     if (agent) herdr.send(agent, text);
     const owner = toMain ? ownerOf(readLedger(main), x.branch) : null;
     if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text: text.split("\n")[0]!, wake: false });
@@ -842,6 +842,26 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     return false;
   };
 
+  /**
+   * Someone is talking with the item's working session after it queued (or released) it: its agent terminal
+   * finished more turns than the one it queued in, or works now past that turn. How, or null: nothing says so,
+   * or it can't be told (no hc, Herdr off, no live agent, no turn recorded), and cleanup goes on as before.
+   */
+  const stillTalking = (x: Merge): string | null => {
+    const mark = x.talk;
+    if (!mark) return null;
+    const t = herdr.agentIn(x.path);
+    if (!t) return null;
+    const working = herdr.statusWord(t) === "working";
+    // Another terminal (the session was restarted): its turns don't compare; working is all there is to go by.
+    if (t.address !== mark.terminal) return working ? `working in ${t.address}` : null;
+    if (typeof t.turn !== "number") return null;
+    if (t.turn > mark.turn) return `turn ${mark.turn}→${t.turn}`;
+    // Working on the turn it queued in is that turn ending, not a talk.
+    if (working && t.turn === mark.turn) return `working, turn ${t.turn}`;
+    return null;
+  };
+
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
@@ -858,9 +878,21 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const notes: string[] = [];
     const w = l.worktrees[x.branch];
     const ownMain = !!w?.self_main;
+    let talking: string | null = null;
     if (ownMain) notes.push("worktree kept: its session is a main of its own");
     else if (w?.state === "active" && w.hold) notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
-    else if (w?.state === "active") {
+    else if (w?.state === "active" && (talking = stillTalking(x))) {
+      // The person is still talking with its session: the merge is done, the talk isn't. Kept on hold until
+      // they say it is over (the owning main asks them).
+      const wt = basename(x.path);
+      const why = m.stillTalking(talking);
+      updateLedger(main, (l2) => {
+        const y = l2.worktrees[x.branch];
+        if (y?.state === "active") y.hold = why;
+      });
+      notes.push(`worktree kept: ${why}`);
+      tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(wt, why)}`);
+    } else if (w?.state === "active") {
       try {
         o.remove(x.branch);
       } catch (e) {

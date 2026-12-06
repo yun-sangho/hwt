@@ -146,6 +146,12 @@ export interface Merge {
   asked_patch?: string;
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;
+  /**
+   * The working session's agent terminal when it queued (mq add) or released (mq release) this item, and the
+   * hc turn it may reach without anyone having talked to it: its turn then, plus the one it was in. Past that,
+   * cleanup keeps the worktree and its terminal (the person is still talking with it).
+   */
+  talk?: { terminal: string; turn: number };
   [stateStamp: string]: unknown;
 }
 

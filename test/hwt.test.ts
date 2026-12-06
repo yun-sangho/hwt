@@ -1186,6 +1186,80 @@ describe("merge queue runner", () => {
     expect(item("docs/g").why).toContain("on hold");
   });
 
+  describe("cleanup and a session the person still talks with", () => {
+    /** A worktree with its agent terminal tw (status, turn) that queues its PR from that terminal. */
+    const talking = (branch: string, n: number, status: string, turn?: number) => {
+      const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
+      writeFileSync(join(wt, "f"), "f\n");
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", branch], wt);
+      sh(["git", "push", "-q", "-u", "origin", branch], wt);
+      pr(n, branch);
+      setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status, state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2, ...(turn === undefined ? {} : { turn }) }));
+      expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
+      return wt;
+    };
+    const tw = (status: string, turn: number) => setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { status, turn }));
+    const twState = () => fake().terminals.find((t) => t.address === "tw")!.state;
+    const held = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x)).filter((x) => x.text.startsWith("[cleanup held]"));
+
+    test("the turn it queued in ended and nothing more: cleaned up", () => {
+      const wt = talking("feat/t", 1, "working", 3);
+      expect(item("feat/t").talk).toEqual({ terminal: "tw", turn: 4 });
+      tw("done", 4);
+      expect(run().merged).toEqual(["feat/t"]);
+      expect(existsSync(wt)).toBe(false);
+      expect(twState()).toBe("exited");
+      expect(held()).toEqual([]);
+    });
+
+    test("more turns since: merged and closed out, but the worktree and its session stay on hold; the main is woken", () => {
+      const wt = talking("feat/t", 1, "working", 3);
+      // Queued again while in line: the mark stays where it was.
+      tw("working", 5);
+      expect(json(hwt(["mq", "add", "--pr", "1"], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } })).already_in_line).toBe(true);
+      expect(item("feat/t").talk).toEqual({ terminal: "tw", turn: 4 });
+      tw("done", 6);
+      expect(run().merged).toEqual(["feat/t"]);
+      expect(item("feat/t").state).toBe("done");
+      expect(item("feat/t").why).toContain("still talking after the merge (turn 4→6)");
+      expect(existsSync(wt)).toBe(true);
+      expect(twState()).toBe("live");
+      expect(ledger().worktrees["feat/t"]).toMatchObject({ state: "active", hold: "still talking after the merge (turn 4→6)" });
+      expect(originBranch("feat/t").code).not.toBe(0);
+      const h = held();
+      expect(h).toHaveLength(1);
+      expect(h[0].wake).toBe(true);
+      expect(h[0].text).toContain("PR #1");
+      expect(h[0].text).toContain("hwt hold --release feat-t");
+      // Once the person says the talk is over: released and removed as usual.
+      expect(hwt(["rm", "feat/t", "-D", "--kill-agents", "--release-hold"], t1).code).toBe(0);
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    test("working past the turn it queued in: kept", () => {
+      const wt = talking("feat/w", 1, "done", 4);
+      expect(item("feat/w").talk).toEqual({ terminal: "tw", turn: 4 });
+      tw("working", 4);
+      expect(run().merged).toEqual(["feat/w"]);
+      expect(existsSync(wt)).toBe(true);
+      expect(ledger().worktrees["feat/w"].hold).toContain("working, turn 4");
+    });
+
+    test("still ending the turn it queued in: not a talk, cleaned up", () => {
+      const wt = talking("feat/x", 1, "working", 7);
+      expect(run().merged).toEqual(["feat/x"]);
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    test("no turn to read: cleaned up as before", () => {
+      const wt = talking("feat/n", 1, "working");
+      expect(item("feat/n").talk).toBeUndefined();
+      expect(run().merged).toEqual(["feat/n"]);
+      expect(existsSync(wt)).toBe(false);
+    });
+  });
+
   test("an accepted GitHub merge queue entry preserves the worktree until the PR merges", () => {
     const wt = work("feat/native", 1);
     setFake((s) => void (s.prs![1]!.mergeQueue = "required"));

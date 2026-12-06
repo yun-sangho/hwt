@@ -146,6 +146,14 @@ request as it is (`already_in_line: true`; only the note and `--post-deploy`, if
 after a return or failure makes a new request that keeps the place in line, as before.
 `--pr N` must be the PR of the worktree's own branch: `mq add` refuses another branch's PR (it would queue the wrong branch).
 
+Cleanup after a merge leaves a working session the person is still talking with. `mq add` (and `mq release`)
+records the agent terminal's hc turn, counting the turn it runs in as its own (hc counts a turn when it ends).
+If at cleanup that terminal has finished more turns, or is working past that turn, the worktree and its
+terminal stay, on hold ("still talking after the merge (turn a→b)"); the merge, deploy check, remote branch
+removal, gc, fast-forward and task close happen as always, and the owning main gets `[cleanup held]`, awake: it
+asks the person, then `hwt hold --release <wt>` and `hwt rm -D --kill-agents <wt>`. Without a turn to read (no
+hc, Herdr off) cleanup goes on as before.
+
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeQueue.dirtyGrace` seconds (300) from the first pass
 that saw it, and goes back only if it is still so. It never merges that way.
