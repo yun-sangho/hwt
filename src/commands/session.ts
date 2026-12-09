@@ -168,8 +168,7 @@ const NOTE_USAGE =
   "hwt note [--branch B [--ask-merge]] [--keep] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
 
 /** The notes this main keeps: its own and the ones nobody owns, oldest first (what hwt status shows). */
-function myNotes(l: Ledger) {
-  const me = selfId(l);
+function myNotes(l: Ledger, me = selfId(l)) {
   return l.notes.filter((n) => owns(me, n.owner));
 }
 
@@ -177,9 +176,9 @@ function myNotes(l: Ledger) {
  * This main's notes, each with n (what --drop takes, so hiding some doesn't shift them) and asks_merge when it
  * holds its branch's merge. Without all, the ones over or old are left out and counted by why.
  */
-function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrStates }) {
+export function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrStates; me?: string }) {
   const days = noteHideDays(main);
-  const every = myNotes(l).map((n, i) => ({ n: i + 1, ...n, ...(noteAsksMerge(n) ? { asks_merge: true } : {}) }));
+  const every = myNotes(l, o.me ?? selfId(l)).map((n, i) => ({ n: i + 1, ...n, ...(noteAsksMerge(n) ? { asks_merge: true } : {}) }));
   const hidden = { done: 0, old: 0 };
   const notes = every.filter((n) => {
     const why = o.all ? null : noteHidden(l, n, { days, prs: o.prs });

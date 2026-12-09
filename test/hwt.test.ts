@@ -2263,6 +2263,84 @@ describe("tools", () => {
     expect(p.out).toContain("main session of repo (worktree feat-h)");
   });
 
+  const brief = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);
+  const setNotes = (notes: object[], tasks?: object[]) => {
+    if (!existsSync(join(repo, ".git", "hwt", "ledger.json"))) hwt(["note", "seed"]);
+    const l = ledger();
+    l.notes = notes;
+    if (tasks) l.tasks = tasks;
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+  };
+
+  test("hook session-start: notes as status shows them (over and old hidden, --keep stays), ledger first, notes last", () => {
+    config({ mainSession: true, notes: { hideAfterDays: 14 } });
+    hwt(["new", "feat/live", "--no-space"]);
+    hwt(["task", "add", "ship it"]);
+    hwt(["note", "old general"]);
+    hwt(["note", "--keep", "standing rule"]);
+    hwt(["note", "feat/gone waits for the API"]);
+    hwt(["note", "fresh"]);
+    const l = ledger();
+    for (const n of l.notes.slice(0, -1)) n.at = "2026-01-01T10:00:00+0900";
+    l.merges = [{ id: "M1", seq: 1, branch: "feat/gone", pr: 7, path: "/x", state: "done", requested: "2026-01-01T10:00:00+0900", history: [] }];
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    const b = brief(out);
+    // --keep first, then newest first.
+    expect(b.notes).toEqual(["standing rule", "fresh"]);
+    expect(b.notes_hidden).toBe(2);
+    expect(b.notes_hidden_by).toEqual({ done: 1, old: 1 });
+    expect(b.notes_omitted).toBeUndefined();
+    // The ledger summary comes before the notes, so a cut preview still shows it.
+    const keys = Object.keys(b);
+    expect(keys.indexOf("tasks")).toBeLessThan(keys.indexOf("notes"));
+    expect(keys.indexOf("worktrees")).toBeLessThan(keys.indexOf("notes"));
+    expect(keys.at(-1)).toBe("notes");
+    expect(out.indexOf('"tasks"')).toBeLessThan(out.indexOf('"notes"'));
+  });
+
+  test("hook session-start: stays under Claude Code's 10,000-character cap; --keep and the newest notes go in, the rest are counted", () => {
+    config({ mainSession: true });
+    hwt(["new", "feat/live", "--no-space"]);
+    hwt(["task", "add", "ship it"]);
+    const now = Date.now();
+    const at = (i: number) => new Date(now - (600 - i) * 60_000).toISOString();
+    setNotes([
+      { at: at(0), owner: null, branch: null, text: "oldest rule", keep: true },
+      ...Array.from({ length: 300 }, (_, i) => ({ at: at(i + 1), owner: null, branch: null, text: `note ${i + 1} ${"x".repeat(60)}` })),
+    ]);
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    expect(out.length).toBeLessThanOrEqual(9000);
+    const b = brief(out);
+    expect(b.tasks.map((t: { title: string }) => t.title)).toEqual(["ship it"]);
+    expect(b.worktrees.map((w: { branch: string }) => w.branch)).toEqual(["feat/live"]);
+    expect(b.notes[0]).toBe("oldest rule");
+    expect(b.notes[1]).toStartWith("note 300 ");
+    expect(b.notes[2]).toStartWith("note 299 ");
+    expect(b.notes.length).toBeGreaterThan(10);
+    expect(b.notes_omitted).toBe(301 - b.notes.length);
+    expect(b.notes_hint).toContain("hwt note ls");
+    expect(Object.keys(b).at(-1)).toBe("notes");
+  });
+
+  test("hook session-start: a very long note is cut; an oversized ledger summary is trimmed, never the cap broken", () => {
+    config({ mainSession: true });
+    setNotes([{ at: new Date().toISOString(), owner: null, branch: null, text: "y".repeat(5000) }]);
+    let b = brief(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
+    expect(b.notes[0].length).toBeLessThan(600);
+    expect(b.notes[0]).toContain("hwt note ls");
+    setNotes(ledger().notes, Array.from({ length: 150 }, (_, i) => ({
+      id: `T${i}`, title: `task ${i} ${"z".repeat(80)}`, detail: "", touches: [], from: "main", owner: null,
+      added: new Date().toISOString(), state: "queued", decision: null, why: null, branch: null,
+    })));
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    expect(out.length).toBeLessThanOrEqual(9000);
+    b = brief(out);
+    expect(b.tasks_omitted).toBe(150 - b.tasks.length);
+    expect(b.tasks[0].title).toStartWith("task 0 ");
+    expect(b.hint).toContain("hwt status");
+  });
+
   test("shell-init prints a wrapper", () => {
     expect(hwt(["shell-init", "bash"]).out).toContain("command hwt");
     expect(hwt(["shell-init", "fish"]).out).toContain("function hwt");

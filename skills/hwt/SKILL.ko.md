@@ -32,7 +32,7 @@ description: git 워크트리를 만들거나 지울 때, 그리고 메인 세�
 
 ```sh
 hwt claim                     # 세션 시작 시(메인 체크아웃에서는 SessionStart 훅이 한다). 다른 메인은 그대로 메인
-hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부
+hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부. 세션 시작 브리핑도 같은 메모를 숨기고 9,000자 안에 맞춘다: 장부 요약이 먼저, 메모는 맨 뒤(--keep 먼저, 그다음 최신 순)이고 못 넣은 것은 notes_omitted 개수로(hwt note ls)
 hwt adopt <worktree>...       # 사라진 메인의 워크트리 넘겨받기(안 읽은 메시지도 같이 온다)
 hwt mains [ls]                # 모든 메인: live, owns
 hwt mains prune [--release] [--dry-run]   # 사라진 메인 정리. 워크트리를 가진 메인은 --release 없이는 남긴다(주면 그 일은 주인 없음이 된다)

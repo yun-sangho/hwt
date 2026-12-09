@@ -191,6 +191,12 @@ or every `#PR` and branch their text names, merged or dropped) and notes older t
 (14), except `--keep` ones and ones holding a live merge, and counts them in `notes_hidden` / `notes_hidden_by`.
 Nothing is deleted: `hwt status --full` and `hwt note ls --all` show every note.
 
+The session-start briefing a main gets (`hwt hook session-start`) hides the same notes and stays under 9,000
+characters: Claude Code puts at most 10,000 characters of hook output into the session and keeps only the first
+2,000 of anything longer. Tasks, merges, unread messages and worktrees come first; notes come last, `--keep` ones
+first and then the newest, each cut at 400 characters. Notes that don't fit are counted in `notes_omitted`
+(`hwt note ls` shows them); if the summary alone is too long, its lists are cut and counted in `<list>_omitted`.
+
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 
 Optional, only without the main-session workflow (there `hwt rm` runs in the main checkout): run in
