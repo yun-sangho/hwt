@@ -14,6 +14,7 @@ import { worktreesRoot } from "./config.ts";
 import { gitOut } from "./git.ts";
 import { isGit } from "./project.ts";
 import { readLedger } from "./ledger.ts";
+import { syncGitHub } from "./drift.ts";
 import { IN_FLIGHT, leaseLive, runQueue, type RunEvent } from "./mq.ts";
 import { die, run, shellWords, sleepMs, stamp } from "./util.ts";
 import { selfCommand } from "./messages.ts";
@@ -108,6 +109,11 @@ export function daemonRound(o: DaemonOptions): { repo: string; events?: RunEvent
       continue;
     }
     try {
+      // Every 10 minutes: close tasks whose PR merged outside the queue, mark closed PRs (hwt sync).
+      const s = syncGitHub(main);
+      if (s.tasks_done.length + s.prs_closed.length + s.worktrees_merged.length) {
+        log(`${main}: sync ${JSON.stringify({ tasks_done: s.tasks_done, prs_closed: s.prs_closed, worktrees_merged: s.worktrees_merged })}`);
+      }
       if (!hasWork(main)) continue;
       if (leaseLive(readLedger(main).mq?.lease)) {
         out.push({ repo: main, skipped: "another runner holds the queue" });

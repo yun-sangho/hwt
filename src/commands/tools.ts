@@ -13,6 +13,7 @@ import { basename, die, has, printJson, run, runOut, warn } from "../util.ts";
 import { liveDaemon, serviceInstalled } from "../daemon.ts";
 import { claudeDir, claudeHookInstalled, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
 import { shownNotes } from "./session.ts";
+import { ledgerDrift } from "../drift.ts";
 
 const INIT_USAGE = "hwt init [--main-session] [--setup CMD] [--lang en|ko] [--force]";
 
@@ -217,11 +218,15 @@ export function fitBrief(
   if (Object.keys(trimmed).length) b.hint = "the briefing is cut to fit: hwt status shows everything";
   const order = [...notes.filter((n) => n.keep), ...notes.filter((n) => !n.keep).reverse()];
   const texts = order.map((n) => (n.text.length > NOTE_MAX ? `${n.text.slice(0, NOTE_MAX)}… (hwt note ls)` : n.text));
+  // Many notes usually means old decisions left standing next to the ones that changed them.
+  const review = texts.length > 30 ? `${texts.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
   const out = (k: number) => {
     const left = texts.length - k;
+    const hint = [left ? `${left} older notes left out to fit: hwt note ls shows them all` : "", review].filter(Boolean).join("; ");
     return {
       ...b,
-      ...(left ? { notes_omitted: left, notes_hint: `${left} older notes left out to fit: hwt note ls shows them all` } : {}),
+      ...(left ? { notes_omitted: left } : {}),
+      ...(hint ? { notes_hint: hint } : {}),
       notes: texts.slice(0, k),
     };
   };
@@ -280,11 +285,14 @@ export async function cmdHook(args: string[]): Promise<void> {
       const mine = (o: string | null | undefined) => owns(id, o);
       const others = Object.keys(l.mains).filter((x) => x !== id).length;
       const shown = shownNotes(main, l, { all: false, me: id });
-      const hidden = shown.hidden.done + shown.hidden.old;
+      const hidden = shown.hiddenCount;
+      const drift = ledgerDrift(l, id, { git });
       const intro = m.sessionStartMain(basename(main) + (promoted ? ` (${git ? "worktree" : "child"} ${git ? basename(l.worktrees[key]!.path) : key})` : ""), claimed);
       const brief = fitBrief(intro, {
         me: id || null,
         other_mains: others,
+        // First, so a cut preview shows it: records that no longer match git or GitHub, each with its fix.
+        ...(drift.length ? { ledger_drift: drift.slice(0, 15), ...(drift.length > 15 ? { ledger_drift_more: drift.length - 15 } : {}) } : {}),
         tasks: (l.tasks ?? [])
           .filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner))
           .map(({ id, title, state, decision, branch }) => ({ id, title: cut(title), state, decision: cut(decision), branch })),
