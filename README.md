@@ -76,7 +76,7 @@ hwt init --main-session     # …and the main-session workflow
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
-| `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
+| `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `updateBehind` (false: a PR only behind its base merges without `gh pr update-branch` unless GitHub requires it; true updates it first, when its turn comes), `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
@@ -126,14 +126,17 @@ hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <s
 The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
 returns it to its working session without a question, and CI still running waits, so an approval is never
 followed by a return for CI. Being behind the base doesn't hold the question back: the PR is asked about as it
-is and updated when its turn comes; the approval holds for its change across the update. `mq approve` before the question (approving ahead) works too. Several at once:
+is, and if it needs an update, updated when its turn comes; the approval holds for its change across the update. `mq approve` before the question (approving ahead) works too. Several at once:
 `hwt mq approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
 has one result per item.
 
 An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
 change, a PR is not asked about again; once its change differs, it is.
 
-A PR that is only behind the base (no conflict) is updated (`gh pr update-branch`) only when its turn comes:
+A PR that is only behind the base (no conflict) merges as it is, without an update: `gh pr update-branch` makes a
+new commit and runs its CI from the start. The conflict check (`git merge-tree`) runs against the base as it is right
+before each merge, so a base that moved meanwhile is checked again. It is updated only when GitHub requires branches
+up to date (branch protection says BEHIND), or with `mergeQueue.updateBehind: true`, and then only when its turn comes:
 at the head of the line, the next to merge, or as many as a GitHub merge queue builds at once. The rest wait
 ("behind; updated when its turn comes"), so each PR is usually updated once, right before it merges, instead of
 after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
