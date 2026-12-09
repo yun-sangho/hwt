@@ -3,13 +3,15 @@
 // over (the mq daemon runs it now and then, hwt sync on demand).
 import { existsSync } from "node:fs";
 import { readLedger, updateLedger, type Ledger } from "./ledger.ts";
-import { owns } from "./session.ts";
+import { noteOver, owns } from "./session.ts";
 import { basename, has, run, stamp } from "./util.ts";
 
 export interface Drift {
-  kind: "task_without_worktree" | "task_pr_closed" | "worktree_gone" | "worktree_merged";
+  kind: "task_without_worktree" | "task_pr_closed" | "worktree_gone" | "worktree_merged" | "keep_note_over";
   task?: string;
-  branch: string;
+  branch?: string;
+  /** keep_note_over: the note's n, as hwt status and hwt note --drop count it. */
+  note?: number;
   pr?: number;
   /** What to run (after asking the person, where it says so). */
   fix: string;
@@ -24,6 +26,8 @@ const LIVE_MERGE = (s: string) => !["done", "failed", "dropped"].includes(s);
  * - task_pr_closed: hwt sync found the task's PR closed without a merge.
  * - worktree_gone: an active worktree whose folder is gone (deleted by hand).
  * - worktree_merged: hwt sync found the PR of an open worktree merged outside the queue.
+ * - keep_note_over: a --keep note whose branch, or everything it names, is over. It is still shown at every start;
+ *   this asks the main to check with the person whether it still holds.
  */
 export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[] {
   const out: Drift[] = [];
@@ -38,6 +42,14 @@ export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[]
     const w = l.worktrees[t.branch];
     if (w?.state !== "active" && !live(t.branch)) {
       out.push({ kind: "task_without_worktree", task: t.id, branch: t.branch, fix: `hwt task done ${t.id} --why "…" if its work landed, else hwt task drop ${t.id} --why "…"` });
+    }
+  }
+  let n = 0;
+  for (const x of l.notes) {
+    if (!mine(x.owner)) continue;
+    n++;
+    if (x.keep && !x.replaced && noteOver(l, x)) {
+      out.push({ kind: "keep_note_over", note: n, fix: `what this --keep note names is over, but it is shown at every start: ask the person whether it still holds; if not, hwt note --drop ${n}` });
     }
   }
   if (o.git) {

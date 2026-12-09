@@ -190,14 +190,18 @@ end
  */
 export const BRIEF_MAX = 9000;
 const NOTE_MAX = 400;
+/** A --keep note is cut only past this (they all go in, so one very long one can't crowd out the rest). */
+const KEEP_MAX = 1000;
 
 const cut = <T extends string | null | undefined>(t: T, max = 200): T =>
   (t && t.length > max ? `${t.slice(0, max)}… (hwt status --full)` : t) as T;
 
 /**
  * The main's briefing under BRIEF_MAX: the ledger summary first, notes last (a cut preview still shows what is
- * running). Notes go in --keep ones first, then newest first, while they fit; the rest are counted in
- * notes_omitted. If the summary alone is too big, its lists lose their last items (counted in <list>_omitted).
+ * running). Every --keep note goes in (cut at KEEP_MAX); to make room the summary's lists lose their last items
+ * (counted in <list>_omitted). Then the other notes, newest first, while they fit; the rest are counted in
+ * notes_omitted. Only if the --keep notes alone overflow are they cut shorter, and as a last resort the oldest
+ * counted in keep_omitted (hwt note --keep warns long before that: KEEP_BUDGET).
  */
 export function fitBrief(
   intro: string, base: Record<string, unknown>, notes: { text: string; keep?: boolean; at: string }[],
@@ -206,31 +210,42 @@ export function fitBrief(
   const b: Record<string, unknown> = { ...base };
   const lists = ["inbox_unacked", "worktrees", "tasks", "merges"].filter((k) => Array.isArray(b[k]));
   const trimmed: Record<string, number> = {};
-  // Room for the notes keys and hint below.
-  const reserve = 200;
-  while (size(b) + reserve > BRIEF_MAX) {
+  const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}… (hwt note ls)` : t);
+  const keepNotes = notes.filter((n) => n.keep);
+  let keep = keepNotes.map((n) => clip(n.text, KEEP_MAX));
+  // Room for the notes keys and hints below.
+  const reserve = 300;
+  const over = () => size({ ...b, notes: keep }) + reserve > BRIEF_MAX;
+  // The summary's lists give way first, longest list first.
+  while (over()) {
     const k = lists.filter((x) => (b[x] as unknown[]).length).sort((x, y) => JSON.stringify(b[y]).length - JSON.stringify(b[x]).length)[0];
     if (!k) break;
     b[k] = (b[k] as unknown[]).slice(0, -1);
+    // The counts and the hint count toward the size too.
     trimmed[k] = (trimmed[k] ?? 0) + 1;
+    b[`${k}_omitted`] = trimmed[k];
+    b.hint = "the briefing is cut to fit: hwt status shows everything";
   }
-  for (const [k, n] of Object.entries(trimmed)) b[`${k}_omitted`] = n;
-  if (Object.keys(trimmed).length) b.hint = "the briefing is cut to fit: hwt status shows everything";
-  const order = [...notes.filter((n) => n.keep), ...notes.filter((n) => !n.keep).reverse()];
-  const texts = order.map((n) => (n.text.length > NOTE_MAX ? `${n.text.slice(0, NOTE_MAX)}… (hwt note ls)` : n.text));
+  // Lists trimmed to the bone and the --keep notes still overflow: cut them shorter, then the oldest give way.
+  if (over()) keep = keepNotes.map((n) => clip(n.text, 300));
+  while (over() && keep.length) {
+    keep = keep.slice(1);
+    b.keep_omitted = ((b.keep_omitted as number | undefined) ?? 0) + 1;
+  }
+  const rest = notes.filter((n) => !n.keep).reverse().map((n) => clip(n.text, NOTE_MAX));
   // Many notes usually means old decisions left standing next to the ones that changed them.
-  const review = texts.length > 30 ? `${texts.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
+  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
   const out = (k: number) => {
-    const left = texts.length - k;
+    const left = rest.length - k;
     const hint = [left ? `${left} older notes left out to fit: hwt note ls shows them all` : "", review].filter(Boolean).join("; ");
     return {
       ...b,
       ...(left ? { notes_omitted: left } : {}),
       ...(hint ? { notes_hint: hint } : {}),
-      notes: texts.slice(0, k),
+      notes: [...keep, ...rest.slice(0, k)],
     };
   };
-  let k = texts.length;
+  let k = rest.length;
   if (size(out(k)) > BRIEF_MAX) {
     // The most that fit, found by bisection (each note's size varies).
     let lo = 0, hi = k;

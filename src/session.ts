@@ -245,25 +245,38 @@ export function noteHideDays(main: string): number {
 }
 
 /**
- * Why status leaves a note out, or null to show it. Never a note that holds a live branch's merge. "done": its
- * branch is over, or everything its text points at (PRs, branches) is over. "old": older than days, unless --keep.
+ * Why status leaves a note out, or null to show it. Never a --keep note (only --replaces hides one), nor one that
+ * holds a live branch's merge. "replaced": a later note took its place. "done": its branch is over, or everything
+ * its text points at (PRs, branches, worktrees, tasks) is over. "old": older than days.
  * Nothing is deleted: hwt status --full and hwt note ls --all show every note.
  */
 export function noteHidden(
   l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep" | "replaced">, o: { days: number; prs?: PrStates; now?: number },
 ): "done" | "old" | "replaced" | null {
   if (n.replaced) return "replaced";
+  // A --keep note is the person's standing rule: it goes to every start until --drop or --replaces takes it out.
+  if (n.keep) return null;
   if (n.branch && noteAsksMerge(n) && branchIsLive(l, n.branch)) return null;
-  if (n.branch && branchIsOver(l, n.branch)) return "done";
-  const r = noteRefs(l, n.text);
-  const taskOver = (id: string) => ["done", "dropped"].includes(l.tasks?.find((t) => t.id === id)?.state ?? "");
-  if (r.prs.length + r.branches.length + r.tasks.length > 0 &&
-    r.prs.every((p) => prIsOver(l, p, o.prs ?? null)) && r.branches.every((b) => branchIsOver(l, b)) &&
-    r.tasks.every(taskOver)) return "done";
+  if (noteOver(l, n, o.prs)) return "done";
   const at = Date.parse(n.at);
-  if (!n.keep && o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
+  if (o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
   return null;
 }
+
+/** Whether what a note is about is over: its branch, or every PR, branch, worktree and task its text names. */
+export function noteOver(l: Ledger, n: Pick<Note, "branch" | "text">, prs?: PrStates): boolean {
+  if (n.branch && branchIsOver(l, n.branch)) return true;
+  const r = noteRefs(l, n.text);
+  const taskOver = (id: string) => ["done", "dropped"].includes(l.tasks?.find((t) => t.id === id)?.state ?? "");
+  return r.prs.length + r.branches.length + r.tasks.length > 0 &&
+    r.prs.every((p) => prIsOver(l, p, prs ?? null)) && r.branches.every((b) => branchIsOver(l, b)) && r.tasks.every(taskOver);
+}
+
+/**
+ * The session-start briefing always carries every --keep note; past about this many characters of them, hwt note
+ * --keep warns, since the briefing (BRIEF_MAX) has to give up the rest of the ledger to make room.
+ */
+export const KEEP_BUDGET = 5000;
 
 /**
  * Notes that read like <text>, most alike first: Dice similarity of character pairs, after a leading label such as
