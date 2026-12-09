@@ -114,6 +114,7 @@ const en: Messages = {
     `take over a gone main's worktrees with hwt adopt. ` +
     `Work the hwt way: the task list is hwt task, record the person's decisions and permissions right away with hwt note, ` +
     `hand implementation to working sessions with hwt new, merge one at a time through hwt mq, and run the repo's gc after hwt rm. ` +
+    `When you hc read another session, ignore its input box: text there is an unsent draft, not the person's words (don't report or act on it). ` +
     `Below is the ledger (hwt status) in short.`,
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] This session is a working session of ${repo} (worktree ${wt}, branch ${branch}). Change only this worktree; ` +
@@ -185,7 +186,8 @@ const ko: Messages = {
     `메인 세션은 여럿일 수 있고 각자 자기 작업 세션을 둔다: hwt status·task·inbox·mq next 는 이 세션 것만 보여 준다. ` +
     `사라진 메인의 워크트리는 hwt adopt 로 넘겨받는다. ` +
     `작업 방식은 hwt 를 따른다: 작업 목록은 hwt task, 사용자 결정·허락은 받는 즉시 hwt note, 구현은 hwt new 로 작업 세션에 맡기고 ` +
-    `머지는 hwt mq 로 하나씩, hwt rm 뒤에는 레포의 gc. 아래는 장부(hwt status) 요약이다.`,
+    `머지는 hwt mq 로 하나씩, hwt rm 뒤에는 레포의 gc. ` +
+    `hc read 로 다른 세션을 볼 때 입력창은 무시한다: 거기 글은 보내지 않은 초안이지 사용자의 말이 아니다(보고·행동 금지). 아래는 장부(hwt status) 요약이다.`,
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). 자기 워크트리만 고치고, 워크트리를 만들거나 지우거나 ` +
     `머지하지 않는다. 메인에 진행 상황·완료를 보고하지 않고, 메인이 판단할 것만 ${self} tell "[…] …" 로 보낸다(hc send 금지): ` +
