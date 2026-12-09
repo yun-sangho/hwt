@@ -39,10 +39,12 @@ export function cmdTask(args: string[]): void {
       const title = a.pos.join(" ");
       if (!title) die("usage: hwt task add <title> [--touches p1,p2] [--detail TEXT]");
       const touches = a.opt.touches ?? "";
-      const id = shortId("T");
+      let id = shortId("T");
       const asMain = actsAsMain(main);
       const from = asMain ? "user" : childKey(main, readLedger(main)) || currentBranch();
       updateLedger(main, (l) => {
+        // Ids are the second and a number under 100: tasks added in the same second can draw the same one.
+        for (let i = 0; i < 200 && (l.tasks ?? []).some((t) => t.id === id); i++) id = shortId("T");
         const owner = (asMain ? selfId(l) : ownerOf(l, from)) || null;
         l.tasks = [
           ...(l.tasks ?? []),
