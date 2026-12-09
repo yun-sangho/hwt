@@ -840,6 +840,26 @@ describe("merge queue runner", () => {
     hwt(["claim"], t1);
   });
 
+  test("a merge approval request and mq approve bring the notes about the branch, its task and its PR", () => {
+    const id = json(hwt(["task", "add", "notify cards"], t1)).task;
+    work("feat/n", 2);
+    hwt(["note", "--branch", "feat/n", "--ask-merge", "the person approves this one"], t1);
+    hwt(["note", `${id}: cards go out after 9am`], t1);
+    hwt(["note", "PR #2 ships with the docs change"], t1);
+    hwt(["note", "unrelated rule"], t1);
+    const l = ledger();
+    l.tasks.find((t: { id: string }) => t.id === id).branch = "feat/n";
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    run();
+    const ask = hwt(["inbox"], t1).out;
+    expect(ask).toContain("[merge approval]");
+    expect(ask).toContain("notes about it: [1] the person approves this one | [2]");
+    expect(ask).toContain("[3] PR #2 ships with the docs change");
+    expect(ask).not.toContain("unrelated rule");
+    const r = json(hwt(["mq", "approve", item("feat/n").id], t1));
+    expect(r.results[0].related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2, 3]);
+  });
+
   test("daemon: one process, started anywhere, drains every repo hwt has seen", () => {
     const stateHome = join(dir, ".local", "state", "hwt");
     expect(JSON.parse(readFileSync(join(stateHome, "repos.json"), "utf8"))).toEqual([repo]);
@@ -2015,7 +2035,8 @@ describe("merge queue runner", () => {
     ]);
     expect(o.approved_count).toBe(2);
     const all = json(hwt(["mq", "approve", "--all-waiting"], t1));
-    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true }]);
+    // feat/c's --ask-merge note comes back with it.
+    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true, related_notes: [{ n: 3, text: "ask me" }] }]);
     expect(item("feat/other")).toMatchObject({ state: "waiting_user" });
     expect(json(hwt(["mq", "approve", "--all-waiting"], t1)).results).toEqual([]);
   });
@@ -2316,10 +2337,10 @@ describe("tools", () => {
     expect(b.worktrees.map((w: { branch: string }) => w.branch)).toEqual(["feat/live"]);
     expect(b.notes[0]).toBe("oldest rule");
     expect(b.notes[1]).toStartWith("note 300 ");
-    expect(b.notes[2]).toStartWith("note 299 ");
-    expect(b.notes.length).toBeGreaterThan(10);
-    expect(b.notes_omitted).toBe(301 - b.notes.length);
-    expect(b.notes_hint).toContain("hwt note ls");
+    expect(b.notes[5]).toStartWith("note 296 ");
+    expect(b.notes).toHaveLength(6);
+    expect(b.notes_omitted).toBe(295);
+    expect(b.notes_hint).toContain("hwt note ls --grep");
     expect(Object.keys(b).at(-1)).toBe("notes");
   });
 
@@ -2661,6 +2682,20 @@ describe("ledger stays true", () => {
     expect(hwt(["note", "--replaces", "9", "x"]).code).toBe(1);
   });
 
+  test("hwt new and task decide bring the notes about the branch and task; note ls --grep finds the rest", () => {
+    config({ mainSession: true });
+    const id = json(hwt(["task", "add", "rebalancing cards"])).task;
+    hwt(["note", `${id} waits for the design review`]);
+    hwt(["note", "feat/cards uses the SEED card"]);
+    hwt(["note", "deploys never on Friday"]);
+    const d = json(hwt(["task", "decide", id, "after:feat/cards", "--why", "same screen"]));
+    expect(d.related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2]);
+    const n = json(hwt(["new", "feat/cards", "--no-space", "--task-id", id]));
+    expect(n.related_notes.map((x: { text: string }) => x.text)).toEqual([`${id} waits for the design review`, "feat/cards uses the SEED card"]);
+    expect(json(hwt(["new", "feat/other", "--no-space"])).related_notes).toBeUndefined();
+    expect(json(hwt(["note", "ls", "--grep", "friday"])).notes.map((x: { n: number }) => x.n)).toEqual([3]);
+  });
+
   test("the briefing asks for a review when more than 30 notes show", () => {
     config({ mainSession: true });
     hwt(["note", "seed"]);
@@ -2669,7 +2704,9 @@ describe("ledger stays true", () => {
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
     expect(b.notes_hint).toContain("--replaces");
-    expect(b.notes_omitted).toBeUndefined();
+    // Only the five newest: the rest are read when needed.
+    expect(b.notes).toEqual(["n30", "n29", "n28", "n27", "n26"]);
+    expect(b.notes_omitted).toBe(26);
   });
 });
 

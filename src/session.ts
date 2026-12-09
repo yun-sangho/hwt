@@ -228,10 +228,16 @@ function branchIsLive(l: Ledger, b: string): boolean {
  * its branch), and task ids. A branch or folder name counts only when it has a "/" or "-" in it and stands alone,
  * so a plain word ("docs") isn't read as one.
  */
+const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether <text> names branch or folder <b> on its own (only names with a "/" or "-", so not a plain word). */
+function names(text: string, b: string): boolean {
+  return /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text);
+}
+
 function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[]; tasks: string[] } {
   const prs = [...text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1]));
-  const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const named = (b: string) => /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text);
+  const named = (b: string) => names(text, b);
   const branches = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)].filter(named));
   for (const [b, w] of Object.entries(l.worktrees)) if (named(basename(w.path))) branches.add(b);
   const tasks = (l.tasks ?? []).filter((t) => new RegExp(`(^|[^\\w])${esc(t.id)}($|[^\\w])`).test(text)).map((t) => t.id);
@@ -270,6 +276,43 @@ export function noteOver(l: Ledger, n: Pick<Note, "branch" | "text">, prs?: PrSt
   const taskOver = (id: string) => ["done", "dropped"].includes(l.tasks?.find((t) => t.id === id)?.state ?? "");
   return r.prs.length + r.branches.length + r.tasks.length > 0 &&
     r.prs.every((p) => prIsOver(l, p, prs ?? null)) && r.branches.every((b) => branchIsOver(l, b)) && r.tasks.every(taskOver);
+}
+
+export interface About {
+  branches?: string[];
+  tasks?: string[];
+  prs?: number[];
+}
+
+/**
+ * The notes of main <me> about what an action touches, as status shows them (n as --drop counts it): notes on the
+ * branch, or naming it, its task, its PR or its worktree folder. A task brings its branch; a branch its tasks and
+ * PRs. hwt hands these over when the main acts (new, task decide, mq approve, a merge approval request), so it
+ * doesn't have to know which notes to look up.
+ */
+export function relatedNotes(main: string, l: Ledger, me: string, about: About): { n: number; text: string; keep?: true }[] {
+  const branches = new Set(about.branches ?? []);
+  const tasks = new Set(about.tasks ?? []);
+  const prs = new Set(about.prs ?? []);
+  for (const t of l.tasks ?? []) if (tasks.has(t.id) && t.branch) branches.add(t.branch);
+  for (const m of l.merges ?? []) if (m.pr && prs.has(m.pr)) branches.add(m.branch);
+  for (const t of l.tasks ?? []) if (t.branch && branches.has(t.branch)) tasks.add(t.id);
+  for (const m of l.merges ?? []) if (m.pr && branches.has(m.branch)) prs.add(m.pr);
+  if (!branches.size && !tasks.size && !prs.size) return [];
+  const days = noteHideDays(main);
+  const out: { n: number; text: string; keep?: true }[] = [];
+  let n = 0;
+  for (const x of l.notes) {
+    if (!owns(me, x.owner)) continue;
+    n++;
+    if (noteHidden(l, x, { days })) continue;
+    const r = noteRefs(l, x.text);
+    // A branch the ledger doesn't know yet (hwt new is making it) is looked for by name too.
+    const hit = (!!x.branch && branches.has(x.branch)) || r.branches.some((b) => branches.has(b)) || [...branches].some((b) => names(x.text, b)) ||
+      r.tasks.some((t) => tasks.has(t)) || r.prs.some((p) => prs.has(p));
+    if (hit) out.push({ n, text: x.text, ...(x.keep ? { keep: true as const } : {}) });
+  }
+  return out;
 }
 
 /**

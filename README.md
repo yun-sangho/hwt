@@ -124,7 +124,7 @@ Main-session workflow
 hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
-hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] TEXT | note ls [--all] | note --drop N
+hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] TEXT | note ls [--all] [--grep WORD] | note --drop N
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -188,17 +188,23 @@ one: it goes in `hwt mq approve <id> --why`, and `hwt note` warns when its text 
 holds that branch's merge for the person's yes only with `--ask-merge`; branch notes written before 0.4.11 (no
 `ask_merge` in the ledger) still hold it, as they did. `hwt status` leaves out notes that are over (their branch,
 or every `#PR` and branch their text names, merged or dropped) and notes older than `notes.hideAfterDays`
-(14), except `--keep` ones and ones holding a live merge, and counts them in `notes_hidden` / `notes_hidden_by`.
+(14), and counts them in `notes_hidden` / `notes_hidden_by`. Never a `--keep` note (the person's standing rule:
+only `--drop` or `--replaces` takes one out), nor one holding a live merge.
 Nothing is deleted: `hwt status --full` and `hwt note ls --all` show every note.
 
-The session-start briefing a main gets (`hwt hook session-start`) hides the same notes and stays under 9,000
-characters: Claude Code puts at most 10,000 characters of hook output into the session and keeps only the first
-2,000 of anything longer. Tasks, merges, unread messages and worktrees come first; notes come last, `--keep` ones
-first and then the newest, each cut at 400 characters. Notes that don't fit are counted in `notes_omitted`
-(`hwt note ls` shows them); if the summary alone is too long, its lists are cut and counted in `<list>_omitted`.
+The session-start briefing a main gets (`hwt hook session-start`) stays under 9,000 characters: Claude Code puts
+at most 10,000 characters of hook output into the session and keeps only the first 2,000 of anything longer.
+Tasks, merges, unread messages and worktrees come first; notes come last. **Every `--keep` note goes in, whole**
+(up to 1,000 characters each): to make room the summary's lists are cut (`<list>_omitted`). Of the other notes
+only the 5 newest go in; the rest are counted in `notes_omitted` and read when needed (`hwt note ls`,
+`hwt note ls --grep WORD`). The notes about what an action touches come with it: `hwt new`, `hwt task decide`
+and `hwt mq approve` list them in `related_notes`, and a `[merge approval]` request ends with them (notes on the
+branch, or naming it, its task, its PR or its worktree folder). `hwt note --keep` warns past 5,000 characters of
+`--keep` notes.
 
 A note is also over when every task id and worktree folder name its text names is over (the task done or
-dropped, the worktree removed), `--keep` ones included, as with PRs and branches. A decision that changes an
+dropped, the worktree removed), as with PRs and branches. A `--keep` note stays; when what it names is over,
+`ledger_drift` lists it (`keep_note_over`) for the main to ask the person whether it still holds. A decision that changes an
 earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`notes_hidden_by.replaced`), not
 deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
 stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
