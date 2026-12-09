@@ -1565,6 +1565,57 @@ describe("merge queue runner", () => {
     expect(r.waiting.at(-1)).toMatchObject({ branch: "feat/c", step: { act: "wait", why: "behind; updated when its turn comes" } });
   });
 
+  describe("a PR that is only behind", () => {
+    const updates = () => fake().calls.filter((c) => c.cmd === "gh pr update-branch");
+
+    test("merges without an update when GitHub doesn't require branches up to date", () => {
+      setFake((s) => void (s.behindAllowed = true));
+      work("feat/a", 1);
+      work("feat/b", 2);
+      work("feat/c", 3);
+      const r = run();
+      // b and c were behind once a merged: merged as they were, CI not run again.
+      expect(r.merged).toEqual(["feat/a", "feat/b", "feat/c"]);
+      expect(updates()).toHaveLength(0);
+      expect([item("feat/b").updates ?? 0, item("feat/c").updates ?? 0]).toEqual([0, 0]);
+      expect([originMain("feat-a").code, originMain("feat-b").code, originMain("feat-c").code]).toEqual([0, 0, 0]);
+    });
+
+    test("is updated when GitHub requires it (BEHIND)", () => {
+      work("feat/a", 1);
+      work("feat/b", 2);
+      const r = run();
+      expect(r.merged).toEqual(["feat/a"]);
+      expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
+      expect(updates().map((c) => c.arg)).toEqual([{ n: "2" }]);
+    });
+
+    test("mergeQueue.updateBehind: updated when its turn comes, as before", () => {
+      config({ mainSession: true, mergeQueue: { updateBehind: true } });
+      setFake((s) => void (s.behindAllowed = true));
+      work("feat/a", 1);
+      work("feat/b", 2);
+      work("feat/c", 3);
+      const r = run();
+      expect(r.merged).toEqual(["feat/a"]);
+      expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
+      expect(r.waiting.at(-1)).toMatchObject({ branch: "feat/c", step: { act: "wait", why: "behind; updated when its turn comes" } });
+      expect(updates().map((c) => c.arg)).toEqual([{ n: "2" }]);
+    });
+
+    test("a conflict with the base that moved still goes back for a rebase", () => {
+      setFake((s) => void (s.behindAllowed = true));
+      work("feat/a", 1, "same", "a\n");
+      const wb = work("feat/b", 2, "same", "b\n");
+      const r = run();
+      expect(r.merged).toEqual(["feat/a"]);
+      expect(item("feat/b")).toMatchObject({ state: "returned" });
+      expect(item("feat/b").why).toContain("conflicts with origin/main");
+      expect(updates()).toHaveLength(0);
+      expect(existsSync(wb)).toBe(true);
+    });
+  });
+
   test("conflicts and failed CI go back to the worktree's main; a re-add keeps its place", () => {
     const wa = work("feat/a", 1, "same", "a\n");
     work("feat/b", 2, "same", "b\n");

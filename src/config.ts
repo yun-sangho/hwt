@@ -57,6 +57,12 @@ export interface MergeQueueConfig {
   /** Times the runner brings a PR up to date with its base before returning it. Default 3. */
   maxUpdates?: number;
   /**
+   * Bring a PR that is only behind its base (no conflict) up to date before merging it (gh pr update-branch, which
+   * runs its CI again), one at a time when its turn comes. Default false: it merges as it is, and is updated only
+   * when GitHub requires branches up to date (branch protection), which saves the CI run.
+   */
+  updateBehind?: boolean;
+  /**
    * A PR with no CI checks reported waits instead of merging. Default: true when the repo has
    * .github/workflows (right after a push, GitHub shows no checks until CI starts).
    */

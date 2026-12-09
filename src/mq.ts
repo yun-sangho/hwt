@@ -370,8 +370,11 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
 /**
  * The next step for an item in line. Pure: the runner does what it says.
  *
- * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is merely
- * behind updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
+ * A branch that is merely behind (no conflict) merges without an update, which would start its CI over; it is
+ * updated only when GitHub requires it (mergeStateStatus BEHIND) or with updateBehind (mergeQueue.updateBehind).
+ *
+ * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is to be
+ * updated updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
  * asked about as it is (CI passed, no conflict), behind or not: the approval holds for the change (patch id), so
  * an update afterwards doesn't undo it.
  *
@@ -380,7 +383,10 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
  */
 export function plan(
   m: Merge, c: Checks,
-  o: { maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; turn?: boolean; settling?: boolean },
+  o: {
+    maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; updateBehind?: boolean;
+    turn?: boolean; settling?: boolean;
+  },
 ): QueueStep {
   if (o.blockedBy.length) return { act: "blocked", why: `after ${o.blockedBy.join(", ")}` };
   if (m.pr == null) return { act: "return", why: "no PR: open one, then hwt mq add --pr <n>" };
@@ -400,8 +406,10 @@ export function plan(
   }
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
   const ask = c.approval === "user" && !approvalHolds(m, c);
-  // Batching merges a PR that is only behind (GitHub says BEHIND when it requires branches up to date).
-  if (!ask && (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !o.batch))) {
+  // A PR that is only behind merges as it is (no update, so no new CI run), unless GitHub requires branches up to
+  // date (BEHIND) or mergeQueue.updateBehind asks for it (not when batching). The conflict check above runs
+  // against the base as it is now, so a base that moved is checked again before the merge.
+  if (!ask && (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !!o.updateBehind && !o.batch))) {
     if (o.turn === false) return { act: "wait", why: BEHIND_WAIT };
     if ((m.updates ?? 0) >= o.maxUpdates) {
       return { act: "return", why: `still behind ${c.base} after ${m.updates} update(s): rebase and push`, rebase: true };
