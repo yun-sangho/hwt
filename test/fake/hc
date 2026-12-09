@@ -14,7 +14,8 @@ switch (cmd) {
     break;
   case "ls": {
     const i = rest.indexOf("--label");
-    let list = s.terminals;
+    // Like the real hc: finished terminals only with --all.
+    let list = rest.includes("--all") ? s.terminals : s.terminals.filter((t) => t.state === "live");
     if (i >= 0) {
       const [k, v] = rest[i + 1]!.split("=");
       list = list.filter((t) => t.labels?.[k!] === v);
@@ -58,6 +59,14 @@ switch (cmd) {
     const t = find(rest[0]);
     if (t) t.state = "exited";
     save(s);
+    break;
+  }
+  case "read": {
+    const t = find(rest[0]);
+    if (!t) process.exit(1);
+    s.calls.push({ cmd: "hc read", arg: { terminal: t.address, lines: rest[rest.indexOf("--lines") + 1] ?? null } });
+    save(s);
+    out({ complete: true, how: "screen", text: t.screen ?? "" });
     break;
   }
   case "wait":

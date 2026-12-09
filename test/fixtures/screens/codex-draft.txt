@@ -1,0 +1,13 @@
+>_ OpenAI Codex (v0.0.0)
+
+› Explain what the build script does
+
+• The build script bundles src/cli.ts into one binary per platform
+  and writes them under dist/.
+
+─ Worked for 12s ────────────────────────────────────────────────────────────────
+
+› placeholder codex draft line one
+  placeholder codex draft line two
+
+  ⏎ send   ⌃J newline   ⌃T transcript   ⌃C quit   99% context left
