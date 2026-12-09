@@ -253,7 +253,7 @@ function removeFolderChild(main: string, target: string | undefined, o: RmOption
   const t = w.terminal ? herdr.terminals().find((x) => x.address === w.terminal) : undefined;
   const live = t && herdr.isLive(t) && t.address !== me ? t : null;
   if (live && herdr.isAgent(live) && !o.killAgents) {
-    die(`${name}'s agent is live in ${live.address} (check it with hc read ${live.address}; pass --kill-agents to remove anyway)`);
+    die(`${name}'s agent is live in ${live.address} (check its output with hc read ${live.address}, not its input box; pass --kill-agents to remove anyway)`);
   }
   let spaces = 0;
   if (w.space && herdr.spaces().some((x) => x.id === w.space)) {
@@ -387,7 +387,7 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
     const agents = inside().filter(herdr.isAgent);
     if (agents.length) {
       die(
-        `agent terminals are live in ${wt} (check them with hc read <id>; pass --kill-agents to remove anyway):\n` +
+        `agent terminals are live in ${wt} (check their output with hc read <id>, not their input box; pass --kill-agents to remove anyway):\n` +
           agents.map((t) => `  ${t.address} ${t.agent} ${herdr.statusWord(t) ?? "?"} ${t.cwd}`).join("\n"),
       );
     }
