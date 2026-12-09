@@ -1,0 +1,120 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   /tmp/demo
+
+
+❯ <hc from="t17z">Write four short numbered lines about the water cycle. No tools.</hc>
+
+⏺ 1. The sun heats oceans, lakes and rivers, and the water evaporates into the air as vapor.
+  2. As the vapor rises and cools, it condenses into tiny droplets that form clouds.
+  3. When the droplets grow heavy enough, they fall back to Earth as rain, snow, sleet or hail.
+  4. The water collects in rivers, lakes, oceans and underground, and the cycle starts again.
+
+✻ Sautéed for 2s · done 8:05 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                                 ctrl+g to edit in Vim
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ placeholder draft alpha line one
+  placeholder draft beta line two
+  placeholder draft gamma line three
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ auto mode on (shift+tab to cycle)

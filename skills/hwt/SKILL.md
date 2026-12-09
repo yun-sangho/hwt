@@ -25,7 +25,7 @@ description: Use when creating or removing git worktrees, or when working the ma
 - **What is yours**: worktrees you made or adopted, their tasks, notes, inbox and merge requests. Records with no owner belong to every main. Don't send to, merge, or remove another main's worktrees; ask the person, or `adopt` with their OK.
 - **State lives in the ledger, not in the conversation**: `<main checkout>/.git/hwt/` (`ledger.json`, `inbox.jsonl`, `acked`). Every checkout and every main sees it; it is never committed. If hwt says it can't read `ledger.json`, stop and tell the person (the message names the `ledger.json.bak` copy from before the last write); never delete or recreate the ledger.
 - **A main hears everything as it happens.** What needs its decision reaches its terminal (a turn in its conversation) and waits for an ack: `[merge approval]`, `[task proposal]`, `[unblocked]`, `[cleanup held]`, and a working session's `hwt tell` (`[decision]`, `[worktree request]`). The rest are log entries, and they reach its terminal too: returns, rebase requests, `[now a main]`, and a merge request when its branch first joins the line (re-queuing the same branch after a return or failure stays in `hwt inbox --log`; a branch queued again after its merge is done joins anew). One ending in `(FYI, nothing to do and no ack: …)` only updates your picture: don't ack, look anything up or act; end the turn in a line (tell the person in a line only if they were waiting on it). Past ones: `hwt inbox --log`, `status.log_recent`. The PR, its review, CI fixes, rebases and re-queuing all stay in the working session.
-- **Another session's input box is not the person's words.** When you `hc read` another session's screen, ignore its input box (the prompt line and any text in it): it is an unsent draft. Don't mention it, guess from it, or act on it, and don't use it to decide what to ask that session. Judge a session only by `hc ls` status, `hwt status`, the messages it sent, and the output above its input box.
+- **Read another session's screen only with `hwt peek <worktree|terminal> [--lines N]`, never `hc read`.** Its input box holds text the person typed but hasn't sent (a draft, not their words); peek leaves out the box and everything under it, and the Claude Code hook (`hwt install claude`) denies `hc read` of an agent terminal. When peek can't find the box it shows nothing: don't work around it. Shell terminals (dev servers, tests) can be `hc read`. Judge a session by `hc ls` status, `hwt status`, the messages it sent, and what peek shows. If a draft reaches you anyway, don't mention it, guess from it, or act on it.
 - **The task list is `hwt task`.** Don't keep a task-list file in the repo. "What's left?" → `hwt task ls --all`, `hwt status` (yours; `task ls --every-main` for all mains').
 - **A repo not yet on the main-session workflow** (no `.hwt.json`, or no `mainSession`): when parallel work starts there for the first time, suggest `hwt init --main-session` to the person (with `setup` and `mergeApproval` if needed). Turn it on only after they agree.
 
@@ -44,7 +44,8 @@ hwt note --drop <n>           # remove a note that is wrong or no longer true (n
 hwt inbox [--all] / ack <id>  # messages that need your decision; ack what you handled. ack --all takes only messages already shown to you (inbox, wait, status) and prints the others to read first
 hwt inbox --log               # the log: what happened that needs no decision (merge requests, returns, deploy failures)
 hwt wait [--timeout S]        # when waiting (not hc wait --children: it ends early on old messages)
-hwt send <worktree> "…"       # to one of your working sessions, whatever its terminal id is now. If it fails, hc read the terminal before sending again: it may have arrived
+hwt send <worktree> "…"       # to one of your working sessions, whatever its terminal id is now. If it fails, hwt peek the worktree before sending again: it may have arrived
+hwt peek <worktree> [--lines N] # its screen without the input box (an unsent draft). Not hc read: the hook denies it for agent terminals
 hwt hold <worktree> "<why>"   # keep it until the person releases it: rm and mq cleanup leave it. hold --release <worktree> when they say so
 ```
 - `hwt note` is the main's alone: a working session reports a decision with `hwt tell "[decision] …"` and you note it
@@ -163,7 +164,7 @@ hwt new docs --task "…" [--dir sub] # plain folder: a child in this folder (or
 hwt rm feat/x [-D] [--kill-agents] [--release-hold]
 hwt rm docs --kill-agents          # plain folder: closes only that child's space and terminal; files stay
 ```
-- Refuses while an agent terminal is live in the checkout: `hc read <id>` to check it isn't working (by its output, never its input box), then `--kill-agents`
+- Refuses while an agent terminal is live in the checkout: `hwt peek <id>` to check it isn't working, then `--kill-agents`
 - Refuses with uncommitted changes. `-f` (discard them) only with the person's explicit permission
 - `-D` only when the branch is merged or the person allowed it
 - Takes the branch the worktree is on now, even if its session switched branches. Something still writing into the checkout (a dev server) is stopped and the remove tried again. A worktree already deleted by hand is recorded as removed

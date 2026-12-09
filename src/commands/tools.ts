@@ -11,7 +11,8 @@ import { messages, selfCommand } from "../messages.ts";
 import { claimMain, isMainSessionRepo, mainId, noteHidden, noteHideDays, owns } from "../session.ts";
 import { basename, die, has, printJson, run, runOut, warn } from "../util.ts";
 import { liveDaemon, serviceInstalled } from "../daemon.ts";
-import { claudeDir, claudeHookInstalled, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
+import { hookPreToolUse } from "./peek.ts";
+import { claudeDir, claudeHooksMissing, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
 
 const INIT_USAGE = "hwt init [--main-session] [--setup CMD] [--lang en|ko] [--force]";
 
@@ -103,10 +104,11 @@ export function cmdDoctor(): void {
   add("worktrees root", true, false, worktreesRoot());
   {
     const skill = join(claudeDir(), "skills", "hwt", "SKILL.md");
-    const ok = ourSkill(skill) && claudeHookInstalled();
+    const missing = claudeHooksMissing();
+    const ok = ourSkill(skill) && !missing.length;
     add("claude integration", ok, false, ok
-      ? `skill and SessionStart hook in ${claudeDir()}`
-      : `${ourSkill(skill) ? "" : "no hwt skill; "}${claudeHookInstalled() ? "" : "no SessionStart hook; "}run: hwt install claude`);
+      ? `skill, SessionStart and PreToolUse hooks in ${claudeDir()}`
+      : `${ourSkill(skill) ? "" : "no hwt skill; "}${missing.map((m) => `no ${m}; `).join("")}run: hwt install claude`);
   }
   if (has("codex") || existsSync(codexDir())) {
     const ok = ourSkill(join(codexDir(), "skills", "hwt", "SKILL.md")) && codexBlockInstalled();
@@ -188,7 +190,8 @@ end
  * Prints nothing anywhere else, and never fails the session start.
  */
 export async function cmdHook(args: string[]): Promise<void> {
-  if (args[0] !== "session-start") die("usage: hwt hook session-start");
+  if (args[0] === "pre-tool-use") return hookPreToolUse();
+  if (args[0] !== "session-start") die("usage: hwt hook session-start|pre-tool-use");
   try {
     let cwd = process.cwd();
     let session = "";

@@ -116,6 +116,30 @@ export function terminals(label?: string): Terminal[] {
   return json<{ terminals?: Terminal[] }>(cmd)?.terminals ?? [];
 }
 
+/** Every terminal hc knows, finished ones too. Null when hc can't be asked (not installed, not answering). */
+export function allTerminals(): Terminal[] | null {
+  if (!has("hc")) return null;
+  return json<{ terminals?: Terminal[] }>(["hc", "ls", "--all", "--json"])?.terminals ?? null;
+}
+
+/** A terminal by address or name, from a list hc gave. */
+export const findTerminal = (list: Terminal[], t: string) => list.find((x) => x.address === t || x.name === t) ?? null;
+
+/**
+ * A terminal's screen text with <history> lines above it. Raw: it holds the input box, so read other
+ * sessions through screen.ts's peekScreen (hwt peek), never as is.
+ */
+export function screenText(address: string, history: number): string | null {
+  const r = run(["hc", "read", address, "--json", "--lines", String(history)]);
+  if (!r.ok) return null;
+  try {
+    const v = JSON.parse(r.out) as { text?: string };
+    return typeof v.text === "string" ? v.text : null;
+  } catch {
+    return r.out;
+  }
+}
+
 export function terminal(address: string): Terminal | null {
   return json<Terminal>(["hc", "get", address, "--json"]);
 }
@@ -149,6 +173,13 @@ export function waitChildren(timeoutS: number): Record<string, unknown> | null {
 }
 
 export const isLive = (t: Terminal) => t.state === "live";
+const AGENT_NAMES = /claude|codex|gemini|opencode|aider|amp|cursor|copilot|goose|crush|qwen|droid|agent/i;
+/**
+ * A coding agent runs there (it has an input box), not a shell or a server. hc ls's `agent` is the program's name
+ * for every terminal (zsh, sh, npm …); hc gives a status (idle, working, done …) only to agents it knows, and a
+ * finished one keeps its name. Unsure counts as an agent.
+ */
+export const isCodingAgent = (t: Terminal) => !!statusWord(t) || AGENT_NAMES.test(t.agent ?? "");
 export const isAgent = (t: Terminal) => !!t.agent;
 export const inDir = (t: Terminal, dir: string) => under(t.cwd, dir);
 

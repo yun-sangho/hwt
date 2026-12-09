@@ -1,0 +1,188 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   /tmp/demo
+
+
+❯ <hc from="t17z">Run the shell command: touch made-up-file.txt</hc>
+
+  Did not run 1 call
+  ⎿  $ touch made-up-file.txt && ls -la made-up-file.txt
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ <hc from="t17z">Print the numbers 1 to 160, one per line, each followed by a made-up fruit name. Plain text, no tools.</hc>
+
+⏺ 1 Zorplum
+  2 Blintberry
+  3 Quazzle melon
+  4 Fruvana
+  5 Snorkfig
+  6 Glimmerpear
+  7 Tazzleberry
+  8 Wobblenut
+  9 Crinkleplum
+  10 Juvango
+  11 Pliffapple
+  12 Zestrin
+  13 Morbleberry
+  14 Quindleberry
+  15 Flumpkin
+  16 Drazzlefruit
+  17 Yellowisp
+  18 Nectarune
+  19 Bramblequince
+  20 Sproinkle
+  21 Gooberine
+  22 Vellacot
+  23 Plumquat
+  24 Shimmerdate
+  25 Trubbleberry
+  26 Kiwazzi
+  27 Lumbergrape
+  28 Frondlemon
+  29 Zingapear
+  30 Mellowmango
+  31 Crumbleberry
+  32 Hoppleplum
+  33 Starquince
+  34 Blorange
+  35 Twizzlefig
+  36 Pommerine
+  37 Grumbleberry
+  38 Ventaloupe
+  39 Jibberfruit
+  40 Sunnaberry
+  41 Clovemelon
+  42 Driftapple
+  43 Pebbleplum
+  44 Wumbleberry
+  45 Orchidrupe
+  46 Flazzlenut
+  47 Moonpeach
+  48 Tangleberry
+  49 Quorange
+  50 Sizzlefig
+  51 Bumblequat
+  52 Frostcherry
+  53 Nimbuslime
+  54 Zappleberry
+  55 Gloomgrape
+  56 Puddlepear
+  57 Ravenberry
+  58 Swirlmelon
+  59 Kumquazz
+  60 Dapplefruit
+  61 Thistleplum
+  62 Yonderberry
+  63 Fizzapple
+  64 Marblemango
+  65 Cindercot
+  66 Blippleberry
+  67 Velvetine
+  68 Sprungleberry
+  69 Muddlefig
+  70 Honeyquince
+  71 Zibberplum
+  72 Lanternfruit
+  73 Wispberry
+  74 Gorpapple
+  75 Trellisgrape
+  76 Plonkmelon
+  77 Saffronut
+  78 Echoberry
+  79 Fennelpeach
+  80 Druppleberry
+  81 Glowquat
+  82 Hazelmelon
+  83 Skibbleberry
+  84 Turnipear
+  85 Zephyrine
+  86 Wrinklefruit
+  87 Cobbleberry
+  88 Mistplum
+  89 Quibbleapple
+  90 Riverlime
+  91 Spindlefig
+  92 Bonkberry
+  93 Lilacot
+  94 Pemberfruit
+  95 Yawnberry
+  96 Gildmango
+  97 Fuzzlequince
+  98 Torchcherry
+  99 Nubbleberry
+  100 Sablepear
+  101 Crispadew
+  102 Jollyplum
+  103 Wanderberry
+  104 Pistachine
+  105 Zumbleapple
+  106 Embergrape
+  107 Floopmelon
+  108 Tidalberry
+  109 Rustquince
+  110 Snickerfig
+  111 Bloomcot
+  112 Gribbleberry
+  113 Mapleplum
+  114 Ozzlefruit
+  115 Clementune
+  116 Waffleberry
+  117 Dusklime
+  118 Plinkapple
+  119 Harborberry
+  120 Zinniapear
+  121 Toffeequat
+  122 Murmelon
+  123 Scrimbleberry
+  124 Fablefig
+  125 Quarrelplum
+  126 Sprigberry
+  127 Nougatine
+  128 Breezemango
+  129 Wigglecherry
+  130 Lumenfruit
+  131 Grottoberry
+  132 Pippinzest
+  133 Kettlepear
+  134 Ziggleberry
+  135 Cedarcot
+  136 Flintapple
+  137 Moxieplum
+  138 Hushberry
+  139 Tumbledew
+  140 Ripplegrape
+  141 Snazzfig
+  142 Orbquince
+  143 Biscuitberry
+  144 Vexamelon
+  145 Dandlefruit
+  146 Pumbleplum
+  147 Gingerine
+  148 Thimbleberry
+  149 Wraithapple
+  150 Lollimango
+  151 Scorchberry
+  152 Mintaloupe
+  153 Crumpetpear
+  154 Zorbleberry
+  155 Feathercot
+  156 Nobblefig
+  157 Quillberry
+  158 Sundrop plum
+  159 Hollowgrape
+  160 Jinglefruit
+
+✻ Crunched for 20s · done 8:06 AM
+
+❯ <hc from="t17z">Use the AskUserQuestion tool to ask me which made-up color I prefer: ochrelight, mintdusk or sablewave.</hc>
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which made-up color do you prefer: ochrelight, mintdusk or sablewave? (ochrelight / mintdusk / sablewave)
+                                                                                                                                                                                 ctrl+g to edit in Vim
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ placeholder other answerplaceholder draft one
+  placeholder draft two
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on

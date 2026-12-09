@@ -6,6 +6,7 @@ import { cmdAck, cmdAdopt, cmdClaim, cmdMains, cmdInbox, cmdMain, cmdNote, cmdSt
 import { cmdMq, cmdTask } from "./commands/queue.ts";
 import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
 import { cmdInstall, cmdUninstall } from "./commands/install.ts";
+import { cmdPeek } from "./commands/peek.ts";
 import { HwtError } from "./util.ts";
 
 const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
@@ -19,6 +20,8 @@ Worktrees
   hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
+  hwt peek <worktree|terminal> [--lines N] [--json]
+                   another session's screen without its input box (use it, not hc read: the box is an unsent draft)
 
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | wait [--timeout S]
@@ -35,8 +38,8 @@ Setup
   hwt init [--main-session] [--setup CMD] [--lang en|ko]
   hwt doctor
   hwt shell-init zsh|bash|fish
-  hwt install|uninstall claude|codex|all [--lang en|ko] [--dry-run]   skill + session-start wiring
-  hwt hook session-start
+  hwt install|uninstall claude|codex|all [--lang en|ko] [--dry-run]   skill + hooks (session start; hc read → hwt peek)
+  hwt hook session-start|pre-tool-use
 
 stdout is JSON (status, ls-style lists pretty-printed); progress goes to stderr.
 `;
@@ -49,6 +52,7 @@ async function main(argv: string[]): Promise<void> {
     case "ls": return cmdLs();
     case "send": return cmdSend(args);
     case "title": return cmdTitle(args);
+    case "peek": return cmdPeek(args);
     case "hold": return cmdHold(args);
     case "claim": return cmdClaim();
     case "adopt": return cmdAdopt(args);

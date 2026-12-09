@@ -14,6 +14,8 @@ export interface FakeTerminal {
   argv?: string[];
   /** Turns the agent finished, as the real hc counts them (one when a turn ends). */
   turn?: number;
+  /** What hc read shows. */
+  screen?: string;
 }
 
 export interface FakeState {

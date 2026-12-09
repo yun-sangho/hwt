@@ -107,7 +107,16 @@ hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
+hwt peek <worktree|terminal> [--lines N] [--json]
 ```
+
+`hwt peek` shows another session's screen without its input box. Text in an agent's input box is a draft the
+person typed but hasn't sent, so it is not theirs to read yet: peek cuts the box and everything under it
+(Claude Code: from the rule above the `❯` box, or the top of a permission/question dialog, which can hold typed
+text too; Codex: from its last `›` prompt line), squeezes blank lines, and prints the last N lines (default 40)
+on stdout, with what was hidden on stderr. When it can't find an agent's input box it prints nothing and says
+why: showing less beats showing a draft. A shell terminal (no agent in `hc ls`) is printed whole. Agents should
+use it instead of `hc read`; the Claude Code hook below enforces that.
 
 Main-session workflow
 
@@ -209,12 +218,21 @@ hwt install all --dry-run        # show what would change
 hwt uninstall claude
 ```
 
-- **Claude Code**: writes the skill to `~/.claude/skills/hwt/SKILL.md` and adds a SessionStart hook running
-  `hwt hook session-start` to `~/.claude/settings.json` (other settings are kept; the old file is saved as
-  `settings.json.hwt-backup`). In a main-session repo the hook claims each session in the main checkout as a
-  main, and tells each new session whether it is a main or a working session and what of the ledger is its own.
+- **Claude Code**: writes the skill to `~/.claude/skills/hwt/SKILL.md` and adds two hooks to
+  `~/.claude/settings.json` (other settings are kept; the old file is saved as `settings.json.hwt-backup`):
+  - SessionStart, running `hwt hook session-start`. In a main-session repo it claims each session in the main
+    checkout as a main, and tells each new session whether it is a main or a working session and what of the
+    ledger is its own.
+  - PreToolUse on Bash, running `hwt hook pre-tool-use`. A command that would `hc read` an agent terminal is
+    denied, and Claude is told to use `hwt peek <worktree>` instead. That covers another session's terminal and
+    the session's own (the person may be typing its next message there), and a read whose terminal can't be
+    known from the text (`hc read $t`, `xargs hc read`, a name hc doesn't list). Shell terminals (no agent in
+    `hc ls`: dev servers, test runs) stay readable. Only `hc read` in command position counts (also inside
+    `bash -c`, `eval`, `$(…)`, after `timeout`/`env`); `grep "hc read"` doesn't. If the hook fails or hc doesn't
+    answer, the command goes through.
 - **Codex**: writes the skill to `~/.codex/skills/hwt/SKILL.md` and a marked block to `~/.codex/AGENTS.md`.
-  Codex has no session-start hook, so the block tells it to run `hwt hook session-start` itself. Your own
+  Codex has no session-start hook, so the block tells it to run `hwt hook session-start` itself, and to read
+  other sessions with `hwt peek` (there is no hook to enforce it). Your own
   text in AGENTS.md is left alone; only the block between the `hwt:begin` / `hwt:end` markers is managed.
 - Running it again is safe; it changes only what differs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
   `hwt doctor` reports whether both are installed.
