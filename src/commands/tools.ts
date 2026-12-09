@@ -8,11 +8,13 @@ import { childKey, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { readLedger, stateDir, unackedInbox } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
-import { claimMain, isMainSessionRepo, mainId, noteHidden, noteHideDays, owns } from "../session.ts";
+import { claimMain, isMainSessionRepo, mainId, owns } from "../session.ts";
 import { basename, die, has, printJson, run, runOut, warn } from "../util.ts";
 import { liveDaemon, serviceInstalled } from "../daemon.ts";
 import { hookPreToolUse } from "./peek.ts";
 import { claudeDir, claudeHooksMissing, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
+import { shownNotes } from "./session.ts";
+import { ledgerDrift } from "../drift.ts";
 
 const INIT_USAGE = "hwt init [--main-session] [--setup CMD] [--lang en|ko] [--force]";
 
@@ -184,6 +186,92 @@ end
 }
 
 /**
+ * Claude Code puts at most 10,000 characters of a hook's output into the session; past that it saves the output
+ * to a file and shows only the first 2,000 (https://code.claude.com/docs/en/hooks). The briefing stays under this,
+ * with some room to spare.
+ */
+export const BRIEF_MAX = 9000;
+const NOTE_MAX = 400;
+/**
+ * Besides every --keep note, the briefing carries only this many of the newest others: the rest are read when
+ * needed (hwt note ls [--grep]), and hwt new, task decide, mq approve and merge approval requests bring the notes
+ * about what they touch.
+ */
+export const BRIEF_NOTES = 5;
+/** A --keep note is cut only past this (they all go in, so one very long one can't crowd out the rest). */
+const KEEP_MAX = 1000;
+
+const cut = <T extends string | null | undefined>(t: T, max = 200): T =>
+  (t && t.length > max ? `${t.slice(0, max)}… (hwt status --full)` : t) as T;
+
+/**
+ * The main's briefing under BRIEF_MAX: the ledger summary first, notes last (a cut preview still shows what is
+ * running). Every --keep note goes in (cut at KEEP_MAX); to make room the summary's lists lose their last items
+ * (counted in <list>_omitted). Then the other notes, newest first, while they fit; the rest are counted in
+ * notes_omitted. Only if the --keep notes alone overflow are they cut shorter, and as a last resort the oldest
+ * counted in keep_omitted (hwt note --keep warns long before that: KEEP_BUDGET).
+ */
+export function fitBrief(
+  intro: string, base: Record<string, unknown>, notes: { text: string; keep?: boolean; at: string }[],
+): Record<string, unknown> {
+  const size = (b: object) => intro.length + 1 + JSON.stringify(b).length + 1;
+  const b: Record<string, unknown> = { ...base };
+  const lists = ["inbox_unacked", "worktrees", "tasks", "merges"].filter((k) => Array.isArray(b[k]));
+  const trimmed: Record<string, number> = {};
+  const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}… (hwt note ls)` : t);
+  const keepNotes = notes.filter((n) => n.keep);
+  let keep = keepNotes.map((n) => clip(n.text, KEEP_MAX));
+  // Room for the notes keys and hints below.
+  const reserve = 300;
+  const over = () => size({ ...b, notes: keep }) + reserve > BRIEF_MAX;
+  // The summary's lists give way first, longest list first.
+  while (over()) {
+    const k = lists.filter((x) => (b[x] as unknown[]).length).sort((x, y) => JSON.stringify(b[y]).length - JSON.stringify(b[x]).length)[0];
+    if (!k) break;
+    b[k] = (b[k] as unknown[]).slice(0, -1);
+    // The counts and the hint count toward the size too.
+    trimmed[k] = (trimmed[k] ?? 0) + 1;
+    b[`${k}_omitted`] = trimmed[k];
+    b.hint = "the briefing is cut to fit: hwt status shows everything";
+  }
+  // Lists trimmed to the bone and the --keep notes still overflow: cut them shorter, then the oldest give way.
+  if (over()) keep = keepNotes.map((n) => clip(n.text, 300));
+  while (over() && keep.length) {
+    keep = keep.slice(1);
+    b.keep_omitted = ((b.keep_omitted as number | undefined) ?? 0) + 1;
+  }
+  const others = notes.filter((n) => !n.keep);
+  const rest = others.slice(-BRIEF_NOTES).reverse().map((n) => clip(n.text, NOTE_MAX));
+  // Many notes usually means old decisions left standing next to the ones that changed them.
+  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
+  const out = (k: number) => {
+    const left = others.length - k;
+    const hint = [
+      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, mq approve and merge approval requests list the notes about what they touch` : "",
+      review,
+    ].filter(Boolean).join("; ");
+    return {
+      ...b,
+      ...(left ? { notes_omitted: left } : {}),
+      ...(hint ? { notes_hint: hint } : {}),
+      notes: [...keep, ...rest.slice(0, k)],
+    };
+  };
+  let k = rest.length;
+  if (size(out(k)) > BRIEF_MAX) {
+    // The most that fit, found by bisection (each note's size varies).
+    let lo = 0, hi = k;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (size(out(mid)) <= BRIEF_MAX) lo = mid;
+      else hi = mid - 1;
+    }
+    k = lo;
+  }
+  return out(k);
+}
+
+/**
  * hwt hook session-start: for an agent's session-start hook (Claude Code passes {cwd, session_id} on stdin). In
  * a repo whose main checkout has "mainSession": true, it tells the starting session its role and what of the
  * ledger is its own; a session in the main checkout (or in a worktree it claimed) is claimed as a main.
@@ -224,13 +312,18 @@ export async function cmdHook(args: string[]): Promise<void> {
       const l = readLedger(main);
       const mine = (o: string | null | undefined) => owns(id, o);
       const others = Object.keys(l.mains).filter((x) => x !== id).length;
-      const brief = {
+      const shown = shownNotes(main, l, { all: false, me: id });
+      const hidden = shown.hiddenCount;
+      const drift = ledgerDrift(l, id, { git });
+      const intro = m.sessionStartMain(basename(main) + (promoted ? ` (${git ? "worktree" : "child"} ${git ? basename(l.worktrees[key]!.path) : key})` : ""), claimed);
+      const brief = fitBrief(intro, {
         me: id || null,
         other_mains: others,
-        notes: l.notes.filter((n) => mine(n.owner) && !noteHidden(l, n, { days: noteHideDays(main) })).map((n) => n.text),
+        // First, so a cut preview shows it: records that no longer match git or GitHub, each with its fix.
+        ...(drift.length ? { ledger_drift: drift.slice(0, 15), ...(drift.length > 15 ? { ledger_drift_more: drift.length - 15 } : {}) } : {}),
         tasks: (l.tasks ?? [])
           .filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner))
-          .map(({ id, title, state, decision, branch }) => ({ id, title, state, decision, branch })),
+          .map(({ id, title, state, decision, branch }) => ({ id, title: cut(title), state, decision: cut(decision), branch })),
         merges: (l.merges ?? [])
           .filter((x) => !["done", "failed", "dropped"].includes(x.state) && mine(l.worktrees[x.branch]?.owner))
           .map(({ id, branch, pr, state }) => ({ id, branch, pr, state })),
@@ -240,9 +333,9 @@ export async function cmdHook(args: string[]): Promise<void> {
         worktrees: Object.entries(l.worktrees)
           .filter(([b, w]) => w.state === "active" && mine(w.owner) && b !== key)
           .map(([b, w]) => ({ branch: b, title: w.title ?? null, session: w.session })),
-      };
-      const where = promoted ? ` (${git ? "worktree" : "child"} ${git ? basename(l.worktrees[key]!.path) : key})` : "";
-      process.stdout.write(`${m.sessionStartMain(basename(main) + where, claimed)}\n${JSON.stringify(brief)}\n`);
+        ...(hidden ? { notes_hidden: hidden, notes_hidden_by: shown.hidden } : {}),
+      }, shown.notes);
+      process.stdout.write(`${intro}\n${JSON.stringify(brief)}\n`);
     } else if (git) {
       process.stdout.write(m.sessionStartWorker(basename(main), basename(toplevel()!), currentBranch(), self) + "\n");
     } else {

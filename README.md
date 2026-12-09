@@ -104,7 +104,7 @@ Worktrees
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                  [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
                  [--no-hooks] [--over-limit]
-hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold]
+hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--lines N] [--json]
@@ -121,10 +121,10 @@ use it instead of `hc read`; the Claude Code hook below enforces that.
 Main-session workflow
 
 ```
-hwt claim | adopt <worktree>... | main | status [--prs] | wait [--timeout S]
+hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
-hwt note [--branch B [--ask-merge]] [--keep] TEXT | note ls [--all] | note --drop N
+hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] TEXT | note ls [--all] [--grep WORD] | note --drop N
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -188,8 +188,35 @@ one: it goes in `hwt mq approve <id> --why`, and `hwt note` warns when its text 
 holds that branch's merge for the person's yes only with `--ask-merge`; branch notes written before 0.4.11 (no
 `ask_merge` in the ledger) still hold it, as they did. `hwt status` leaves out notes that are over (their branch,
 or every `#PR` and branch their text names, merged or dropped) and notes older than `notes.hideAfterDays`
-(14), except `--keep` ones and ones holding a live merge, and counts them in `notes_hidden` / `notes_hidden_by`.
+(14), and counts them in `notes_hidden` / `notes_hidden_by`. Never a `--keep` note (the person's standing rule:
+only `--drop` or `--replaces` takes one out), nor one holding a live merge.
 Nothing is deleted: `hwt status --full` and `hwt note ls --all` show every note.
+
+The session-start briefing a main gets (`hwt hook session-start`) stays under 9,000 characters: Claude Code puts
+at most 10,000 characters of hook output into the session and keeps only the first 2,000 of anything longer.
+Tasks, merges, unread messages and worktrees come first; notes come last. **Every `--keep` note goes in, whole**
+(up to 1,000 characters each): to make room the summary's lists are cut (`<list>_omitted`). Of the other notes
+only the 5 newest go in; the rest are counted in `notes_omitted` and read when needed (`hwt note ls`,
+`hwt note ls --grep WORD`). The notes about what an action touches come with it: `hwt new`, `hwt task decide`
+and `hwt mq approve` list them in `related_notes`, and a `[merge approval]` request ends with them (notes on the
+branch, or naming it, its task, its PR or its worktree folder). `hwt note --keep` warns past 5,000 characters of
+`--keep` notes.
+
+A note is also over when every task id and worktree folder name its text names is over (the task done or
+dropped, the worktree removed), as with PRs and branches. A `--keep` note stays; when what it names is over,
+`ledger_drift` lists it (`keep_note_over`) for the main to ask the person whether it still holds. A decision that changes an
+earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`notes_hidden_by.replaced`), not
+deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
+stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
+
+The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
+no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge
+on the way (merged by hand, or given up). `worktree_gone`: an active worktree whose folder was deleted.
+`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub. `hwt sync` asks GitHub about every running
+task and open worktree the queue isn't handling: a PR merged outside the queue closes its task (`done`); a closed
+PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
+or drops a task. The mq daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
+removes the worktree; without it, `rm` says the task is still running (the queue closes it after its own merge).
 
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 

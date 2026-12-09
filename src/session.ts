@@ -224,17 +224,24 @@ function branchIsLive(l: Ledger, b: string): boolean {
 }
 
 /**
- * What a note's text points at: PR numbers (#12) and branch names the ledger knows. A branch name counts only
- * when it has a "/" or "-" in it and stands alone, so a plain word ("docs") isn't read as one.
+ * What a note's text points at: PR numbers (#12), branch names the ledger knows (or a worktree's folder name, for
+ * its branch), and task ids. A branch or folder name counts only when it has a "/" or "-" in it and stands alone,
+ * so a plain word ("docs") isn't read as one.
  */
-function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[] } {
+const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether <text> names branch or folder <b> on its own (only names with a "/" or "-", so not a plain word). */
+function names(text: string, b: string): boolean {
+  return /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text);
+}
+
+function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[]; tasks: string[] } {
   const prs = [...text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1]));
-  const known = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)]);
-  const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const branches = [...known].filter(
-    (b) => /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text),
-  );
-  return { prs, branches };
+  const named = (b: string) => names(text, b);
+  const branches = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)].filter(named));
+  for (const [b, w] of Object.entries(l.worktrees)) if (named(basename(w.path))) branches.add(b);
+  const tasks = (l.tasks ?? []).filter((t) => new RegExp(`(^|[^\\w])${esc(t.id)}($|[^\\w])`).test(text)).map((t) => t.id);
+  return { prs, branches: [...branches], tasks };
 }
 
 /** Days after which a note leaves status (.hwt.json notes.hideAfterDays; 0: never). */
@@ -244,21 +251,99 @@ export function noteHideDays(main: string): number {
 }
 
 /**
- * Why status leaves a note out, or null to show it. Never a note that holds a live branch's merge. "done": its
- * branch is over, or everything its text points at (PRs, branches) is over. "old": older than days, unless --keep.
+ * Why status leaves a note out, or null to show it. Never a --keep note (only --replaces hides one), nor one that
+ * holds a live branch's merge. "replaced": a later note took its place. "done": its branch is over, or everything
+ * its text points at (PRs, branches, worktrees, tasks) is over. "old": older than days.
  * Nothing is deleted: hwt status --full and hwt note ls --all show every note.
  */
 export function noteHidden(
-  l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep">, o: { days: number; prs?: PrStates; now?: number },
-): "done" | "old" | null {
+  l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep" | "replaced">, o: { days: number; prs?: PrStates; now?: number },
+): "done" | "old" | "replaced" | null {
+  if (n.replaced) return "replaced";
+  // A --keep note is the person's standing rule: it goes to every start until --drop or --replaces takes it out.
+  if (n.keep) return null;
   if (n.branch && noteAsksMerge(n) && branchIsLive(l, n.branch)) return null;
-  if (n.branch && branchIsOver(l, n.branch)) return "done";
-  const r = noteRefs(l, n.text);
-  if (r.prs.length + r.branches.length > 0 &&
-    r.prs.every((p) => prIsOver(l, p, o.prs ?? null)) && r.branches.every((b) => branchIsOver(l, b))) return "done";
+  if (noteOver(l, n, o.prs)) return "done";
   const at = Date.parse(n.at);
-  if (!n.keep && o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
+  if (o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
   return null;
+}
+
+/** Whether what a note is about is over: its branch, or every PR, branch, worktree and task its text names. */
+export function noteOver(l: Ledger, n: Pick<Note, "branch" | "text">, prs?: PrStates): boolean {
+  if (n.branch && branchIsOver(l, n.branch)) return true;
+  const r = noteRefs(l, n.text);
+  const taskOver = (id: string) => ["done", "dropped"].includes(l.tasks?.find((t) => t.id === id)?.state ?? "");
+  return r.prs.length + r.branches.length + r.tasks.length > 0 &&
+    r.prs.every((p) => prIsOver(l, p, prs ?? null)) && r.branches.every((b) => branchIsOver(l, b)) && r.tasks.every(taskOver);
+}
+
+export interface About {
+  branches?: string[];
+  tasks?: string[];
+  prs?: number[];
+}
+
+/**
+ * The notes of main <me> about what an action touches, as status shows them (n as --drop counts it): notes on the
+ * branch, or naming it, its task, its PR or its worktree folder. A task brings its branch; a branch its tasks and
+ * PRs. hwt hands these over when the main acts (new, task decide, mq approve, a merge approval request), so it
+ * doesn't have to know which notes to look up.
+ */
+export function relatedNotes(main: string, l: Ledger, me: string, about: About): { n: number; text: string; keep?: true }[] {
+  const branches = new Set(about.branches ?? []);
+  const tasks = new Set(about.tasks ?? []);
+  const prs = new Set(about.prs ?? []);
+  for (const t of l.tasks ?? []) if (tasks.has(t.id) && t.branch) branches.add(t.branch);
+  for (const m of l.merges ?? []) if (m.pr && prs.has(m.pr)) branches.add(m.branch);
+  for (const t of l.tasks ?? []) if (t.branch && branches.has(t.branch)) tasks.add(t.id);
+  for (const m of l.merges ?? []) if (m.pr && branches.has(m.branch)) prs.add(m.pr);
+  if (!branches.size && !tasks.size && !prs.size) return [];
+  const days = noteHideDays(main);
+  const out: { n: number; text: string; keep?: true }[] = [];
+  let n = 0;
+  for (const x of l.notes) {
+    if (!owns(me, x.owner)) continue;
+    n++;
+    if (noteHidden(l, x, { days })) continue;
+    const r = noteRefs(l, x.text);
+    // A branch the ledger doesn't know yet (hwt new is making it) is looked for by name too.
+    const hit = (!!x.branch && branches.has(x.branch)) || r.branches.some((b) => branches.has(b)) || [...branches].some((b) => names(x.text, b)) ||
+      r.tasks.some((t) => tasks.has(t)) || r.prs.some((p) => prs.has(p));
+    if (hit) out.push({ n, text: x.text, ...(x.keep ? { keep: true as const } : {}) });
+  }
+  return out;
+}
+
+/**
+ * The session-start briefing always carries every --keep note; past about this many characters of them, hwt note
+ * --keep warns, since the briefing (BRIEF_MAX) has to give up the rest of the ledger to make room.
+ */
+export const KEEP_BUDGET = 5000;
+
+/**
+ * Notes that read like <text>, most alike first: Dice similarity of character pairs, after a leading label such as
+ * "사용자 결정(12-09):" (every note has one, so it would make them all look alike).
+ */
+export function similarNotes<T extends { text: string }>(text: string, notes: T[], min = 0.45): T[] {
+  const pairs = (t: string) => {
+    const s = t.replace(/^[^:：\n]{0,40}[:：]\s*/, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const g = new Set<string>();
+    for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2));
+    return g;
+  };
+  const a = pairs(text);
+  if (a.size < 3) return [];
+  return notes
+    .map((n) => {
+      const b = pairs(n.text);
+      let common = 0;
+      for (const g of b) if (a.has(g)) common++;
+      return { n, score: (2 * common) / (a.size + b.size || 1) };
+    })
+    .filter((x) => x.score >= min)
+    .sort((x, y) => y.score - x.score)
+    .map((x) => x.n);
 }
 
 /** Text that reads like a merge approval ("the person approved PR #12", "사용자 승인 #12 머지"). */

@@ -9,7 +9,7 @@ import { childKey, findChild, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
-import { claimMain, isMainSessionRepo, mainOnly, selfId } from "../session.ts";
+import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--over-limit]";
@@ -101,7 +101,6 @@ export function cmdNew(args: string[]): void {
   const l0 = readLedger(main);
   const owner = selfId(l0) || null;
   if (owner && !l0.mains[owner]) claimMain(main, childKey(main, l0) || null, owner);
-  const base = { path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}) };
   if (taskId) {
     updateLedger(main, (l) => {
       for (const t of l.tasks ?? []) {
@@ -109,6 +108,12 @@ export function cmdNew(args: string[]): void {
       }
     });
   }
+  // The person's earlier decisions about this branch or task: the main checks its --task against them.
+  const related = relatedNotes(main, readLedger(main), owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
+  const base = {
+    path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}),
+    ...(related.length ? { related_notes: related } : {}),
+  };
 
   if (nospace) {
     let st: string | null = null;
@@ -208,7 +213,7 @@ export function cmdNew(args: string[]): void {
   printJson({ ...base, space, tab, terminal, name, parent: null, setup: setup ? "in-space" : null, session });
 }
 
-const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents] [--release-hold]";
+const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]";
 
 export interface RmOptions {
   force?: boolean;
@@ -216,6 +221,8 @@ export interface RmOptions {
   killAgents?: boolean;
   /** Remove a worktree on hold (the person said its work can go). */
   releaseHold?: boolean;
+  /** Close the running task on this branch: its work landed (done) or was given up (drop). */
+  task?: "done" | "drop";
 }
 
 /** Refuse to remove a worktree the person wants kept until they have looked at it. */
@@ -235,6 +242,11 @@ export interface RmResult {
   already_gone?: boolean;
   /** Processes still working in the checkout that were stopped so it could be removed. */
   processes_stopped?: number[];
+  /** Tasks on this branch closed with --task. */
+  tasks_closed?: string[];
+  /** Tasks still running on this branch (no --task): close them, or status lists them in ledger_drift. */
+  tasks_running?: string[];
+  hint?: string;
 }
 
 /**
@@ -423,10 +435,25 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
     herdr.kill(t.address);
     killed++;
   }
+  const closed: string[] = [];
+  const running: string[] = [];
   updateLedger(main, (l) => {
-    for (const k of new Set([...records, ...recordsAt(l, wt, branch)])) Object.assign(l.worktrees[k]!, { state: "removed", removed: stamp() });
+    const keys = new Set([...records, ...recordsAt(l, wt, branch)]);
+    for (const k of keys) Object.assign(l.worktrees[k]!, { state: "removed", removed: stamp() });
+    for (const t of l.tasks ?? []) {
+      if (t.state !== "running" || !t.branch || !(keys.has(t.branch) || t.branch === branch)) continue;
+      if (o.task) {
+        Object.assign(t, { state: o.task === "drop" ? "dropped" : "done", closed: stamp() });
+        t.why ??= o.task === "drop" ? "worktree removed without its work (hwt rm --task drop)" : "work landed (hwt rm --task done)";
+        closed.push(t.id);
+      } else running.push(t.id);
+    }
   });
   return {
+    ...(closed.length ? { tasks_closed: closed } : {}),
+    ...(running.length
+      ? { tasks_running: running, hint: `the task is still running: hwt task done|drop ${running.join(" ")} (the merge queue closes it after its own merge)` }
+      : {}),
     removed: wt, branch, branch_deleted: deleted, spaces_closed: ids.length, terminals_killed: killed,
     ...(gone ? { already_gone: true } : {}), ...(stopped.length ? { processes_stopped: stopped } : {}),
   };
@@ -435,14 +462,16 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
 export function cmdRm(args: string[]): void {
   const a = parse(
     args,
-    { flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
+    { opts: ["task"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
     RM_USAGE,
   );
+  const task = a.opt.task;
+  if (task !== undefined && task !== "done" && task !== "drop") die(`usage: ${RM_USAGE}`);
   const main = projectRoot();
   mainOnly(main, "rm");
   printJson(
     removeWorktree(main, a.pos[0], {
-      force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"],
+      force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"], task,
     }),
   );
 }
