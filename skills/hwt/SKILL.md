@@ -33,7 +33,7 @@ description: Use when creating or removing git worktrees, or when working the ma
 
 ```sh
 hwt claim                     # at session start (the session-start hook does it in the main checkout); other mains stay mains
-hwt status [--prs] [--full]   # one-page restore: mains, your notes/tasks/unread messages, all merges and worktrees (mine: true = yours), PRs. Notes that are over (their branch, or every PR/branch they name, merged or dropped) or older than 14 days (`notes.hideAfterDays`) are counted in notes_hidden, not shown; so are long task texts; --full shows all
+hwt status [--prs] [--full]   # one-page restore: mains, your notes/tasks/unread messages, all merges and worktrees (mine: true = yours), PRs. Notes that are over (their branch, or every PR/branch they name, merged or dropped) or older than 14 days (`notes.hideAfterDays`) are counted in notes_hidden, not shown; so are long task texts; --full shows all. The session-start briefing hides the same notes and fits in 9,000 characters: ledger first, then notes (--keep ones, then newest); the rest are counted in notes_omitted (hwt note ls)
 hwt adopt <worktree>...       # take over a gone main's worktrees (their unread mail comes with them)
 hwt mains [ls]                # every main: live, owns
 hwt mains prune [--release] [--dry-run]   # forget gone mains; ones still owning worktrees stay unless --release (their work becomes unowned)
