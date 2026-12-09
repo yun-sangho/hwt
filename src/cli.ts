@@ -2,7 +2,7 @@
 // hwt: git worktrees as Herdr spaces, and a ledger for running many coding agents in parallel.
 import pkg from "../package.json" with { type: "json" };
 import { cmdHold, cmdLs, cmdNew, cmdRm, cmdSend, cmdTitle } from "./commands/worktree.ts";
-import { cmdAck, cmdAdopt, cmdClaim, cmdMains, cmdInbox, cmdMain, cmdNote, cmdStatus, cmdTell, cmdWait } from "./commands/session.ts";
+import { cmdAck, cmdAdopt, cmdClaim, cmdMains, cmdInbox, cmdMain, cmdNote, cmdStatus, cmdSync, cmdTell, cmdWait } from "./commands/session.ts";
 import { cmdMq, cmdTask } from "./commands/queue.ts";
 import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
 import { cmdInstall, cmdUninstall } from "./commands/install.ts";
@@ -16,7 +16,7 @@ Worktrees
                    [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
                    [--no-hooks] [--over-limit]
                    (plain folder, no git: the child opens in the folder or --dir, no checkout)
-  hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold]
+  hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
   hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
@@ -24,9 +24,9 @@ Worktrees
                    another session's screen without its input box (use it, not hc read: the box is an unsent draft)
 
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
-  hwt claim | adopt <worktree>... | main | status [--prs] [--full] | wait [--timeout S]
+  hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
-  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] TEXT|--drop N
+  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] [--replaces N] TEXT|--drop N
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
   hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
   hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -63,6 +63,7 @@ async function main(argv: string[]): Promise<void> {
     case "ack": return cmdAck(args);
     case "note": return cmdNote(args);
     case "status": return cmdStatus(args);
+    case "sync": return cmdSync(args);
     case "wait": return cmdWait(args);
     case "task": return cmdTask(args);
     case "mq": return cmdMq(args);

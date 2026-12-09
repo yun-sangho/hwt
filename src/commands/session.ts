@@ -5,12 +5,13 @@ import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts"
 import * as herdr from "../herdr.ts";
 import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds, unackedInbox, updateLedger } from "../ledger.ts";
 import {
-  actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId,
+  actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId, similarNotes,
 } from "../session.ts";
 import type { InboxMessage, Ledger, Note } from "../ledger.ts";
 import type { PrStates } from "../session.ts";
 import { parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
+import { ledgerDrift, syncGitHub } from "../drift.ts";
 import { langFor } from "../config.ts";
 import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp } from "../util.ts";
@@ -165,7 +166,7 @@ export function cmdAck(args: string[]): void {
 }
 
 const NOTE_USAGE =
-  "hwt note [--branch B [--ask-merge]] [--keep] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
+  "hwt note [--branch B [--ask-merge]] [--keep] [--replaces <n>] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
 
 /** The notes this main keeps: its own and the ones nobody owns, oldest first (what hwt status shows). */
 function myNotes(l: Ledger, me = selfId(l)) {
@@ -179,30 +180,32 @@ function myNotes(l: Ledger, me = selfId(l)) {
 export function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrStates; me?: string }) {
   const days = noteHideDays(main);
   const every = myNotes(l, o.me ?? selfId(l)).map((n, i) => ({ n: i + 1, ...n, ...(noteAsksMerge(n) ? { asks_merge: true } : {}) }));
-  const hidden = { done: 0, old: 0 };
+  const hidden = { done: 0, old: 0, replaced: 0 };
   const notes = every.filter((n) => {
     const why = o.all ? null : noteHidden(l, n, { days, prs: o.prs });
     if (why) hidden[why]++;
     return !why;
   });
-  return { notes, hidden, total: every.length };
+  return { notes, hidden, hiddenCount: hidden.done + hidden.old + hidden.replaced, total: every.length };
 }
 
 /**
  * hwt note [--branch B [--ask-merge]] [--keep] TEXT: a user decision or standing permission this main session
  * must not lose. A merge approval is not one: it goes in hwt mq approve <id> --why, and text that reads like
  * one gets a warning. --ask-merge: the queue asks the person before merging B. --keep: a standing rule that
- * status shows however old it is. hwt note ls [--all]: the notes as status shows them (--all: every one).
+ * status shows however old it is. --replaces <n>: the new note takes the place of note n, which is hidden (not
+ * deleted). Without it, notes that read alike are listed (similar) so a changed decision doesn't leave the old
+ * one standing. hwt note ls [--all]: the notes as status shows them (--all: every one).
  */
 export function cmdNote(args: string[]): void {
   if (args[0] === "ls") {
     const a = parse(args.slice(1), { flags: ["all"] }, "hwt note ls [--all]");
     const main = projectRoot();
     const r = shownNotes(main, readLedger(main), { all: !!a.flag.all });
-    const n = r.hidden.done + r.hidden.old;
+    const n = r.hiddenCount;
     return printJson({ notes: r.notes, ...(n ? { notes_hidden: n, notes_hidden_by: r.hidden, hint: "hwt note ls --all shows them" } : {}) }, true);
   }
-  const a = parse(args, { opts: ["branch", "drop"], flags: ["ask-merge", "keep"] }, NOTE_USAGE);
+  const a = parse(args, { opts: ["branch", "drop", "replaces"], flags: ["ask-merge", "keep"] }, NOTE_USAGE);
   mainOnly(projectRoot(), "note");
   if (a.opt.drop !== undefined) {
     const main = projectRoot();
@@ -223,6 +226,15 @@ export function cmdNote(args: string[]): void {
   const text = a.pos.join(" ");
   const main = projectRoot();
   const asMain = actsAsMain(main);
+  // The note it replaces, found by its n as status shows it, and later by identity.
+  let old: Note | undefined;
+  if (a.opt.replaces !== undefined) {
+    const k = Number(a.opt.replaces);
+    const mineNow = myNotes(readLedger(main));
+    old = mineNow[k - 1];
+    if (!Number.isInteger(k) || !old) die(`no note ${a.opt.replaces} (there are ${mineNow.length})`);
+  }
+  const before = old ? [] : shownNotes(main, readLedger(main), { all: false }).notes;
   const note: Note = {
     at: stamp(), owner: null, branch, text,
     // Every branch note says whether it holds the merge, so only notes from before 0.4.11 hold it by default.
@@ -233,15 +245,24 @@ export function cmdNote(args: string[]): void {
     // A working session's note belongs to its main.
     const owner = asMain ? selfId(l) : ownerOf(l, childKey(main, l));
     note.owner = owner || null;
+    if (old) for (const x of l.notes) if (x.at === old.at && x.text === old.text) x.replaced = note.at;
     l.notes.push(note);
   });
+  const similar = similarNotes(text, before).slice(0, 3).map((x) => ({ n: x.n, text: x.text }));
   let warning: string | undefined;
   if (!ask && looksLikeApproval(text)) {
     warning = branch
       ? `this note doesn't hold ${branch}'s merge. For the person to approve it in the queue: hwt note --branch ${branch} --ask-merge "…"; for an approval already given: hwt mq approve <id> --why "…" (then hwt note --drop this one)`
       : `a merge approval goes in hwt mq approve <id> --why "…", not in a note: the queue keeps it with the change it approved. hwt note --drop this one if that is what it was`;
   }
-  printJson({ noted: note, ...(warning ? { warning } : {}) });
+  printJson({
+    noted: note,
+    ...(old ? { replaced: { at: old.at, text: old.text } } : {}),
+    ...(similar.length
+      ? { similar, hint: "if the new note changes one of these, hide the old one: hwt note --drop <n>, or next time hwt note --replaces <n> \"…\"" }
+      : {}),
+    ...(warning ? { warning } : {}),
+  });
 }
 
 /** Codex sessions can't be named up front: find the ones the ledger is missing from Codex's own records. */
@@ -266,6 +287,7 @@ function fillCodexSessions(main: string): void {
  * It is read at every start, so by default it leaves out what is over: notes about a branch whose worktree was
  * removed or whose merge is done, notes whose PRs and branches are all over, notes older than notes.hideAfterDays
  * (not --keep ones, nor ones holding a live merge), all counted in notes_hidden; long task texts are cut. --full shows all.
+ * ledger_drift lists the records that no longer match git or GitHub (see drift.ts), each with what fixes it.
  */
 export function cmdStatus(args: string[]): void {
   const a = parse(args, { flags: ["prs", "full"] }, "hwt status [--prs] [--full]");
@@ -292,13 +314,16 @@ export function cmdStatus(args: string[]): void {
   // Notes carry n, the number hwt note --drop takes, so hiding some doesn't shift them.
   const shown = shownNotes(main, l, { all: full, prs });
   const notes = shown.notes;
-  const hiddenCount = shown.hidden.done + shown.hidden.old;
+  const hiddenCount = shown.hiddenCount;
   const cut = (t: string | undefined) => (full || !t || t.length <= 200 ? t : `${t.slice(0, 200)}… (hwt status --full)`);
   const unacked = myMessages(main, unackedInbox(main), l);
   markShown(main, unacked.map((m) => m.id));
+  const drift = ledgerDrift(l, me, { git });
   printJson(
     {
       me: me || null,
+      // Records that no longer match git or GitHub, each with its fix: handle these first.
+      ...(drift.length ? { ledger_drift: drift } : {}),
       mains: Object.entries(l.mains).map(([id, r]) => ({
         id, terminal: r.terminal, session: r.session, path: r.path, claimed: r.claimed,
         live: !!liveTerminal(r), me: id === me,
@@ -433,4 +458,17 @@ export function cmdMains(args: string[]): void {
     { pruned: drop.map((r) => r.id), released, kept_owning_worktrees: kept, dry_run: !!a.flag["dry-run"] },
     true,
   );
+}
+
+/**
+ * hwt sync: compare the ledger with GitHub now (the mq daemon does it every 10 minutes): running tasks whose PR
+ * was merged outside the queue are done; closed PRs and merged open worktrees are marked for ledger_drift.
+ */
+export function cmdSync(args: string[]): void {
+  parse(args, {}, "hwt sync");
+  const main = projectRoot();
+  if (!isGit(main)) die("hwt sync compares a git repo with GitHub");
+  const r = syncGitHub(main, { force: true });
+  const l = readLedger(main);
+  printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { git: true }) }, true);
 }

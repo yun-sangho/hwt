@@ -33,11 +33,13 @@ description: Use when creating or removing git worktrees, or when working the ma
 
 ```sh
 hwt claim                     # at session start (the session-start hook does it in the main checkout); other mains stay mains
-hwt status [--prs] [--full]   # one-page restore: mains, your notes/tasks/unread messages, all merges and worktrees (mine: true = yours), PRs. Notes that are over (their branch, or every PR/branch they name, merged or dropped) or older than 14 days (`notes.hideAfterDays`) are counted in notes_hidden, not shown; so are long task texts; --full shows all. The session-start briefing hides the same notes and fits in 9,000 characters: ledger first, then notes (--keep ones, then newest); the rest are counted in notes_omitted (hwt note ls)
+hwt status [--prs] [--full]   # one-page restore: mains, your notes/tasks/unread messages, all merges and worktrees (mine: true = yours), PRs. Notes that are over (their branch, or every PR/branch they name, merged or dropped) or older than 14 days (`notes.hideAfterDays`) are counted in notes_hidden, not shown; so are long task texts; --full shows all. The session-start briefing hides the same notes and fits in 9,000 characters: ledger first, then notes (--keep ones, then newest); the rest are counted in notes_omitted (hwt note ls). A note naming task ids or worktree folders is over when they all are. `ledger_drift` (first in status and the briefing) lists records that no longer match git/GitHub, each with its `fix`: handle them before anything else
 hwt adopt <worktree>...       # take over a gone main's worktrees (their unread mail comes with them)
 hwt mains [ls]                # every main: live, owns
 hwt mains prune [--release] [--dry-run]   # forget gone mains; ones still owning worktrees stay unless --release (their work becomes unowned)
-hwt note [--branch B] [--keep] "…"   # record the person's decisions and permissions the moment you get them. --keep: a standing rule, shown however old
+hwt note [--branch B] [--keep] "…"   # record the person's decisions and permissions the moment you get them. --keep: a standing rule, shown however old. Output lists similar earlier notes: if the new one changes one, hide the old (--drop <n>)
+hwt note --replaces <n> "…"   # a decision that changes note n: n is hidden (not deleted), the new one takes its place
+hwt sync                      # compare the ledger with GitHub now (the mq daemon does it every 10 min): tasks whose PR merged outside the queue → done; closed PRs and merged open worktrees → ledger_drift
 hwt note --branch B --ask-merge "…"  # the person wants to say yes before B merges: the queue asks (a plain --branch note doesn't hold the merge)
 hwt note ls [--all]           # the notes as status shows them; --all: every one, hidden ones too (nothing is deleted)
 hwt note --drop <n>           # remove a note that is wrong or no longer true (n: the note's n in hwt status). Prune when status shows notes_hint
@@ -161,12 +163,13 @@ hwt new docs --task "…" [--dir sub] # plain folder: a child in this folder (or
 ## hwt rm
 
 ```sh
-hwt rm feat/x [-D] [--kill-agents] [--release-hold]
+hwt rm feat/x [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt rm docs --kill-agents          # plain folder: closes only that child's space and terminal; files stay
 ```
 - Refuses while an agent terminal is live in the checkout: `hwt peek <id>` to check it isn't working, then `--kill-agents`
 - Refuses with uncommitted changes. `-f` (discard them) only with the person's explicit permission
 - `-D` only when the branch is merged or the person allowed it
+- Removing a worktree yourself (not the queue): close its task with `--task done` (its work landed) or `--task drop` (given up). Without it the task stays running and shows in `ledger_drift`
 - Takes the branch the worktree is on now, even if its session switched branches. Something still writing into the checkout (a dev server) is stopped and the remove tried again. A worktree already deleted by hand is recorded as removed
 - If it still fails, fix what it names and run `hwt rm` again. Never `rm -rf` a worktree or `hc kill` its terminals by hand: the ledger keeps it as active
 - Don't remove worktrees you didn't make (the person's or another agent's) without asking

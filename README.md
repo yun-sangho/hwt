@@ -104,7 +104,7 @@ Worktrees
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                  [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
                  [--no-hooks] [--over-limit]
-hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold]
+hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--lines N] [--json]
@@ -121,10 +121,10 @@ use it instead of `hc read`; the Claude Code hook below enforces that.
 Main-session workflow
 
 ```
-hwt claim | adopt <worktree>... | main | status [--prs] | wait [--timeout S]
+hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
-hwt note [--branch B [--ask-merge]] [--keep] TEXT | note ls [--all] | note --drop N
+hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] TEXT | note ls [--all] | note --drop N
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -196,6 +196,21 @@ characters: Claude Code puts at most 10,000 characters of hook output into the s
 2,000 of anything longer. Tasks, merges, unread messages and worktrees come first; notes come last, `--keep` ones
 first and then the newest, each cut at 400 characters. Notes that don't fit are counted in `notes_omitted`
 (`hwt note ls` shows them); if the summary alone is too long, its lists are cut and counted in `<list>_omitted`.
+
+A note is also over when every task id and worktree folder name its text names is over (the task done or
+dropped, the worktree removed), `--keep` ones included, as with PRs and branches. A decision that changes an
+earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`notes_hidden_by.replaced`), not
+deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
+stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
+
+The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
+no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge
+on the way (merged by hand, or given up). `worktree_gone`: an active worktree whose folder was deleted.
+`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub. `hwt sync` asks GitHub about every running
+task and open worktree the queue isn't handling: a PR merged outside the queue closes its task (`done`); a closed
+PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
+or drops a task. The mq daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
+removes the worktree; without it, `rm` says the task is still running (the queue closes it after its own merge).
 
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 

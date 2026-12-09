@@ -79,6 +79,11 @@ else if (args[0] === "api" && args[1] === "graphql") {
     mergeQueueEntry: pr.mergeQueue === "queued" ? { id: "MQE_" + id, mergeQueue: { id: queueId(pr) } } : null,
     autoMergeRequest: pr.autoMerge ? { enabledAt: "2026-11-26T00:00:00Z" } : null,
   });
+} else if (args[0] === "pr" && args[1] === "list" && flag("--head")) {
+  const head = flag("--head");
+  s.calls.push({ cmd: "gh pr list", arg: { head } });
+  save(s);
+  out(Object.entries(s.prs ?? {}).filter(([, p]) => p.head === head).map(([n, p]) => ({ number: Number(n), state: p.state })));
 } else if (args[0] === "pr") {
   const [, sub, ref] = args;
   const n = s.prs?.[ref!] ? ref : Object.keys(s.prs ?? {}).find((k) => s.prs![k]!.head === ref && s.prs![k]!.state === "OPEN");

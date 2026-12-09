@@ -36,6 +36,8 @@ export interface Note {
   ask_merge?: boolean;
   /** hwt note --keep: a standing rule, never hidden from status for its age. */
   keep?: boolean;
+  /** When a later note replaced this one (hwt note --replaces <n>): hidden, never deleted. */
+  replaced?: string;
 }
 
 export interface WorktreeRecord {
@@ -61,6 +63,8 @@ export interface WorktreeRecord {
   created: string;
   /** Kept until the person releases it (hwt hold): rm and the merge queue's cleanup leave it. The reason. */
   hold?: string | null;
+  /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */
+  pr_merged?: number;
   state: "active" | "removed";
   removed?: string;
 }
@@ -84,6 +88,8 @@ export interface Task {
   decided?: string;
   started?: string;
   closed?: string;
+  /** hwt sync found its branch's PR closed without a merge: the person decides (task drop, or reopen). */
+  pr_closed?: number;
 }
 
 /** Merge request states. The allowed moves between them are in mq.ts (MOVES). */
@@ -174,6 +180,8 @@ export interface Ledger {
   tasks?: Task[];
   merges?: Merge[];
   mq?: { seq: number; lease: MqLease | null };
+  /** When hwt sync last compared the ledger with GitHub. */
+  synced?: string;
 }
 
 export interface InboxMessage {

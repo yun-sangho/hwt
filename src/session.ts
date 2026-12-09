@@ -224,17 +224,18 @@ function branchIsLive(l: Ledger, b: string): boolean {
 }
 
 /**
- * What a note's text points at: PR numbers (#12) and branch names the ledger knows. A branch name counts only
- * when it has a "/" or "-" in it and stands alone, so a plain word ("docs") isn't read as one.
+ * What a note's text points at: PR numbers (#12), branch names the ledger knows (or a worktree's folder name, for
+ * its branch), and task ids. A branch or folder name counts only when it has a "/" or "-" in it and stands alone,
+ * so a plain word ("docs") isn't read as one.
  */
-function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[] } {
+function noteRefs(l: Ledger, text: string): { prs: number[]; branches: string[]; tasks: string[] } {
   const prs = [...text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1]));
-  const known = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)]);
   const esc = (b: string) => b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const branches = [...known].filter(
-    (b) => /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text),
-  );
-  return { prs, branches };
+  const named = (b: string) => /[/-]/.test(b) && new RegExp(`(^|[^\\w/.-])${esc(b)}($|[^\\w/-])`).test(text);
+  const branches = new Set([...Object.keys(l.worktrees), ...(l.merges ?? []).map((m) => m.branch)].filter(named));
+  for (const [b, w] of Object.entries(l.worktrees)) if (named(basename(w.path))) branches.add(b);
+  const tasks = (l.tasks ?? []).filter((t) => new RegExp(`(^|[^\\w])${esc(t.id)}($|[^\\w])`).test(text)).map((t) => t.id);
+  return { prs, branches: [...branches], tasks };
 }
 
 /** Days after which a note leaves status (.hwt.json notes.hideAfterDays; 0: never). */
@@ -249,16 +250,44 @@ export function noteHideDays(main: string): number {
  * Nothing is deleted: hwt status --full and hwt note ls --all show every note.
  */
 export function noteHidden(
-  l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep">, o: { days: number; prs?: PrStates; now?: number },
-): "done" | "old" | null {
+  l: Ledger, n: Pick<Note, "at" | "branch" | "text" | "ask_merge" | "keep" | "replaced">, o: { days: number; prs?: PrStates; now?: number },
+): "done" | "old" | "replaced" | null {
+  if (n.replaced) return "replaced";
   if (n.branch && noteAsksMerge(n) && branchIsLive(l, n.branch)) return null;
   if (n.branch && branchIsOver(l, n.branch)) return "done";
   const r = noteRefs(l, n.text);
-  if (r.prs.length + r.branches.length > 0 &&
-    r.prs.every((p) => prIsOver(l, p, o.prs ?? null)) && r.branches.every((b) => branchIsOver(l, b))) return "done";
+  const taskOver = (id: string) => ["done", "dropped"].includes(l.tasks?.find((t) => t.id === id)?.state ?? "");
+  if (r.prs.length + r.branches.length + r.tasks.length > 0 &&
+    r.prs.every((p) => prIsOver(l, p, o.prs ?? null)) && r.branches.every((b) => branchIsOver(l, b)) &&
+    r.tasks.every(taskOver)) return "done";
   const at = Date.parse(n.at);
   if (!n.keep && o.days > 0 && Number.isFinite(at) && (o.now ?? Date.now()) - at > o.days * 86_400_000) return "old";
   return null;
+}
+
+/**
+ * Notes that read like <text>, most alike first: Dice similarity of character pairs, after a leading label such as
+ * "사용자 결정(12-09):" (every note has one, so it would make them all look alike).
+ */
+export function similarNotes<T extends { text: string }>(text: string, notes: T[], min = 0.45): T[] {
+  const pairs = (t: string) => {
+    const s = t.replace(/^[^:：\n]{0,40}[:：]\s*/, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const g = new Set<string>();
+    for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2));
+    return g;
+  };
+  const a = pairs(text);
+  if (a.size < 3) return [];
+  return notes
+    .map((n) => {
+      const b = pairs(n.text);
+      let common = 0;
+      for (const g of b) if (a.has(g)) common++;
+      return { n, score: (2 * common) / (a.size + b.size || 1) };
+    })
+    .filter((x) => x.score >= min)
+    .sort((x, y) => y.score - x.score)
+    .map((x) => x.n);
 }
 
 /** Text that reads like a merge approval ("the person approved PR #12", "사용자 승인 #12 머지"). */

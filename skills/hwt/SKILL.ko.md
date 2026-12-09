@@ -32,11 +32,13 @@ description: git 워크트리를 만들거나 지울 때, 그리고 메인 세�
 
 ```sh
 hwt claim                     # 세션 시작 시(메인 체크아웃에서는 SessionStart 훅이 한다). 다른 메인은 그대로 메인
-hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부. 세션 시작 브리핑도 같은 메모를 숨기고 9,000자 안에 맞춘다: 장부 요약이 먼저, 메모는 맨 뒤(--keep 먼저, 그다음 최신 순)이고 못 넣은 것은 notes_omitted 개수로(hwt note ls)
+hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부. 세션 시작 브리핑도 같은 메모를 숨기고 9,000자 안에 맞춘다: 장부 요약이 먼저, 메모는 맨 뒤(--keep 먼저, 그다음 최신 순)이고 못 넣은 것은 notes_omitted 개수로(hwt note ls). 본문의 태스크 ID·워크트리 폴더 이름이 모두 끝나면 그 메모도 끝난 것이다. `ledger_drift`(status·브리핑 맨 앞)는 git·GitHub 와 맞지 않는 기록과 고칠 방법(`fix`)이다: 다른 일보다 먼저 처리한다
 hwt adopt <worktree>...       # 사라진 메인의 워크트리 넘겨받기(안 읽은 메시지도 같이 온다)
 hwt mains [ls]                # 모든 메인: live, owns
 hwt mains prune [--release] [--dry-run]   # 사라진 메인 정리. 워크트리를 가진 메인은 --release 없이는 남긴다(주면 그 일은 주인 없음이 된다)
-hwt note [--branch B] [--keep] "…"   # 사용자의 결정·허락은 받는 즉시 기록. --keep: 오래 가는 규칙, 기간이 지나도 보인다
+hwt note [--branch B] [--keep] "…"   # 사용자의 결정·허락은 받는 즉시 기록. --keep: 오래 가는 규칙, 기간이 지나도 보인다. 출력의 similar 는 비슷한 예전 메모: 새 메모가 그것을 바꾼 것이면 예전 것을 숨긴다(--drop <n>)
+hwt note --replaces <n> "…"   # 메모 n 을 바꾸는 결정: n 은 숨기고(지우지 않는다) 새 메모가 대신한다
+hwt sync                      # 지금 장부를 GitHub 와 맞춘다(머지 큐 데몬은 10분마다): 큐 밖에서 머지된 PR 의 태스크 → done, 닫힌 PR·머지됐는데 열린 워크트리 → ledger_drift
 hwt note --branch B --ask-merge "…"  # 사용자가 B 의 머지를 직접 승인하고 싶을 때: 큐가 묻는다(그냥 --branch 메모는 머지를 막지 않는다)
 hwt note ls [--all]           # status 에 보이는 메모. --all 은 숨긴 것까지 전부(메모는 지워지지 않는다)
 hwt note --drop <n>           # 잘못됐거나 더는 맞지 않는 메모 지우기(n: hwt status 의 그 메모 n). status 에 notes_hint 가 나오면 정리한다
@@ -161,12 +163,13 @@ hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 �
 ## hwt rm
 
 ```sh
-hwt rm feat/x [-D] [--kill-agents] [--release-hold]
+hwt rm feat/x [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt rm docs --kill-agents          # 일반 폴더: 그 자식의 스페이스와 터미널만 닫는다. 파일은 남는다
 ```
 - 체크아웃 안에 에이전트 터미널이 살아 있으면 거부한다: `hwt peek <id>` 로 일하고 있지 않은지 확인한 뒤 `--kill-agents`
 - 커밋 안 된 변경이 있으면 거부한다. `-f`(변경 버리기)는 사용자가 명시적으로 허락했을 때만
 - `-D` 는 브랜치가 머지됐거나 사용자가 허락했을 때만
+- 큐가 아니라 직접 지울 때는 그 태스크를 닫는다: `--task done`(작업이 반영됨) 또는 `--task drop`(접음). 없으면 태스크가 running 으로 남고 `ledger_drift` 에 나온다
 - 작업 세션이 브랜치를 바꿨어도 지금 브랜치 이름으로 찾는다. 체크아웃에 계속 쓰는 프로세스(dev 서버)가 있으면 멈추고 다시 지운다. 손으로 이미 지운 워크트리는 지운 것으로 기록한다
 - 그래도 실패하면 메시지가 말하는 것을 고치고 `hwt rm` 을 다시 한다. 워크트리를 손으로 `rm -rf` 하거나 터미널을 `hc kill` 하지 않는다: 장부에 active 로 남는다
 - 내가 만들지 않은 워크트리(사용자나 다른 에이전트 것)는 묻지 않고 지우지 않는다

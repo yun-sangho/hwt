@@ -719,14 +719,14 @@ describe("main-session workflow", () => {
     expect(st.notes.map((n: { n: number; text: string }) => [n.n, n.text])).toEqual([[2, "standing rule"], [6, "ask me"], [8, "fresh"]]);
     expect(st.notes.find((n: { n: number }) => n.n === 6).asks_merge).toBe(true);
     expect(st.notes_hidden).toBe(5);
-    expect(st.notes_hidden_by).toEqual({ done: 2, old: 3 });
+    expect(st.notes_hidden_by).toEqual({ done: 2, old: 3, replaced: 0 });
     expect(json(hwt(["note", "ls"])).notes).toHaveLength(3);
     expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(8);
     expect(json(hwt(["status", "--full"])).notes).toHaveLength(8);
     // Nothing is deleted; 0 days hides nothing for age.
     expect(ledger().notes).toHaveLength(8);
     config({ mainSession: true, notes: { hideAfterDays: 0 } });
-    expect(json(hwt(["status"])).notes_hidden_by).toEqual({ done: 2, old: 0 });
+    expect(json(hwt(["status"])).notes_hidden_by).toEqual({ done: 2, old: 0, replaced: 0 });
   });
 
   test("note: an approval-like text warns toward mq approve; --ask-merge needs --branch; branch notes say whether they hold", () => {
@@ -2289,7 +2289,7 @@ describe("tools", () => {
     // --keep first, then newest first.
     expect(b.notes).toEqual(["standing rule", "fresh"]);
     expect(b.notes_hidden).toBe(2);
-    expect(b.notes_hidden_by).toEqual({ done: 1, old: 1 });
+    expect(b.notes_hidden_by).toEqual({ done: 1, old: 1, replaced: 0 });
     expect(b.notes_omitted).toBeUndefined();
     // The ledger summary comes before the notes, so a cut preview still shows it.
     const keys = Object.keys(b);
@@ -2515,6 +2515,121 @@ describe("peek: another session's screen without its input box", () => {
       env: { PATH: "/usr/bin:/bin" },
     });
     expect(noHc).toMatchObject({ out: "" });
+  });
+});
+
+describe("ledger stays true", () => {
+  const status = () => json(hwt(["status"]));
+  const briefOf = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);
+  const setFakePrs = (prs: Record<string, FakePr>) => {
+    const s = fake();
+    s.prs = prs;
+    writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify(s));
+  };
+  /** A running task on a new worktree. */
+  const started = (branch: string, title = branch) => {
+    const id = json(hwt(["task", "add", title])).task;
+    const wt = json(hwt(["new", branch, "--no-space", "--task-id", id])).path;
+    return { id, wt };
+  };
+
+  test("rm without --task leaves the task running and says so; status and the briefing list it in ledger_drift", () => {
+    config({ mainSession: true });
+    const { id } = started("chore/header");
+    const r = json(hwt(["rm", "chore/header", "-D"]));
+    expect(r.tasks_running).toEqual([id]);
+    expect(r.hint).toContain(`hwt task done|drop ${id}`);
+    const d = status().ledger_drift;
+    expect(d).toEqual([expect.objectContaining({ kind: "task_without_worktree", task: id, branch: "chore/header" })]);
+    expect(d[0].fix).toContain(`hwt task drop ${id}`);
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    const b = briefOf(out);
+    expect(b.ledger_drift[0].task).toBe(id);
+    expect(Object.keys(b).indexOf("ledger_drift")).toBeLessThan(Object.keys(b).indexOf("tasks"));
+    hwt(["task", "done", id, "--why", "merged by hand"]);
+    expect(status().ledger_drift).toBeUndefined();
+  });
+
+  test("rm --task done|drop closes the branch's task; a worktree deleted by hand is drift until hwt rm", () => {
+    config({ mainSession: true });
+    const a = started("feat/a");
+    const b = started("feat/b");
+    expect(json(hwt(["rm", "feat/a", "-D", "--task", "drop"])).tasks_closed).toEqual([a.id]);
+    expect(hwt(["rm", "feat/b", "--task", "maybe"]).code).toBe(1);
+    const task = (id: string) => ledger().tasks.find((t: { id: string }) => t.id === id);
+    expect(task(a.id).state).toBe("dropped");
+    rmSync(b.wt, { recursive: true, force: true });
+    expect(status().ledger_drift).toEqual([expect.objectContaining({ kind: "worktree_gone", branch: "feat/b" })]);
+    expect(json(hwt(["rm", "feat/b", "--task", "done"])).tasks_closed).toEqual([b.id]);
+    expect(task(b.id).state).toBe("done");
+    expect(status().ledger_drift).toBeUndefined();
+  });
+
+  test("hwt sync: a PR merged outside the queue closes its task and marks its open worktree; a closed PR is drift", () => {
+    config({ mainSession: true });
+    const m = started("feat/merged");
+    const c = started("feat/closed");
+    const o = started("feat/open");
+    setFakePrs({
+      "5": { head: "feat/merged", base: "main", state: "MERGED", checks: "pass" },
+      "6": { head: "feat/closed", base: "main", state: "CLOSED", checks: "pass" },
+      "7": { head: "feat/open", base: "main", state: "OPEN", checks: "pass" },
+    });
+    const r = json(hwt(["sync"]));
+    expect(r.tasks_done).toEqual([{ id: m.id, branch: "feat/merged", pr: 5 }]);
+    expect(r.prs_closed).toEqual([{ id: c.id, branch: "feat/closed", pr: 6 }]);
+    expect(r.worktrees_merged).toEqual([{ branch: "feat/merged", pr: 5 }]);
+    const task = (id: string) => ledger().tasks.find((t: { id: string }) => t.id === id);
+    expect(task(m.id)).toMatchObject({ state: "done", why: "PR #5 merged outside the queue (hwt sync)" });
+    expect(task(o.id).state).toBe("running");
+    const kinds = status().ledger_drift.map((d: { kind: string; branch: string }) => [d.kind, d.branch]);
+    expect(kinds).toEqual([["task_pr_closed", "feat/closed"], ["worktree_merged", "feat/merged"]]);
+    expect(ledger().synced).toBeString();
+    // It never removes a worktree or drops a task by itself.
+    expect(existsSync(m.wt)).toBe(true);
+    expect(task(c.id).state).toBe("running");
+  });
+
+  test("notes that name a task id or a worktree folder are over when those are; --keep ones too", () => {
+    config({ mainSession: true });
+    const t = started("research/global-market");
+    hwt(["note", "--keep", `order: ${t.id} goes first`]);
+    hwt(["note", "the person reads research-global-market before deciding"]);
+    hwt(["note", "standing rule with no refs"]);
+    expect(status().notes).toHaveLength(3);
+    hwt(["rm", "research/global-market", "-D", "--task", "done"]);
+    const st = status();
+    expect(st.notes.map((n: { text: string }) => n.text)).toEqual(["standing rule with no refs"]);
+    expect(st.notes_hidden_by).toEqual({ done: 2, old: 0, replaced: 0 });
+  });
+
+  test("note --replaces hides the old note (not deleted); a note like an earlier one lists it as similar", () => {
+    config({ mainSession: true });
+    hwt(["note", "사용자 결정(12-05): 하단 탭 순서 = 홈 · 포트폴리오 · 리밸런싱 · 계좌"]);
+    hwt(["note", "사용자 결정(12-05): 배포는 금요일에 하지 않는다"]);
+    const like = json(hwt(["note", "사용자 결정(12-09): 하단 탭 순서 = 홈 · 자산 · 포트폴리오 · 리밸런싱"]));
+    expect(like.similar.map((x: { n: number }) => x.n)).toEqual([1]);
+    expect(like.hint).toContain("--replaces");
+    expect(json(hwt(["note", "사용자 결정(12-09): iOS 최소 버전은 16.2"])).similar).toBeUndefined();
+    const r = json(hwt(["note", "--replaces", "2", "사용자 결정(12-09): 배포는 금요일에도 한다"]));
+    expect(r.replaced.text).toContain("금요일에 하지 않는다");
+    const st = status();
+    expect(st.notes.map((n: { n: number }) => n.n)).toEqual([1, 3, 4, 5]);
+    expect(st.notes_hidden_by.replaced).toBe(1);
+    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(5);
+    expect(ledger().notes[1].replaced).toBe(ledger().notes[4].at);
+    expect(hwt(["note", "--replaces", "9", "x"]).code).toBe(1);
+  });
+
+  test("the briefing asks for a review when more than 30 notes show", () => {
+    config({ mainSession: true });
+    hwt(["note", "seed"]);
+    const l = ledger();
+    l.notes = Array.from({ length: 31 }, (_, i) => ({ at: new Date().toISOString(), owner: null, branch: null, text: `n${i}` }));
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
+    expect(b.notes_hint).toContain("--replaces");
+    expect(b.notes_omitted).toBeUndefined();
   });
 });
 
