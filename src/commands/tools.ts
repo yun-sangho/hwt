@@ -190,6 +190,12 @@ end
  */
 export const BRIEF_MAX = 9000;
 const NOTE_MAX = 400;
+/**
+ * Besides every --keep note, the briefing carries only this many of the newest others: the rest are read when
+ * needed (hwt note ls [--grep]), and hwt new, task decide, mq approve and merge approval requests bring the notes
+ * about what they touch.
+ */
+export const BRIEF_NOTES = 5;
 /** A --keep note is cut only past this (they all go in, so one very long one can't crowd out the rest). */
 const KEEP_MAX = 1000;
 
@@ -232,12 +238,16 @@ export function fitBrief(
     keep = keep.slice(1);
     b.keep_omitted = ((b.keep_omitted as number | undefined) ?? 0) + 1;
   }
-  const rest = notes.filter((n) => !n.keep).reverse().map((n) => clip(n.text, NOTE_MAX));
+  const others = notes.filter((n) => !n.keep);
+  const rest = others.slice(-BRIEF_NOTES).reverse().map((n) => clip(n.text, NOTE_MAX));
   // Many notes usually means old decisions left standing next to the ones that changed them.
   const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
   const out = (k: number) => {
-    const left = rest.length - k;
-    const hint = [left ? `${left} older notes left out to fit: hwt note ls shows them all` : "", review].filter(Boolean).join("; ");
+    const left = others.length - k;
+    const hint = [
+      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, mq approve and merge approval requests list the notes about what they touch` : "",
+      review,
+    ].filter(Boolean).join("; ");
     return {
       ...b,
       ...(left ? { notes_omitted: left } : {}),

@@ -9,7 +9,7 @@ import { childKey, findChild, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
-import { claimMain, isMainSessionRepo, mainOnly, selfId } from "../session.ts";
+import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--over-limit]";
@@ -101,7 +101,6 @@ export function cmdNew(args: string[]): void {
   const l0 = readLedger(main);
   const owner = selfId(l0) || null;
   if (owner && !l0.mains[owner]) claimMain(main, childKey(main, l0) || null, owner);
-  const base = { path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}) };
   if (taskId) {
     updateLedger(main, (l) => {
       for (const t of l.tasks ?? []) {
@@ -109,6 +108,12 @@ export function cmdNew(args: string[]): void {
       }
     });
   }
+  // The person's earlier decisions about this branch or task: the main checks its --task against them.
+  const related = relatedNotes(main, readLedger(main), owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
+  const base = {
+    path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}),
+    ...(related.length ? { related_notes: related } : {}),
+  };
 
   if (nospace) {
     let st: string | null = null;

@@ -192,16 +192,18 @@ export function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrS
 /**
  * hwt note [--branch B [--ask-merge]] [--keep] TEXT: a user decision or standing permission this main session
  * must not lose. A merge approval is not one: it goes in hwt mq approve <id> --why, and text that reads like
- * one gets a warning. --ask-merge: the queue asks the person before merging B. --keep: a standing rule that
+ * one gets a warning. hwt note ls --grep WORD: only notes with WORD (case ignored). --ask-merge: the queue asks the person before merging B. --keep: a standing rule that
  * status shows however old it is. --replaces <n>: the new note takes the place of note n, which is hidden (not
  * deleted). Without it, notes that read alike are listed (similar) so a changed decision doesn't leave the old
  * one standing. hwt note ls [--all]: the notes as status shows them (--all: every one).
  */
 export function cmdNote(args: string[]): void {
   if (args[0] === "ls") {
-    const a = parse(args.slice(1), { flags: ["all"] }, "hwt note ls [--all]");
+    const a = parse(args.slice(1), { opts: ["grep"], flags: ["all"] }, "hwt note ls [--all] [--grep WORD]");
     const main = projectRoot();
     const r = shownNotes(main, readLedger(main), { all: !!a.flag.all });
+    const g = a.opt.grep?.toLowerCase();
+    if (g) r.notes = r.notes.filter((x) => x.text.toLowerCase().includes(g));
     const n = r.hiddenCount;
     return printJson({ notes: r.notes, ...(n ? { notes_hidden: n, notes_hidden_by: r.hidden, hint: "hwt note ls --all shows them" } : {}) }, true);
   }

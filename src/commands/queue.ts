@@ -15,7 +15,7 @@ import {
   blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
-import { actsAsMain, notifyMain, ownerOf, owns, selfId } from "../session.ts";
+import { actsAsMain, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
 
@@ -85,12 +85,15 @@ export function cmdTask(args: string[]): void {
       const [id, d] = a.pos;
       if (!id || !d) die("usage: hwt task decide <id> now|later|after:<branch> --why TEXT");
       if (!(d === "now" || d === "later" || d.startsWith("after:"))) die("decision is now, later or after:<branch>");
-      const known = updateLedger(main, (l) => {
+      const l = updateLedger(main, (l) => {
         for (const t of l.tasks ?? []) {
           if (t.id === id) Object.assign(t, { state: "decided", decision: d, why: a.opt.why ?? "", decided: stamp() });
         }
-      }).tasks?.some((t) => t.id === id);
-      if (!known) die(`no task ${id}`);
+      });
+      if (!l.tasks?.some((t) => t.id === id)) die(`no task ${id}`);
+      // The person's earlier decisions about it (or the branch it waits for), to check the decision against.
+      const related = relatedNotes(main, l, selfId(l), { tasks: [id], branches: d.startsWith("after:") ? [d.slice(6)] : [] });
+      if (related.length) printJson({ decided: id, decision: d, related_notes: related });
       return;
     }
     case "done":
@@ -336,7 +339,7 @@ export function cmdMq(args: string[]): void {
         : [...new Set(a.pos)];
       if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
       if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
-      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string };
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes> };
       const results: Result[] = ids.map((id) => {
         const before = (l.merges ?? []).find((m) => m.id === id);
         if (!before) return { id, error: `no merge request ${id}` };
@@ -349,7 +352,8 @@ export function cmdMq(args: string[]): void {
           else delete m.approved_patch;
           if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
         });
-        return { id, branch: item.branch, state: item.state, approved: true };
+        const related = relatedNotes(main, l, me, { branches: [item.branch], prs: item.pr ? [item.pr] : [] });
+        return { id, branch: item.branch, state: item.state, approved: true, ...(related.length ? { related_notes: related } : {}) };
       });
       // One id as before: an unknown one is an error.
       if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);
