@@ -2590,17 +2590,57 @@ describe("ledger stays true", () => {
     expect(task(c.id).state).toBe("running");
   });
 
-  test("notes that name a task id or a worktree folder are over when those are; --keep ones too", () => {
-    config({ mainSession: true });
+  test("notes that name a task id or a worktree folder are over when those are; a --keep note stays and is drift", () => {
+    config({ mainSession: true, notes: { hideAfterDays: 14 } });
     const t = started("research/global-market");
     hwt(["note", "--keep", `order: ${t.id} goes first`]);
     hwt(["note", "the person reads research-global-market before deciding"]);
     hwt(["note", "standing rule with no refs"]);
-    expect(status().notes).toHaveLength(3);
+    hwt(["note", "--keep", "--branch", "research/global-market", "a rule that came from this branch"]);
+    expect(status().notes).toHaveLength(4);
     hwt(["rm", "research/global-market", "-D", "--task", "done"]);
+    // A month later: --keep notes are never hidden for being over or old.
+    const l = ledger();
+    for (const n of l.notes) n.at = "2026-01-01T10:00:00+0900";
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     const st = status();
-    expect(st.notes.map((n: { text: string }) => n.text)).toEqual(["standing rule with no refs"]);
-    expect(st.notes_hidden_by).toEqual({ done: 2, old: 0, replaced: 0 });
+    expect(st.notes.map((n: { text: string }) => n.text)).toEqual([`order: ${t.id} goes first`, "a rule that came from this branch"]);
+    expect(st.notes_hidden_by).toEqual({ done: 1, old: 1, replaced: 0 });
+    // They still go to every start, flagged so the main asks whether they hold.
+    const d = st.ledger_drift.filter((x: { kind: string }) => x.kind === "keep_note_over");
+    expect(d.map((x: { note: number }) => x.note)).toEqual([1, 4]);
+    expect(d[0].fix).toContain("hwt note --drop 1");
+    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
+    expect(b.notes).toEqual([`order: ${t.id} goes first`, "a rule that came from this branch"]);
+    // Only --replaces or --drop takes a --keep note out.
+    hwt(["note", "--replaces", "1", "--keep", "new order"]);
+    expect(status().notes.map((n: { text: string }) => n.text)).toEqual(["a rule that came from this branch", "new order"]);
+  });
+
+  test("every --keep note goes into the briefing, whatever else has to give; too many warns at hwt note --keep", () => {
+    config({ mainSession: true });
+    hwt(["note", "seed"]);
+    const l = ledger();
+    const now = Date.now();
+    l.notes = [
+      ...Array.from({ length: 300 }, (_, i) => ({ at: new Date(now - (400 - i) * 60_000).toISOString(), owner: null, branch: null, text: `plain ${i} ${"p".repeat(80)}` })),
+      ...Array.from({ length: 12 }, (_, i) => ({ at: new Date(now - (900 - i) * 60_000).toISOString(), owner: null, branch: null, text: `rule ${i} ${"k".repeat(380)}`, keep: true })),
+    ];
+    l.tasks = Array.from({ length: 80 }, (_, i) => ({
+      id: `T${i}`, title: `task ${i} ${"z".repeat(80)}`, detail: "", touches: [], from: "user", owner: null,
+      added: new Date().toISOString(), state: "queued", decision: null, why: null, branch: null,
+    }));
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    expect(out.length).toBeLessThanOrEqual(9000);
+    const b = briefOf(out);
+    // All twelve, whole (none cut).
+    expect(b.notes.filter((t: string) => t.startsWith("rule "))).toEqual(Array.from({ length: 12 }, (_, i) => `rule ${i} ${"k".repeat(380)}`));
+    expect(b.tasks_omitted).toBeGreaterThan(0);
+    expect(b.notes_omitted).toBeGreaterThan(0);
+    const w = json(hwt(["note", "--keep", `rule 12 ${"k".repeat(1200)}`]));
+    expect(w.warning).toContain("--keep notes");
+    expect(json(hwt(["note", "plain one more"])).warning).toBeUndefined();
   });
 
   test("note --replaces hides the old note (not deleted); a note like an earlier one lists it as similar", () => {

@@ -5,7 +5,7 @@ import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts"
 import * as herdr from "../herdr.ts";
 import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds, unackedInbox, updateLedger } from "../ledger.ts";
 import {
-  actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId, similarNotes,
+  actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId, similarNotes, KEEP_BUDGET,
 } from "../session.ts";
 import type { InboxMessage, Ledger, Note } from "../ledger.ts";
 import type { PrStates } from "../session.ts";
@@ -250,7 +250,10 @@ export function cmdNote(args: string[]): void {
   });
   const similar = similarNotes(text, before).slice(0, 3).map((x) => ({ n: x.n, text: x.text }));
   let warning: string | undefined;
-  if (!ask && looksLikeApproval(text)) {
+  const keepChars = a.flag.keep ? shownNotes(main, readLedger(main), { all: false }).notes.filter((x) => x.keep).reduce((s, x) => s + x.text.length, 0) : 0;
+  if (keepChars > KEEP_BUDGET) {
+    warning = `--keep notes now hold ${keepChars} characters; every one goes into each session-start briefing (about ${KEEP_BUDGET} fit with the rest of the ledger), so tasks and other notes get cut: ask the person which no longer hold (hwt note --drop <n>), or merge some with --replaces`;
+  } else if (!ask && looksLikeApproval(text)) {
     warning = branch
       ? `this note doesn't hold ${branch}'s merge. For the person to approve it in the queue: hwt note --branch ${branch} --ask-merge "…"; for an approval already given: hwt mq approve <id> --why "…" (then hwt note --drop this one)`
       : `a merge approval goes in hwt mq approve <id> --why "…", not in a note: the queue keeps it with the change it approved. hwt note --drop this one if that is what it was`;
