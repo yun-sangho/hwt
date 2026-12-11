@@ -2,9 +2,14 @@
 //
 //   repos     every git repo whose ledger hwt wrote is remembered in ~/.local/state/hwt/repos.json; the daemon
 //             looks at those, skips ones that are gone, and forgets them.
-//   pass      for each repo with work in its queue (queued, updating, approved, in flight), one runQueue pass
-//             with the same plan, approvals and notifications as `hwt mq run`. A repo whose lease a live
-//             runner holds (a main running `hwt mq run --watch`) is left to that runner.
+//   workers   each round, a repo with work in its queue (queued, updating, approved, in flight) gets a worker: a
+//             process of its own (`hwt mq daemon worker <repo>`) that makes one runQueue pass with the same plan,
+//             approvals and notifications as `hwt mq run`. Repos don't wait for each other: one repo's long deploy
+//             check or verify script holds only its own worker. A repo whose worker still runs gets no second one
+//             (its order, one merge at a time with a deploy check, is runQueue's under the repo's lease), and
+//             one whose lease another live runner holds (a main running `hwt mq run --watch`) is left to it.
+//   restart   a worker cut off mid-check (the daemon restarted) leaves its item verifying; the next worker checks
+//             it again from the start.
 //   one only  ~/.local/state/hwt/mq-daemon.json names the live daemon; a second one exits.
 //   service   `hwt mq daemon install` keeps it running with launchd (macOS); anywhere, it runs in a terminal.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -15,8 +20,8 @@ import { gitOut } from "./git.ts";
 import { isGit } from "./project.ts";
 import { readLedger } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
-import { IN_FLIGHT, leaseLive, runQueue, type RunEvent } from "./mq.ts";
-import { die, run, shellWords, sleepMs, stamp } from "./util.ts";
+import { IN_FLIGHT, leaseLive, runQueue } from "./mq.ts";
+import { die, run, shellWords, stamp } from "./util.ts";
 import { selfCommand } from "./messages.ts";
 import { forgetRepos, knownRepos, readJson, rememberRepo, stateHome, writeJson } from "./repos.ts";
 
@@ -32,6 +37,8 @@ export interface DaemonInfo {
   /** Last time it started a round (ms). */
   beat: number;
   interval: number;
+  /** Repo → its worker running now. */
+  workers?: Record<string, { pid: number; since: string }>;
 }
 
 function pidAlive(pid: number): boolean {
@@ -94,13 +101,45 @@ export function discoverRepos(): void {
 export interface DaemonOptions {
   interval: number;
   once: boolean;
-  remove: (main: string, branch: string) => void;
 }
 
 const log = (line: string) => process.stderr.write(`${stamp()} ${line}\n`);
 
-/** One round over every known repo. Returns what moved, per repo. */
-export function daemonRound(o: DaemonOptions): { repo: string; events?: RunEvent[]; merged?: string[]; skipped?: string; error?: string }[] {
+/** This hwt, to start a worker with: the same binary (or bun and the same script) as the daemon. */
+function workerArgv(main: string): string[] {
+  const self = /\/bun(-\w+)?$/.test(process.execPath) ? [process.execPath, process.argv[1]!] : [process.execPath];
+  return [...self, "mq", "daemon", "worker", main];
+}
+
+interface Worker {
+  pid: number;
+  since: string;
+  exited: Promise<unknown>;
+}
+
+/** The workers this daemon started that still run, per repo. */
+const workers = new Map<string, Worker>();
+
+function spawnWorker(main: string, onExit: () => void): Worker {
+  const p = Bun.spawn({ cmd: workerArgv(main), cwd: main, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+  const w: Worker = {
+    pid: p.pid,
+    since: stamp(),
+    exited: p.exited.then((code) => {
+      workers.delete(main);
+      if (code) log(`${main}: worker ${p.pid} exited ${code}`);
+      onExit();
+    }),
+  };
+  workers.set(main, w);
+  return w;
+}
+
+/**
+ * One round over every known repo: sync, then a worker for each repo with work and none running. Returns what it
+ * did, per repo. onExit: a worker ended.
+ */
+export function daemonRound(onExit: () => void = () => {}): { repo: string; worker?: number; skipped?: string; error?: string }[] {
   const out: ReturnType<typeof daemonRound> = [];
   const gone: string[] = [];
   for (const main of knownRepos()) {
@@ -115,16 +154,17 @@ export function daemonRound(o: DaemonOptions): { repo: string; events?: RunEvent
       if (s.tasks_done.length + s.prs_closed.length + s.worktrees_merged.length + s.after_merge.length) {
         log(`${main}: sync ${JSON.stringify({ tasks_done: s.tasks_done, prs_closed: s.prs_closed, worktrees_merged: s.worktrees_merged, after_merge: s.after_merge })}`);
       }
+      const busy = workers.get(main);
+      if (busy) {
+        out.push({ repo: main, skipped: `its worker (pid ${busy.pid}, since ${busy.since}) is still running` });
+        continue;
+      }
       if (!hasWork(main)) continue;
       if (leaseLive(readLedger(main).mq?.lease)) {
         out.push({ repo: main, skipped: "another runner holds the queue" });
         continue;
       }
-      const r = runQueue(main, {
-        watch: false, interval: o.interval, timeout: 0, dryRun: false, by: `daemon@${hostname()}`,
-        remove: (branch) => o.remove(main, branch),
-      });
-      out.push({ repo: main, events: r.events, merged: r.merged });
+      out.push({ repo: main, worker: spawnWorker(main, onExit).pid });
     } catch (e) {
       out.push({ repo: main, error: (e as Error).message });
     }
@@ -134,37 +174,62 @@ export function daemonRound(o: DaemonOptions): { repo: string; events?: RunEvent
 }
 
 /**
- * Run until killed (or one round with once). It doesn't trap signals: the runner is synchronous, and an item cut
- * off mid-merge is picked up again from its state (merging/verifying/cleaning) on the next round.
+ * A worker: one pass over <main>'s queue, logged like the daemon. A runner that holds the queue already (a main's
+ * hwt mq run that started meanwhile) keeps it.
  */
-export function runDaemon(o: DaemonOptions): void {
+export function runWorker(main: string, remove: (branch: string) => void): void {
+  const lease = readLedger(main).mq?.lease;
+  if (leaseLive(lease)) {
+    log(`${main}: another runner holds the queue (${lease.holder}, pid ${lease.pid}); left to it`);
+    return;
+  }
+  const r = runQueue(main, { watch: false, interval: 60, timeout: 0, dryRun: false, by: `daemon@${hostname()}`, remove });
+  for (const e of r.events) log(`${main}: ${e.id} ${e.branch} ${e.from} → ${e.to}${e.why ? ` (${e.why})` : ""}`);
+}
+
+/**
+ * Run until killed (or one round with once, waiting for its workers). It doesn't trap signals: a worker cut off
+ * mid-merge (launchd stops the daemon's process group with it) is picked up again from its item's state
+ * (merging/verifying/cleaning) by the next worker.
+ */
+export async function runDaemon(o: DaemonOptions): Promise<void> {
   const other = liveDaemon();
   if (other && other.pid !== process.pid) {
     log(`another merge-queue daemon is running (pid ${other.pid} on ${other.host}, since ${other.since}); exiting`);
     return;
   }
   const me: DaemonInfo = { pid: process.pid, host: hostname(), since: stamp(), beat: Date.now(), interval: o.interval };
-  writeJson(daemonFile(), me);
+  const ours = () => {
+    const cur = readJson<DaemonInfo | null>(daemonFile(), null);
+    return !cur || (cur.pid === me.pid && cur.host === me.host);
+  };
+  const save = () => {
+    if (!ours()) return;
+    me.workers = Object.fromEntries([...workers].map(([repo, w]) => [repo, { pid: w.pid, since: w.since }]));
+    writeJson(daemonFile(), me);
+  };
+  save();
   discoverRepos();
   log(`merge-queue daemon up (pid ${me.pid}, every ${o.interval}s, ${knownRepos().length} repos)`);
   try {
     for (;;) {
-      const cur = readJson<DaemonInfo | null>(daemonFile(), null);
-      if (cur && (cur.pid !== me.pid || cur.host !== me.host)) {
-        log(`another daemon took over (pid ${cur.pid}); exiting`);
+      if (!ours()) {
+        log(`another daemon took over (pid ${readJson<DaemonInfo | null>(daemonFile(), null)?.pid}); exiting`);
         return;
       }
-      writeJson(daemonFile(), { ...me, beat: Date.now() });
-      for (const r of daemonRound(o)) {
+      me.beat = Date.now();
+      for (const r of daemonRound(save)) {
         if (r.error) log(`${r.repo}: ${r.error}`);
-        for (const e of r.events ?? []) log(`${r.repo}: ${e.id} ${e.branch} ${e.from} → ${e.to}${e.why ? ` (${e.why})` : ""}`);
       }
-      if (o.once) return;
-      sleepMs(o.interval * 1000);
+      save();
+      if (o.once) {
+        await Promise.all([...workers.values()].map((w) => w.exited));
+        return;
+      }
+      await Bun.sleep(o.interval * 1000);
     }
   } finally {
-    const cur = readJson<DaemonInfo | null>(daemonFile(), null);
-    if (cur?.pid === me.pid && cur.host === me.host) rmSync(daemonFile(), { force: true });
+    if (ours()) rmSync(daemonFile(), { force: true });
   }
 }
 

@@ -16,7 +16,7 @@ import { hostname } from "node:os";
 import { langFor, mainConfig, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, git, gitOut, isDirty } from "./git.ts";
 import * as herdr from "./herdr.ts";
-import { appendInbox, readLedger, updateLedger, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
+import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
@@ -436,7 +436,7 @@ export function plan(
 
 const STALE_MS = 10 * 60_000;
 
-function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -682,6 +682,38 @@ function tail(s: string, n = 20): string {
   return s.trim().split("\n").slice(-n).join("\n");
 }
 
+/**
+ * mergeQueue.verify for these merges (oldest first). The script runs in a process group of its own (perl setpgrp,
+ * where there is perl), so verifyTimeout ends what it started too (a node it ran), not only its shell.
+ */
+export function verifyScript(main: string, script: string, xs: Merge[], timeoutS: number): { why: string; log: string } | null {
+  const last = xs.at(-1)!;
+  const all = (f: (y: Merge) => string) => xs.map(f).join(" ");
+  const group = Bun.which("perl") ? ["perl", "-e", "setpgrp; exec @ARGV or die $!"] : [];
+  const r = Bun.spawnSync({
+    cmd: [...group, "sh", "-c", script],
+    cwd: main,
+    env: {
+      ...process.env, HWT_MQ_ID: last.id, HWT_MQ_BRANCH: last.branch, HWT_MQ_PR: String(last.pr ?? ""), HWT_MQ_SHA: last.sha ?? "",
+      HWT_MQ_IDS: all((y) => y.id), HWT_MQ_BRANCHES: all((y) => y.branch), HWT_MQ_PRS: all((y) => String(y.pr ?? "")),
+      HWT_MQ_SHAS: all((y) => y.sha ?? ""),
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutS * 1000,
+  });
+  if (r.exitCode === 0) return null;
+  const timedOut = r.exitCode === null;
+  if (timedOut && group.length && r.pid) {
+    try {
+      process.kill(-r.pid, "SIGTERM");
+    } catch {}
+  }
+  const out = tail(`${r.stdout.toString()}\n${r.stderr.toString()}`);
+  if (timedOut) return { why: `deploy check didn't finish in ${timeoutS}s (mergeQueue.verifyTimeout)`, log: out };
+  return { why: `deploy check failed (exit ${r.exitCode})`, log: out };
+}
+
 /** Drain the queue: see the file comment. Returns what happened and what still waits. */
 export function runQueue(main: string, o: RunOptions): RunReport {
   const cfg = queueConfig(main);
@@ -724,28 +756,31 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     if (hasOrigin(main)) run(["git", "fetch", "-q", "--prune", "origin"], { cwd: main });
   };
 
+  /** Mark the merges whose deploy check runs now (or none), so hwt mq daemon status can show it. */
+  const markCheck = (xs: Merge[], kind: DeployCheckRun["kind"] | null) => {
+    const ids = new Set(xs.map((y) => y.id));
+    updateLedger(main, (l) => {
+      for (const y of l.merges ?? []) {
+        if (!ids.has(y.id)) continue;
+        if (kind) y.deploy_check = { kind, since: stamp(), pid: process.pid, host: hostname(), timeout: cfg.verifyTimeout };
+        else delete y.deploy_check;
+      }
+    });
+  };
+
   /** The deploy check for these merges (oldest first): null when it passed, else why and the log's tail. */
   const verify = (xs: Merge[]): { why: string; log: string } | null => {
-    const last = xs.at(-1)!;
-    if (cfg.deploy) {
-      const failed = checkDeploy(main, cfg.deploy, xs.map((y) => ({ sha: y.sha ?? "", branch: y.branch, pr: y.pr })), cfg.verifyTimeout, undeployed);
-      if (failed || !cfg.verify) return failed;
+    try {
+      if (cfg.deploy) {
+        markCheck(xs, "deploy");
+        const failed = checkDeploy(main, cfg.deploy, xs.map((y) => ({ sha: y.sha ?? "", branch: y.branch, pr: y.pr })), cfg.verifyTimeout, undeployed);
+        if (failed || !cfg.verify) return failed;
+      }
+      markCheck(xs, "script");
+      return verifyScript(main, cfg.verify!, xs, cfg.verifyTimeout);
+    } finally {
+      markCheck(xs, null);
     }
-    const all = (f: (y: Merge) => string) => xs.map(f).join(" ");
-    const r = Bun.spawnSync({
-      cmd: ["sh", "-c", cfg.verify!],
-      cwd: main,
-      env: {
-        ...process.env, HWT_MQ_ID: last.id, HWT_MQ_BRANCH: last.branch, HWT_MQ_PR: String(last.pr ?? ""), HWT_MQ_SHA: last.sha ?? "",
-        HWT_MQ_IDS: all((y) => y.id), HWT_MQ_BRANCHES: all((y) => y.branch), HWT_MQ_PRS: all((y) => String(y.pr ?? "")),
-        HWT_MQ_SHAS: all((y) => y.sha ?? ""),
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: cfg.verifyTimeout * 1000,
-    });
-    if (r.exitCode === 0) return null;
-    return { why: `deploy check failed (exit ${r.exitCode ?? "timeout"})`, log: tail(`${r.stdout.toString()}\n${r.stderr.toString()}`) };
   };
 
   /** Merged: record it, then (unless batching, which checks later) the deploy check and cleanup. */

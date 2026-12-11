@@ -1035,6 +1035,71 @@ describe("merge queue runner", () => {
     expect(item("feat/db")).toMatchObject({ state: "done" });
   });
 
+  test("daemon: one repo's long deploy check doesn't hold another repo's queue; status shows the check", async () => {
+    const until = async (what: string, f: () => boolean, ms = 30_000) => {
+      const end = Date.now() + ms;
+      while (!f()) {
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await Bun.sleep(200);
+      }
+    };
+    // This repo's deploy check runs until the test lets it go (uncommitted config: only this checkout has it).
+    writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeQueue: { verify: 'while [ ! -f "$HOME/go" ]; do sleep 0.2; done' } }));
+    // A second repo, its own main and queue.
+    const repo2 = join(dir, "repo2");
+    sh(["git", "clone", "-q", origin, repo2], dir);
+    setFake((s) => {
+      s.behindAllowed = true;
+      s.terminals.push({ address: "t2", name: null, agent: "claude-code", status: "done", state: "live", cwd: repo2, labels: {}, parent: null, created_ms: 2 });
+    });
+    const t2 = { cwd: repo2, env: { HC_TERMINAL_ID: "t2" } };
+    expect(hwt(["claim"], t2).code).toBe(0);
+    work("feat/slow", 1);
+    const daemon = Bun.spawn({
+      cmd: [process.execPath, CLI, "mq", "daemon", "--interval", "5"], cwd: dir, env, stdout: "ignore", stderr: "pipe",
+    });
+    try {
+      await until("the slow check", () => !!item("feat/slow")?.deploy_check);
+      expect(item("feat/slow")).toMatchObject({ state: "verifying", deploy_check: { kind: "script", timeout: 1800 } });
+      // Meanwhile the other repo's PR goes in line and merges.
+      const wt2 = json(hwt(["new", "feat/quick", "--no-space"], t2)).path;
+      writeFileSync(join(wt2, "quick"), "q\n");
+      sh(["git", "add", "."], wt2);
+      sh(["git", "commit", "-qm", "quick"], wt2);
+      sh(["git", "push", "-q", "-u", "origin", "feat/quick"], wt2);
+      pr(2, "feat/quick");
+      expect(hwt(["mq", "add", "--pr", "2"], { cwd: wt2 }).code).toBe(0);
+      const ledger2 = () => JSON.parse(readFileSync(join(repo2, ".git", "hwt", "ledger.json"), "utf8"));
+      await until("the other repo's merge", () => ledger2().merges.at(-1).state === "done");
+      expect(item("feat/slow")).toMatchObject({ state: "verifying" });
+      const st = json(hwt(["mq", "daemon", "status"], { cwd: dir }));
+      expect(st.running).toBe(true);
+      const mine = st.repos.find((r: { repo: string }) => r.repo === repo);
+      expect(mine.worker.pid).toBeNumber();
+      expect(mine.deploy_checks).toMatchObject([{ branch: "feat/slow", pr: 1, kind: "script", timeout_s: 1800 }]);
+      expect(mine.deploy_checks[0].running_s).toBeNumber();
+      expect(st.repos.find((r: { repo: string }) => r.repo === repo2).deploy_checks).toEqual([]);
+      writeFileSync(join(dir, "go"), "");
+      await until("the slow merge", () => item("feat/slow").state === "done");
+      expect(item("feat/slow").deploy_check).toBeUndefined();
+    } finally {
+      daemon.kill();
+      await daemon.exited;
+    }
+  }, 90_000);
+
+  test("verifyTimeout ends the deploy check's own children too, not only its shell", () => {
+    writeFileSync(join(repo, ".gitignore"), "child\nlate\n");
+    config({ mainSession: true, mergeQueue: { verifyTimeout: 1, verify: '(sleep 3; touch "$HOME/late") & echo $! > child; wait' } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    work("feat/t", 1);
+    run();
+    expect(item("feat/t")).toMatchObject({ state: "failed", why: "deploy check didn't finish in 1s (mergeQueue.verifyTimeout)" });
+    expect(item("feat/t").deploy_check).toBeUndefined();
+    Bun.sleepSync(3500);
+    expect(existsSync(join(dir, "late"))).toBe(false);
+  });
+
   test.if(process.platform === "darwin")("daemon install: a launchd agent that runs this hwt; uninstall removes it", () => {
     const r = json(hwt(["mq", "daemon", "install", "--interval", "45"], { cwd: dir }));
     const plist = readFileSync(r.plist, "utf8");

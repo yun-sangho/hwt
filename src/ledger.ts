@@ -179,6 +179,8 @@ export interface Merge {
   /** Checks the working session couldn't make yet (hwt mq release --defer): each went to the owning main as a task. */
   deferred?: { check: string; task: string }[];
   check_overdue?: string;
+  /** The deploy check running for it now (verifying), by which process: hwt mq daemon status shows it. */
+  deploy_check?: DeployCheckRun;
   history?: MergeEvent[];
   approved?: string;
   approved_why?: string;
@@ -199,6 +201,16 @@ export interface Merge {
 }
 
 /** One runner at a time drains the queue, whichever main started it. */
+export interface DeployCheckRun {
+  /** "deploy" (mergeQueue.deploy, the push runs) or "script" (mergeQueue.verify). */
+  kind: "deploy" | "script";
+  since: string;
+  pid: number;
+  host: string;
+  /** mergeQueue.verifyTimeout, seconds. */
+  timeout: number;
+}
+
 export interface MqLease {
   holder: string;
   pid: number;
