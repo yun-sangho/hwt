@@ -1059,6 +1059,19 @@ describe("merge queue runner", () => {
     expect(ledger().mq.lease).toBeNull();
   });
 
+  test("daemon: a state file left by a daemon that died is taken over, not read as another daemon", () => {
+    work("feat/dead", 1);
+    const dead = Bun.spawnSync(["true"]).pid;
+    const f = join(dir, ".local", "state", "hwt", "mq-daemon.json");
+    writeFileSync(f, JSON.stringify({ pid: dead, host: require("node:os").hostname(), since: "then", beat: Date.now(), interval: 60 }));
+    const r = hwt(["mq", "daemon", "--once"], { cwd: dir });
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain("took over");
+    expect(r.err).toContain("merge-queue daemon up");
+    expect(item("feat/dead")).toMatchObject({ state: "done" });
+    expect(existsSync(f)).toBe(false);
+  });
+
   test("daemon: logs why each item waits, only when the reason changes", () => {
     work("feat/w", 1);
     checks(1, "pending");
@@ -2001,7 +2014,8 @@ describe("merge queue runner", () => {
       const again = json(hwt(["new", "feat/clean", "--no-space"], t1)).path;
       // Stamps are in seconds: even made in the second the merge was requested, the new worktree is told apart.
       const l = ledger();
-      for (const m of l.merges) if (m.branch === "feat/clean") m.requested = l.worktrees["feat/clean"].created;
+      // Its own worktree too may have been made in that second: the created stamps alike, still told apart.
+      for (const m of l.merges) if (m.branch === "feat/clean") m.requested = m.wt_created = l.worktrees["feat/clean"].created;
       writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
       commit(again, "new-work");
       expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);

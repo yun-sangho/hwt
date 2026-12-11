@@ -221,12 +221,13 @@ export async function runDaemon(o: DaemonOptions): Promise<void> {
     const cur = readJson<DaemonInfo | null>(daemonFile(), null);
     return !cur || (cur.pid === me.pid && cur.host === me.host);
   };
-  const save = () => {
-    if (!ours()) return;
+  const save = (first = false) => {
+    if (!first && !ours()) return;
     me.workers = Object.fromEntries([...workers].map(([repo, w]) => [repo, { pid: w.pid, since: w.since }]));
     writeJson(daemonFile(), me);
   };
-  save();
+  // Past liveDaemon, the file is ours to take: what it names (a daemon that died without clearing it) is gone.
+  save(true);
   discoverRepos();
   log(`merge-queue daemon up (pid ${me.pid}, every ${o.interval}s, ${knownRepos().length} repos)`);
   try {

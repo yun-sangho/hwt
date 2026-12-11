@@ -239,6 +239,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
           after: a.opt.after ? a.opt.after.split(",").filter(Boolean) : (prev?.after ?? []),
           updates: 0,
           ...(w?.created && w.path === here ? { wt_created: w.created } : {}),
+          ...(w?.uid && w.path === here ? { wt_uid: w.uid } : {}),
           ...(verify?.length ? { verify } : {}),
           ...(post?.length ? { post_deploy: post } : {}),
           ...(talk ? { talk } : {}),
