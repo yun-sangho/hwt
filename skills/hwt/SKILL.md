@@ -83,10 +83,10 @@ hwt task done|drop <id> [--why "…"]
 **Naming**: call working sessions "worktree (title)", e.g. `feat-slot-edit (edit slot)`; never by terminal or session id. Titles are plain words: no numbers of your own ("T14 …"). They aren't the task's id, don't survive a restart or another main, and collide; the task is linked by `--task-id`. Their terminals carry the label `hwt.worktree=<worktree>`.
 
 **Merge queue** — a queue in the ledger, drained by a runner. One runner per repo processes every main's items and tells each owner what needs attention. The runner is either:
-- **the daemon** (`hwt status` shows `mq_daemon: "running"`): one process per computer keeps the queue of every repo hwt uses moving. Mains don't run `mq run`; they act on what wakes them (approvals, `[unblocked]`)
+- **the daemon** (`hwt status` shows `mq_daemon: "running"`): one process per computer keeps the queue of every repo hwt uses moving, each repo in a worker of its own (a long deploy check holds only its repo). Mains don't run `mq run`; they act on what wakes them (approvals, `[unblocked]`)
 - **without it** (`"off"`): the main runs `hwt mq run --watch` in the background (never in the foreground of its conversation). To keep one up, suggest `hwt mq daemon install` to the person (install only with their OK)
 ```sh
-hwt mq daemon status          # running or not, last round, open items per repo
+hwt mq daemon status          # running or not, last round; per repo: open items, its worker, deploy checks running now (deploy_checks)
 hwt mq daemon install [--interval S]   # a launchd agent (macOS): starts at login, restarted if it dies; uninstall removes it
 hwt mq daemon [--interval S] [--once]  # in a terminal yourself (also off macOS)
 hwt mq run [--watch] [--interval S] [--timeout S]   # --watch keeps checking CI and GitHub queue status

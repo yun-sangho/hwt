@@ -214,11 +214,16 @@ the queue recorded it, is `merged`. A main answers the person's "is #340 merged?
 
 `hwt mq daemon` is the same runner as one long-lived process for the whole computer: every round
 (default 60 s) it takes each repo whose ledger hwt has written (remembered in
-`~/.local/state/hwt/repos.json`) and drains its queue, skipping a repo whose queue a main's
-`mq run --watch` holds. Only one daemon runs at a time. `hwt mq daemon install` keeps it up with
+`~/.local/state/hwt/repos.json`) and starts a worker process for each repo with work, skipping a repo
+whose queue a main's `mq run --watch` holds. Repos don't wait for each other: a long deploy check
+(`verify`, `deploy`, up to `verifyTimeout`) holds only its own repo's worker, and a repo gets no second
+worker while one runs, so its merges stay in order (one at a time with a deploy check). A check cut
+off by a daemon restart runs again from the start on the next round; `verifyTimeout` ends the verify
+script's whole process group. `hwt mq daemon status` shows each repo's worker and the deploy checks
+running now (`deploy_checks`: kind, how long, timeout). Only one daemon runs at a time. `hwt mq daemon install` keeps it up with
 launchd on macOS (log: `~/Library/Logs/hwt/mq-daemon.log`); it records your current `PATH`, so
 `gh`, `hc` and your repos' `verify`/`gc` commands resolve the same as in your shell. Rerun install
-after changing `PATH`. A long deploy check in one repo delays the others for that round.
+after changing `PATH`.
 
 Notes (`hwt note`) are the person's decisions and permissions a main must not lose. A merge approval is not
 one: it goes in `hwt mq approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note

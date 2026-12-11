@@ -82,10 +82,10 @@ hwt task done|drop <id> [--why "…"]
 **부르는 이름**: 작업 세션은 "worktree (제목)" 으로 부른다. 예: `feat-slot-edit (슬롯 수정)`. 제목은 말로만 쓰고 직접 지은 번호("T14 …")를 붙이지 않는다. 태스크 ID 가 아니고, 재시작이나 다른 메인에서는 이어지지 않으며, 겹친다. 태스크와의 연결은 `--task-id` 로 한다. 터미널·세션 ID 로 부르지 않는다. 그 터미널에는 `hwt.worktree=<worktree>` 라벨이 있다.
 
 **머지 큐** — 장부에 기록하며 러너가 처리한다. 레포마다 러너 하나가 모든 메인의 항목을 처리하고, 대응이 필요한 항목은 주인 메인에게 알린다. 러너는 둘 중 하나다:
-- **데몬**(`hwt status` 의 `mq_daemon: "running"`): 컴퓨터마다 프로세스 하나가 hwt 를 쓰는 모든 레포의 큐를 계속 돌린다. 메인은 `mq run` 을 돌리지 않는다. 깨우는 것(승인 요청, `[선행 완료]`)에만 대응한다
+- **데몬**(`hwt status` 의 `mq_daemon: "running"`): 컴퓨터마다 프로세스 하나가 hwt 를 쓰는 모든 레포의 큐를 계속 돌린다. 레포마다 따로 워커를 띄워서 한 레포의 긴 배포 확인은 그 레포만 막는다. 메인은 `mq run` 을 돌리지 않는다. 깨우는 것(승인 요청, `[선행 완료]`)에만 대응한다
 - **데몬이 없으면**(`"off"`): 메인이 `hwt mq run --watch` 를 백그라운드로 돌린다(대화 앞에서 돌리지 않는다). 계속 돌리고 싶으면 사용자에게 `hwt mq daemon install` 을 제안한다(설치는 사용자 허락 뒤)
 ```sh
-hwt mq daemon status          # 데몬이 도는지, 마지막 회차, 레포별 열린 항목
+hwt mq daemon status          # 데몬이 도는지, 마지막 회차. 레포별 열린 항목, 그 레포의 워커, 지금 도는 배포 확인(deploy_checks)
 hwt mq daemon install [--interval S]   # launchd(macOS)로 로그인할 때 켜고 죽으면 다시 띄운다. uninstall 로 뺀다
 hwt mq daemon [--interval S] [--once]  # 터미널에서 직접(macOS 밖에서도)
 hwt mq run [--watch] [--interval S] [--timeout S]   # --watch는 CI와 GitHub 큐 상태를 계속 확인한다

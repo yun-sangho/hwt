@@ -1,5 +1,6 @@
 // hwt task … (ledger.tasks) and hwt mq … (ledger.merges)
 import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import { parse } from "../args.ts";
 import { langFor } from "../config.ts";
 import { currentBranch, samePath, toplevel, touchedPaths } from "../git.ts";
@@ -12,13 +13,13 @@ import { tell } from "./session.ts";
 import { followBranch } from "../session.ts";
 import { removeWorktree } from "./worktree.ts";
 import {
-  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
+  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, pidAlive, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
 import { showMerge } from "../show.ts";
-import { daemonLog, installService, liveDaemon, runDaemon, serviceInstalled, uninstallService } from "../daemon.ts";
+import { daemonLog, installService, liveDaemon, runDaemon, runWorker, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
 
 // ---- Tasks ------------------------------------------------------------------------------
@@ -161,7 +162,7 @@ function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
   return found ?? die(`no merge request ${id}`);
 }
 
-export function cmdMq(args: string[]): void {
+export function cmdMq(args: string[]): void | Promise<void> {
   const [sub = "ls", ...rest] = args;
   const help = [sub, ...rest].some((x) => x === "--help" || x === "-h");
   if (sub === "daemon" && !help) return cmdDaemon(rest);
@@ -491,9 +492,23 @@ export function cmdMq(args: string[]): void {
 // ---- Daemon -------------------------------------------------------------------------------
 // One process per computer for every repo's queue (daemon.ts). Not tied to a main: it starts anywhere.
 
+/** Deploy checks running now (or cut off: they run again from the start on the queue's next pass). */
+function runningChecks(merges: Merge[]) {
+  return merges.filter((m) => m.state === "verifying" && m.deploy_check).map((m) => {
+    const c = m.deploy_check!;
+    const started = Date.parse(c.since);
+    const alive = c.host !== hostname() || pidAlive(c.pid);
+    return {
+      id: m.id, branch: m.branch, pr: m.pr, kind: c.kind, since: c.since,
+      running_s: Number.isFinite(started) ? Math.round((Date.now() - started) / 1000) : null, timeout_s: c.timeout,
+      ...(alive ? { pid: c.pid } : { cut_off: "its runner is gone; the next pass checks it again" }),
+    };
+  });
+}
+
 const DAEMON_USAGE = "hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall";
 
-function cmdDaemon(args: string[]): void {
+function cmdDaemon(args: string[]): void | Promise<void> {
   const [sub, ...rest] = args[0] && !args[0].startsWith("-") ? args : ["run", ...args];
   const interval = (a: ReturnType<typeof parse>) => {
     const n = Number(a.opt.interval ?? 60);
@@ -503,11 +518,13 @@ function cmdDaemon(args: string[]): void {
   switch (sub) {
     case "run": {
       const a = parse(rest, { opts: ["interval"], flags: ["once"] }, DAEMON_USAGE);
-      return runDaemon({
-        interval: interval(a),
-        once: !!a.flag.once,
-        remove: (main, branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }),
-      });
+      return runDaemon({ interval: interval(a), once: !!a.flag.once });
+    }
+    case "worker": {
+      // Started by the daemon, one per repo with work: one pass over that repo's queue.
+      const main = rest[0];
+      if (!main) die("usage: hwt mq daemon worker <repo>");
+      return runWorker(main, (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }));
     }
     case "status": {
       const d = liveDaemon();
@@ -516,7 +533,15 @@ function cmdDaemon(args: string[]): void {
         try {
           const l = readLedger(repo);
           const open = (l.merges ?? []).filter((m) => OPEN.includes(m.state));
-          return { repo, open: open.length, waiting_user: open.filter((m) => m.state === "waiting_user" && !m.approved).length };
+          const worker = d?.workers?.[repo] ?? null;
+          const lease = l.mq?.lease;
+          return {
+            repo, open: open.length, waiting_user: open.filter((m) => m.state === "waiting_user" && !m.approved).length,
+            worker,
+            // A runner other than the daemon's worker (a main's hwt mq run) has this queue.
+            ...(leaseLive(lease) && lease.pid !== worker?.pid ? { runner: `${lease.holder} (pid ${lease.pid})` } : {}),
+            deploy_checks: runningChecks(l.merges ?? []),
+          };
         } catch (e) {
           return { repo, error: (e as Error).message };
         }
