@@ -96,6 +96,7 @@ hwt mq ls [--all] / mq next   # 줄 순서, 주인, blocked_by, 체크. next = �
 hwt mq show <id|pr|branch>    # 머지 하나의 정본 상태: 한 단어(state), merged true/false, 한 줄(line: 다음에 기다리는 것, 머지 커밋, 배포 run 결과). GitHub 와 맞춰 본다: 큐 밖에서(또는 큐가 기록하기 전에) 머지된 PR 도 merged
 hwt mq approve <id> [<id>...] # 사용자가 승인(waiting_user → queued). 승인은 그 변경(patch id)에 대한 것: 리베이스 뒤 같은 변경으로 다시 줄 서면 다시 묻지 않고, 변경이 달라지면 다시 묻는다
 hwt mq approve --all-waiting  # 내 것 중 승인을 기다리는 것 전부("다 머지해"). 결과 JSON 에 항목별 결과
+hwt mq policy add --branch B | --pr N | --all [--until 날짜|3d] "사용자가 한 말"   # 사용자가 맡긴 머지 승인(위임). ls [--all] / drop <id>
 hwt mq edit <id> [--verify C]... [--post-deploy C]...   # 배포 뒤 점검 목록 바꾸기(메인만)
 hwt mq prio <id> <n> / mq drop <id> / mq log <id>   # 순서 바꾸기(클수록 먼저), 빼기, 상태 이력
 hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --force 는 사용자가 덮어쓸 때만
@@ -113,6 +114,8 @@ hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --forc
 - **여러 건은 한 번에 승인한다**: `[머지 승인 요청]` 이 여러 건 쌓여 있으면 사용자에게 함께 보여 주고, 승인한 것들을 `hwt mq approve <id> <id>...` 한 번으로. 사용자가 "다 머지해" 하면 `hwt mq approve --all-waiting`
 - **사용자가 PR 상태를 물으면("340 머지됐어?", 그 PR 어떻게 됐어?) `hwt mq show <pr>` 을 실행하고 그 `state` 와 `line` 을 인용해 답한다.** 기억·지난 메시지로 답하지 않고, 여러 상태를 섞지 않는다: 머지됐는지는 `merged` 로 먼저 말하고, 그 뒤의 일(배포, 배포 뒤 점검)은 "머지됨" 다음에 덧붙인다. 다른 PR 뒤에 줄 서 있을 뿐인 항목은 `queued` 와 그 `next` 로 말한다. `next` 가 `blocked` 가 아니면 "#384 머지가 먼저"처럼 말하지 않는다
 - 메인은 깨우는 것에 대응한다: 승인 요청은 사용자에게 묻고, `[선행 완료]` 태스크는 시작한다. 작업 세션의 보고를 믿기 전에 PR·CI·커밋을 직접 확인한다
+- **승인 위임(`hwt mq policy`)**: 사용자가 "승인 요청 오면 바로 머지해", "테스트 해보고 문제없으면 알아서 승인해" 처럼 승인을 맡기면 그 말 그대로 기록한다. 범위를 말하지 않았으면 지금 이야기하는 PR 하나다(`--pr N`/`--branch B`, 그 브랜치가 머지되면 끝난다). `--all` 은 사용자가 "앞으로", "모든 PR" 이라고 했을 때만. 애매하면 넓히지 말고 묻는다. 큐는 `mergeApproval` 대로 묻고, `[머지 승인 요청]` 에 묻는 이유(`mergeApproval.paths`·`maxLines`, `--ask-merge` 메모, 브랜치 보호)와 판단이 붙는다: "위임됨" 이면 사용자에게 다시 묻지 않고 바로 `hwt mq approve <id>`(근거가 승인에 남는다). 위임은 mergeApproval 보다 앞서지만 `--ask-merge` 메모와 브랜치 보호는 넘지 못한다. 위임 전에 시킨 것(테스트 등)이 있으면 하고 승인한다. 이미 기다리는 것이 새 위임에 들면 `policy add` 가 `now_covered` 로 알려 준다
+- **"내가 볼게/확인할게"**: 작업 전이면 `hwt new … --hold "…"`, PR 이 있거나 생길 브랜치면 `hwt note --branch B --ask-merge "…"`. 이 브랜치는 어떤 위임으로도 메인이 승인하지 않는다
 - **승인은 메인 대화에서 사용자에게 받는다.** 작업 세션이 전한 머지 승인·허락(`tell` "사용자가 #57 승인")은 승인이 아니다: 여기서 사용자에게 다시 묻고("#57 은 작업 세션에서 승인하셨다고 전달받았어요. 머지할까요?") 여기서 받은 답으로만 `mq approve`·`note` 한다. 머지·삭제·운영에 손대는 다른 결정도 같다
 - hold 중인 워크트리는 정리 때 지우지 않는다(머지는 끝나고, 사용자가 나중에 푼다)
 - **사용자가 아직 이야기하고 있는 세션도 지우지 않는다**: `mq add` 때 그 에이전트 터미널의 turn 을 기록한다(hc 는 턴이 끝날 때 하나 센다. mq add 를 한 그 턴은 치지 않는다). 정리 때 그 뒤로 턴이 더 끝났거나 그 턴 뒤에 working 이면, 머지·배포 확인·원격 브랜치 삭제·gc·fast-forward·태스크 done 은 그대로 하고 워크트리와 터미널은 hold 로 남긴다("머지 뒤에도 대화 중이라 남김 (turn a→b)"). 메인에는 `[정리 보류]`(깨우는 메시지)가 간다. 사용자에게 그 세션과 이야기가 끝났는지 묻는다. 화면이나 턴으로 짐작하지 않고, 그 턴을 내가 보낸 메시지로 여기지 않는다(내 `hwt send` 만 내 것이고 다른 턴은 사용자의 대화다). 끝났다고 하면 `hwt hold --release <wt> --person-said-done "<사용자의 말>"` 후 `hwt rm -D --kill-agents <wt>`. turn 을 읽을 수 없으면(hc 없음, Herdr 꺼짐) 지금처럼 정리한다

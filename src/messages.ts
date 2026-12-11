@@ -4,6 +4,7 @@
 import { realpathSync } from "node:fs";
 import type { Lang } from "./config.ts";
 import type { AfterMerge } from "./aftermerge.ts";
+import type { AskReason, Delegation, Verdict } from "./delegation.ts";
 
 /** A working session's end without a PR (hwt done): what is still only in its worktree, and what keeps it. */
 export interface DoneState {
@@ -76,6 +77,10 @@ export interface Messages {
   cleanupHeld(wt: string, why: string): string;
   /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
   afterMergeWorker(pr: number | null, branch: string, a: AfterMerge, base: string): string;
+  /** [merge approval]: why the queue asks, by kind. */
+  approvalReasons(rs: AskReason[]): string;
+  /** [merge approval]: whether a delegation (hwt mq policy) lets the main say yes itself. */
+  approvalVerdict(v: Verdict, id: string): string;
   /** After a return: how to get back in line. */
   requeue: string;
   /** Appended to a log entry put in front of a main: it only keeps the main's picture current. */
@@ -89,6 +94,10 @@ export interface Messages {
   sessionStartMain(repo: string, claimed: boolean): string;
   sessionStartWorker(repo: string, wt: string, branch: string, self: string): string;
 }
+
+const words = (d: Delegation) => `"${d.words.length > 160 ? `${d.words.slice(0, 160)}…` : d.words}"`;
+const scopeEn = (d: Delegation) => `delegation ${d.id} (${d.branch ? `for ${d.branch}` : "every PR"}: ${words(d)})`;
+const scopeKo = (d: Delegation) => `위임 ${d.id} (${d.branch ? `${d.branch} 에 대한 것` : "모든 PR"}: ${words(d)})`;
 
 const en: Messages = {
   tags: {
@@ -141,6 +150,20 @@ const en: Messages = {
     `After the deploy, these must hold in production (you check them when the queue sends [post-deploy check]):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(FYI, nothing to do and no ack: hwt inbox --log ${id})`,
   baseUpdated: "its turn came and the merge queue merged the base into the PR branch; git pull before committing more. CI runs again, nothing else to do",
+  approvalReasons: (rs) =>
+    `why it asks: ${rs.map((r) => ({
+      path: `mergeApproval.paths ${r.text}`,
+      lines: `mergeApproval.maxLines (${r.text})`,
+      note: `--ask-merge note (${r.text.replace(/^note: /, "")})`,
+      protection: "branch protection (GitHub wants its own review)",
+    })[r.kind]).join(" · ")}`,
+  approvalVerdict: (v, id) => {
+    if (v.delegated) {
+      return `delegated: ${scopeEn(v.by)} — the person handed this approval to you, don't ask again: hwt mq approve ${id} now`;
+    }
+    if (!v.by) return "no delegation: ask the person";
+    return `${scopeEn(v.by)} doesn't cover it: ${v.why === "note" ? "a --ask-merge note says the person looks at this one themselves" : "GitHub branch protection wants its own review"}; ask the person`;
+  },
   requeue: "Fix it, push, then hwt mq add --pr <n> again (you keep your place in line)",
   afterMergeWorker: (pr, branch, a, base) => {
     const h = a.merged_head.slice(0, 7);
@@ -252,6 +275,20 @@ const ko: Messages = {
     `배포 뒤 운영에서 성립해야 할 것(큐가 [배포 점검] 을 보내면 점검한다):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(알림: 할 일 없음, ack 불필요 · hwt inbox --log ${id})`,
   baseUpdated: "차례가 와서 머지 큐가 베이스 브랜치를 PR 브랜치에 반영했다. 더 커밋하기 전에 git pull 한다. CI 는 다시 돌고, 따로 할 일은 없다",
+  approvalReasons: (rs) =>
+    `묻는 이유: ${rs.map((r) => ({
+      path: `mergeApproval.paths ${r.text}`,
+      lines: `mergeApproval.maxLines (${r.text})`,
+      note: `--ask-merge 메모 (${r.text.replace(/^note: /, "")})`,
+      protection: "브랜치 보호(GitHub 리뷰가 필요하다)",
+    })[r.kind]).join(" · ")}`,
+  approvalVerdict: (v, id) => {
+    if (v.delegated) {
+      return `위임됨: ${scopeKo(v.by)} — 사용자가 이 승인을 맡겼다. 다시 묻지 말고 바로 hwt mq approve ${id}`;
+    }
+    if (!v.by) return "위임 없음: 사용자에게 묻는다";
+    return `${scopeKo(v.by)} 은 이것을 덮지 않는다: ${v.why === "note" ? "--ask-merge 메모가 있다(사용자가 직접 본다)" : "GitHub 브랜치 보호가 리뷰를 요구한다"}. 사용자에게 묻는다`;
+  },
   requeue: "고쳐서 push 한 뒤 hwt mq add --pr <n> 을 다시 한다(줄 순서는 유지된다)",
   afterMergeWorker: (pr, branch, a, base) => {
     const h = a.merged_head.slice(0, 7);

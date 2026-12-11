@@ -149,6 +149,7 @@ hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | 
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
 hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
 hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt mq policy add --branch B | --pr N | --all [--until DATE|3d] TEXT | policy ls [--all] | policy drop <id>
 ```
 
 The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
@@ -157,6 +158,13 @@ followed by a return for CI. Being behind the base doesn't hold the question bac
 is, and if it needs an update, updated when its turn comes; the approval holds for its change across the update. `mq approve` before the question (approving ahead) works too. Several at once:
 `hwt mq approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
 has one result per item.
+
+Every `[merge approval]` says why it asks (`mergeApproval.paths` or `maxLines`, a `--ask-merge` note, branch
+protection) and whether a delegation lets the main say yes itself. `hwt mq policy add` records approvals the
+person handed to a main, in their words: for one PR (`--pr`/`--branch`, spent once it merges) unless they said
+every PR (`--all`, optionally `--until`). A delegation goes before mergeApproval but never past a `--ask-merge`
+note (the person looks themselves) or branch protection (GitHub's own review); under one, `mq approve` records
+the person's words as the reason.
 
 An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
 change, a PR is not asked about again; once its change differs, it is.

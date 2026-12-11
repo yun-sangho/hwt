@@ -14,6 +14,7 @@ import { isGit, stateDirFor } from "./project.ts";
 import { rememberRepo } from "./repos.ts";
 import { die, shQuote, sleepMs } from "./util.ts";
 import type { AfterMergeRecord } from "./aftermerge.ts";
+import type { AskReason, Delegation } from "./delegation.ts";
 
 /** A main session. Its id is its agent session id, else its hc terminal (see mainId). */
 export interface MainRecord {
@@ -192,6 +193,10 @@ export interface Merge {
   approved_patch?: string;
   /** The patch id the person was asked about ([merge approval]); approve records it. */
   asked_patch?: string;
+  /** Why it was asked about ([merge approval]): mergeApproval paths or lines, a --ask-merge note, branch protection. */
+  ask_reasons?: AskReason[];
+  /** The delegation (hwt mq policy) that let the main say yes itself, when the request was sent. */
+  delegated?: string;
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;
   /**
@@ -235,6 +240,8 @@ export interface Ledger {
   mq?: { seq: number; lease: MqLease | null };
   /** When hwt sync last compared the ledger with GitHub. */
   synced?: string;
+  /** Merge approvals the person handed to a main (hwt mq policy): see delegation.ts. */
+  delegations?: Delegation[];
 }
 
 export interface InboxMessage {

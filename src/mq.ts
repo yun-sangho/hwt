@@ -22,6 +22,7 @@ import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge } from "./aftermerge.ts";
+import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
 import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -126,6 +127,8 @@ export interface Checks {
   lines: number;
   approval: "auto" | "user";
   approval_why: string[];
+  /** approval_why by kind: what a delegation (hwt mq policy) may cover and what stays the person's. */
+  approval_reasons: AskReason[];
   /** The change's patch id (base...head), when it needs the person's approval: what an approval is for. */
   patch: string | null;
   ready: boolean;
@@ -328,21 +331,23 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
       if (path && ignored(numstatPath(path))) return s;
       return s + (Number(a) || 0) + (Number(d) || 0);
     }, 0);
-  const why: string[] = [];
+  const reasons: AskReason[] = [];
   for (const pat of cfg.paths ?? []) {
     const g = new Bun.Glob(pat);
     const hit = files.find((f) => g.match(f));
-    if (hit) why.push(`${pat}: ${hit}`);
+    if (hit) reasons.push({ kind: "path", text: `${pat}: ${hit}` });
   }
   const maxl = cfg.maxLines ?? 0;
-  if (maxl > 0 && lines > maxl) why.push(`${lines} lines > ${maxl}`);
+  if (maxl > 0 && lines > maxl) reasons.push({ kind: "lines", text: `${lines} lines > ${maxl}` });
   // A note that holds this branch's merge (--ask-merge, or a branch note from before 0.4.11) is the person's
   // word on it: they say yes before the merge goes ahead. Other branch notes are only notes.
-  for (const n of l.notes) if (n.branch === m.branch && noteAsksMerge(n)) why.push(`note: ${n.text}`);
+  for (const n of l.notes) if (n.branch === m.branch && noteAsksMerge(n)) reasons.push({ kind: "note", text: `note: ${n.text}` });
+  const why = reasons.map((r) => r.text);
   return {
     base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, lines,
     approval: why.length ? "user" : "auto",
     approval_why: why,
+    approval_reasons: reasons,
     patch: why.length ? patchId(main, base, head) : null,
     ready: !conflict && dirty !== true && ahead > 0 && (prj === null || (prj.state === "OPEN" && prj.ci === "pass")),
   };
@@ -355,7 +360,7 @@ type QueueStep =
   | { act: "update"; why: string }
   | { act: "wait"; why: string; holds?: true }
   | { act: "blocked"; why: string }
-  | { act: "ask"; why: string; patch?: string | null }
+  | { act: "ask"; why: string; patch?: string | null; reasons?: AskReason[] }
   | { act: "return"; why: string; rebase?: boolean }
   | { act: "merged_elsewhere" }
   | { act: "drop"; why: string };
@@ -426,9 +431,12 @@ export function plan(
   // an approval is never followed by a return for CI. Approved ahead (mq approve before the ask), it holds.
   if (ask) {
     const changed = m.approved ? "changed since it was approved; " : "";
-    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch };
+    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch, reasons: c.approval_reasons };
   }
-  if (c.pr.mergeStateStatus === "BLOCKED") return { act: "ask", why: "branch protection blocks the merge (review?)" };
+  if (c.pr.mergeStateStatus === "BLOCKED") {
+    const why = "branch protection blocks the merge (review?)";
+    return { act: "ask", why, reasons: [{ kind: "protection", text: why }] };
+  }
   return { act: "merge" };
 }
 
@@ -1071,6 +1079,11 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         return "next";
       case "ask":
         if (x.state !== "waiting_user") {
+          const reasons = s.reasons ?? [];
+          const owner0 = ownerOf(readLedger(main), x.branch);
+          // A delegation the person gave the main (hwt mq policy): the main may say yes itself, unless only the
+          // person (a --ask-merge note) or GitHub (branch protection) can.
+          const v = verdict(reasons, delegationsFor(readLedger(main), x.branch, owner0 ?? null));
           moveItem(x.id, "waiting_user", s.why, (y) => {
             // An approval of another change no longer holds; the person is asked about this one.
             delete y.approved;
@@ -1078,6 +1091,9 @@ export function runQueue(main: string, o: RunOptions): RunReport {
             delete y.approved_patch;
             if (s.patch) y.asked_patch = s.patch;
             else delete y.asked_patch;
+            y.ask_reasons = reasons;
+            if (v.delegated) y.delegated = v.by.id;
+            else delete y.delegated;
           });
           const lNow = readLedger(main);
           const owner = ownerOf(lNow, x.branch);
@@ -1089,6 +1105,8 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           const facts = relatedFacts(main, lNow, about, 5);
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt mq approve ${x.id}` +
             (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt mq edit ${x.id} --verify … --post-deploy …)` : "") +
+            (reasons.length ? `\n${m.approvalReasons(reasons)}` : "") +
+            `\n${m.approvalVerdict(v, x.id)}` +
             (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
             (facts.length ? `\nfacts: ${facts.join(" | ")}` : "");
           if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
