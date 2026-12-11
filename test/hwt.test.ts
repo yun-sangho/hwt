@@ -1059,6 +1059,16 @@ describe("merge queue runner", () => {
     expect(ledger().mq.lease).toBeNull();
   });
 
+  test("daemon: logs why each item waits, only when the reason changes", () => {
+    work("feat/w", 1);
+    checks(1, "pending");
+    const first = hwt(["mq", "daemon", "--once"], { cwd: dir });
+    expect(first.err).toMatch(/feat\/w queued waits: CI running/);
+    expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).err).not.toContain("waits:");
+    setFake((s) => Object.assign(s.prs![1]!, { checks: "pass", unknownViews: 50 }));
+    expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).err).toContain("feat/w queued waits: GitHub is still computing whether it can merge");
+  });
+
   test("daemon: leaves a queue a live runner holds and items that wait for a person; one daemon only", () => {
     work("feat/e", 1);
     const l = ledger();
@@ -2011,6 +2021,33 @@ describe("merge queue runner", () => {
     expect(item("feat/merged")).toMatchObject({ state: "done", sha });
     expect(existsSync(merged)).toBe(false);
     expect(readFileSync(join(repo, "verified-sha"), "utf8")).toBe(sha);
+  });
+
+  test("one run merges every ready PR while GitHub recomputes mergeability after each merge", () => {
+    setFake((s) => Object.assign(s, { behindAllowed: true, unknownAfterMerge: 2 }));
+    work("feat/a", 1);
+    work("feat/b", 2);
+    work("feat/c", 3);
+    const settle = { env: { HC_TERMINAL_ID: "t1", HWT_MQ_SETTLE_MS: "20" } };
+    const r = json(hwt(["mq", "run"], settle));
+    expect(r.merged).toEqual(["feat/a", "feat/b", "feat/c"]);
+    expect(r.waiting).toEqual([]);
+    // Computing without a merge in the run: the wait says so, and the run doesn't linger on it.
+    work("feat/d", 4);
+    setFake((s) => void (s.prs![4]!.unknownViews = 50));
+    const r2 = json(hwt(["mq", "run"], settle));
+    expect(r2.merged).toEqual([]);
+    expect(r2.waiting).toMatchObject([{ branch: "feat/d", step: { act: "wait", why: "GitHub is still computing whether it can merge" } }]);
+    expect(fake().prs![4]!.unknownViews).toBe(48);
+  });
+
+  test("a merge GitHub hasn't confirmed yet is looked at again in the same run; the line goes on after it", () => {
+    setFake((s) => void (s.behindAllowed = true));
+    work("feat/a", 1);
+    work("feat/b", 2);
+    setFake((s) => void (s.prs![1]!.confirmAfterPolls = 2));
+    const r = json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t1", HWT_MQ_SETTLE_MS: "20" } }));
+    expect(r.merged).toEqual(["feat/a", "feat/b"]);
   });
 
   test("priority first; the next one is behind, gets updated, waits for CI, then merges", () => {
