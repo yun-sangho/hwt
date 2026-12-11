@@ -218,7 +218,7 @@ export function cmdNew(args: string[]): void {
   printJson({ ...base, space, tab, terminal, name, parent: null, setup: setup ? "in-space" : null, session });
 }
 
-const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]";
+const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]";
 
 export interface RmOptions {
   force?: boolean;
@@ -226,15 +226,74 @@ export interface RmOptions {
   killAgents?: boolean;
   /** Remove a worktree on hold (the person said its work can go). */
   releaseHold?: boolean;
+  /** What the person said when they said they are done talking with its session (a "still talking" hold). */
+  personSaid?: string;
   /** Close the running task on this branch: its work landed (done) or was given up (drop). */
   task?: "done" | "drop";
 }
 
-/** Refuse to remove a worktree the person wants kept until they have looked at it. */
-function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions): void {
-  if (w?.hold && !o.releaseHold) {
+/** Hold reasons cleanup wrote before hold_talk existed (0.4.13–0.4.17): "still talking after the merge (…)". */
+const TALK_REASONS = (["en", "ko"] as const).map((x) => messages(x).stillTalking("").replace(/\s*\(\)$/, ""));
+
+/** The hold is cleanup's "still talking after the merge" (not one the main set for the person to look at). */
+export const isTalkHold = (w: WorktreeRecord): boolean => !!w.hold && (!!w.hold_talk || TALK_REASONS.some((r) => w.hold!.startsWith(r)));
+
+/**
+ * Whether the person may still be talking with a session held as "still talking": its agent terminal read again
+ * against where the talk stood when it was held. Why, or null when the terminal says no one talked since (no live
+ * session in it any more, or no turn past the hold beyond the main's own hwt sends, and not working). What can't be
+ * read (no hc, Herdr off, a restarted session, no turn) counts as maybe: only the person can say.
+ */
+export function talkSinceHold(w: WorktreeRecord): string | null {
+  const all = herdr.allTerminals();
+  if (!all) return "its terminal can't be read (no hc, or Herdr is off)";
+  const t = all.find((x) => herdr.isLive(x) && herdr.isAgent(x) && herdr.inDir(x, w.path));
+  if (!t) return null;
+  const working = herdr.statusWord(t) === "working";
+  const h = w.hold_talk;
+  if (!h) return `held before hwt recorded where the talk stood, and its session is live in ${t.address}${working ? " (working)" : ""}`;
+  if (t.address !== h.terminal) return `its session was restarted (${h.terminal} → ${t.address})`;
+  if (typeof t.turn !== "number" || h.turn < 0) return `its turn can't be read (${t.address})`;
+  const sent = h.sent ?? 0;
+  // Turns past the hold that aren't the main's sends; a turn running when it was held is the person's too.
+  const theirs = t.turn - h.turn + (h.working ? 1 : 0) - sent;
+  const how = `turn ${h.turn}→${t.turn}${h.working ? ", working when held" : ""}${sent ? `, ${sent} from hwt send` : ""}`;
+  if (theirs > 0) return how;
+  if (working && theirs >= 0) return `working now (${how})`;
+  return null;
+}
+
+/**
+ * Refuse to remove (or release) a worktree the person wants kept. A "still talking" hold goes only once the
+ * person said the talk is over (--person-said-done), or when its terminal shows no talk since it was held.
+ * Returns the release to record, or null when nothing is held.
+ */
+function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions, cmd = "rm"): HoldRelease | null {
+  if (!w?.hold) return null;
+  if (!o.releaseHold && !o.personSaid) {
     die(`${name} is on hold: ${w.hold}\n  remove it only once the person says so (hwt hold --release ${name}, or rm --release-hold)`);
   }
+  if (!isTalkHold(w)) return { at: stamp(), hold: w.hold, ...(o.personSaid ? { person_said: o.personSaid } : {}) };
+  if (o.personSaid !== undefined && !o.personSaid.trim()) die("--person-said-done needs the person's words");
+  if (o.personSaid) return { at: stamp(), hold: w.hold, person_said: o.personSaid };
+  const why = talkSinceHold(w);
+  if (why) die(talkRefusal(name, w.hold, why, cmd));
+  return { at: stamp(), hold: w.hold, talk: "no talk since the hold" };
+}
+
+type HoldRelease = NonNullable<WorktreeRecord["hold_released"]>[number];
+
+const talkRefusal = (name: string, hold: string, why: string, cmd: string) =>
+  `hwt ${cmd} refused: ${name} is held because the person was talking with its session after the merge (${hold}), and they may still be: ${why}.\n` +
+  `  Ask the person whether they are done talking with that session; don't guess from its screen (a turn that isn't from your own hwt send is the person's).\n` +
+  `  Only once they say so, pass their words: hwt hold --release ${name} --person-said-done "<what they said>" ` +
+  `(or hwt rm --release-hold --person-said-done "…" -D --kill-agents ${name}). They are kept in the ledger.`;
+
+/** Record a released hold on a worktree record (and clear it). */
+function recordRelease(w: WorktreeRecord, r: HoldRelease): void {
+  (w.hold_released ??= []).push(r);
+  delete w.hold;
+  delete w.hold_talk;
 }
 
 export interface RmResult {
@@ -264,7 +323,7 @@ function removeFolderChild(main: string, target: string | undefined, o: RmOption
   const hit = findChild(l, key) ?? die(`no child ${key}`);
   const [name, w] = hit;
   if (w.state !== "active") die(`child ${name} was already removed`);
-  refuseHeld(name, w, o);
+  const release = refuseHeld(name, w, o);
   const me = herdr.myTerminal();
   // From hc ls, not hc get: only the list says which program (agent) a terminal runs.
   const t = w.terminal ? herdr.terminals().find((x) => x.address === w.terminal) : undefined;
@@ -280,6 +339,7 @@ function removeFolderChild(main: string, target: string | undefined, o: RmOption
   if (live) herdr.kill(live.address);
   updateLedger(main, (l2) => {
     const r = l2.worktrees[name];
+    if (r && release) recordRelease(r, release);
     if (r) Object.assign(r, { state: "removed", removed: stamp() });
   });
   return { removed: w.path, branch: name, branch_deleted: false, spaces_closed: spaces, terminals_killed: live ? 1 : 0 };
@@ -390,7 +450,11 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
     if (existsSync(wt)) branch = currentBranch(wt) || target;
   }
   const records = recordsAt(l0, wt, branch);
-  for (const k of records) refuseHeld(k, l0.worktrees[k], o);
+  const releases = new Map<string, HoldRelease>();
+  for (const k of records) {
+    const r = refuseHeld(k, l0.worktrees[k], o);
+    if (r) releases.set(k, r);
+  }
   const gone = !existsSync(wt);
   if (gone && !records.length) die(`no worktree at ${wt}`);
   if (samePath(wt, main)) die("refusing to remove the main checkout");
@@ -444,7 +508,11 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
   const running: string[] = [];
   updateLedger(main, (l) => {
     const keys = new Set([...records, ...recordsAt(l, wt, branch)]);
-    for (const k of keys) Object.assign(l.worktrees[k]!, { state: "removed", removed: stamp() });
+    for (const k of keys) {
+      const r = releases.get(k);
+      if (r) recordRelease(l.worktrees[k]!, r);
+      Object.assign(l.worktrees[k]!, { state: "removed", removed: stamp() });
+    }
     for (const t of l.tasks ?? []) {
       if (t.state !== "running" || !t.branch || !(keys.has(t.branch) || t.branch === branch)) continue;
       if (o.task) {
@@ -467,7 +535,7 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
 export function cmdRm(args: string[]): void {
   const a = parse(
     args,
-    { opts: ["task"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
+    { opts: ["task", "person-said-done"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
     RM_USAGE,
   );
   const task = a.opt.task;
@@ -476,19 +544,21 @@ export function cmdRm(args: string[]): void {
   mainOnly(main, "rm");
   printJson(
     removeWorktree(main, a.pos[0], {
-      force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"], task,
+      force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"], personSaid: a.opt["person-said-done"], task,
     }),
   );
 }
 
-const HOLD_USAGE = "hwt hold <worktree|branch> <reason> | hold --release <worktree|branch>";
+const HOLD_USAGE = "hwt hold <worktree|branch> <reason> | hold --release <worktree|branch> [--person-said-done TEXT]";
 
 /**
  * hwt hold <worktree> REASON: keep a worktree (and its session) until the person releases it, e.g. a guide or
- * research the person still has to read. rm refuses it and the merge queue's cleanup leaves it.
+ * research the person still has to read. rm refuses it and the merge queue's cleanup leaves it. --release lets it go;
+ * a "still talking" hold (cleanup's) only once the person said the talk is over (--person-said-done), or when its
+ * terminal shows no talk since. A new reason on a "still talking" hold keeps it one.
  */
 export function cmdHold(args: string[]): void {
-  const a = parse(args, { flags: ["release"] }, HOLD_USAGE);
+  const a = parse(args, { opts: ["person-said-done"], flags: ["release"] }, HOLD_USAGE);
   const [target, ...reason] = a.pos;
   if (!target || (!a.flag.release && !reason.length)) die(`usage: ${HOLD_USAGE}`);
   const main = projectRoot();
@@ -496,13 +566,15 @@ export function cmdHold(args: string[]): void {
   const l = readLedger(main);
   const hit = findChild(l, target) ?? (isGit(main) ? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && worktreeList(main).some((x) => x.branch === target && samePath(x.path, w.path))) ?? null : null);
   if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
-  const [key] = hit;
+  const [key, rec] = hit;
+  if (a.opt["person-said-done"] !== undefined && !a.flag.release) die(`--person-said-done goes with --release: ${HOLD_USAGE}`);
+  const release = a.flag.release ? refuseHeld(key, rec, { releaseHold: true, personSaid: a.opt["person-said-done"] }, "hold --release") : null;
   updateLedger(main, (x) => {
     const w = x.worktrees[key]!;
-    if (a.flag.release) delete w.hold;
-    else w.hold = reason.join(" ");
+    if (!a.flag.release) w.hold = reason.join(" ");
+    else if (release) recordRelease(w, release);
   });
-  printJson({ worktree: key, hold: a.flag.release ? null : reason.join(" ") });
+  printJson({ worktree: key, hold: a.flag.release ? null : reason.join(" "), ...(release ? { released: release } : {}) });
 }
 
 /** The live agent working in <wt>, if any. */
@@ -517,6 +589,21 @@ export function cmdLs(): void {
   process.stdout.write(`${main}  (folder)\n` + kids.map(([k, w]) => `  ${k}  ${w.path}  ${w.terminal ?? "-"}${w.title ? `  ${w.title}` : ""}\n`).join(""));
 }
 
+/**
+ * A turn the main's hwt send put into a session isn't the person talking with it: count it where hwt measures that
+ * talk (a "still talking" hold, a queued merge's talk mark), as long as it went to the terminal measured there.
+ */
+function countSend(main: string, dir: string, to: string): void {
+  updateLedger(main, (l) => {
+    for (const w of Object.values(l.worktrees)) {
+      if (w.state === "active" && w.hold && w.hold_talk?.terminal === to && samePath(w.path, dir)) w.hold_talk.sent = (w.hold_talk.sent ?? 0) + 1;
+    }
+    for (const x of l.merges ?? []) {
+      if (x.talk?.terminal === to && x.state !== "done" && x.state !== "dropped" && samePath(x.path, dir)) x.talk.sent = (x.talk.sent ?? 0) + 1;
+    }
+  });
+}
+
 /** hwt send <worktree|branch|path|name> TEXT: main → the live agent of that child, whatever its id is now. */
 export function cmdSend(args: string[]): void {
   const [target, ...rest] = args;
@@ -527,16 +614,19 @@ export function cmdSend(args: string[]): void {
   let to: string | undefined;
   let label: string;
   let title = "";
+  let dir = "";
   if (isGit(main)) {
     const wt = hit?.[1].path ?? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target));
     if (!existsSync(wt)) die(`no worktree for ${target}`);
     to = agentIn(wt);
+    dir = wt;
     label = basename(wt);
     title = (hit?.[1] ?? l.worktrees[currentBranch(wt)] ?? Object.values(l.worktrees).find((w) => w.state === "active" && samePath(w.path, wt)))?.title ?? "";
   } else {
     const [name, w] = hit ?? die(`no child ${target}`);
     const t = w.terminal ? herdr.terminal(w.terminal) : null;
     to = t && herdr.isLive(t) ? t.address : undefined;
+    dir = w.path;
     label = name;
     title = w.title ?? "";
   }
@@ -544,6 +634,7 @@ export function cmdSend(args: string[]): void {
   if (!herdr.send(to, rest.join(" "))) {
     die(`hc send ${to} failed (tried 3 times). It may still have arrived: check with hwt peek ${to} before sending it again`);
   }
+  countSend(main, dir, to);
   printJson({ worktree: label, title, terminal: to, sent: true });
 }
 

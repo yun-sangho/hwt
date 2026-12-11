@@ -2,6 +2,8 @@
 // Fake hc for tests: terminals live in $HWT_FAKE_STATE (shared with the fake herdr-app).
 import { load, save } from "./state.ts";
 
+// HWT_FAKE_HC_DOWN=1: hc doesn't answer (the terminals can't be read).
+if (process.env.HWT_FAKE_HC_DOWN) process.exit(1);
 const args = process.argv.slice(2).filter((a) => a !== "--json");
 const [cmd, ...rest] = args;
 const s = load();

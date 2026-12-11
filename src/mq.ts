@@ -865,9 +865,12 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     // Another terminal (the session was restarted): its turns don't compare; working is all there is to go by.
     if (t.address !== mark.terminal) return working ? `working in ${t.address}` : null;
     if (typeof t.turn !== "number") return null;
-    if (t.turn > mark.turn) return `turn ${mark.turn}→${t.turn}`;
-    // Working on the turn it queued in is that turn ending, not a talk.
-    if (working && t.turn === mark.turn) return `working, turn ${t.turn}`;
+    // Each hwt send from the main since is a turn that isn't the person's.
+    const sent = mark.sent ?? 0;
+    const via = sent ? `, ${sent} from hwt send` : "";
+    if (t.turn > mark.turn + sent) return `turn ${mark.turn}→${t.turn}${via}`;
+    // Working on the turn it queued in is that turn ending, not a talk; nor is working on a send not yet answered.
+    if (working && t.turn === mark.turn + sent) return `working, turn ${t.turn}${via}`;
     return null;
   };
 
@@ -895,9 +898,13 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       // they say it is over (the owning main asks them).
       const wt = basename(x.path);
       const why = m.stillTalking(talking);
+      // Where the talk stands now: hold --release and rm --release-hold compare against it.
+      const t = herdr.agentIn(x.path);
       updateLedger(main, (l2) => {
         const y = l2.worktrees[x.branch];
-        if (y?.state === "active") y.hold = why;
+        if (y?.state !== "active") return;
+        y.hold = why;
+        if (t) y.hold_talk = { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: herdr.statusWord(t) === "working", at: stamp() };
       });
       notes.push(`worktree kept: ${why}`);
       tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(wt, why)}`);

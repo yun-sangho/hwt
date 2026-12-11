@@ -101,8 +101,10 @@ const en: Messages = {
     `report [done] with hwt tell when finished.`,
   stillTalking: (how) => `still talking after the merge (${how})`,
   cleanupHeld: (wt, why) =>
-    `merged, but the worktree ${wt} and its session stay: ${why}. Ask the person whether they are done talking with that session; ` +
-    `once they say so, hwt hold --release ${wt} and hwt rm -D --kill-agents ${wt} (or hwt rm --release-hold -D --kill-agents ${wt})`,
+    `merged, but the worktree ${wt} and its session stay: ${why}. Ask the person whether they are done talking with that session ` +
+    `(don't guess from its screen or its turns: a turn that isn't from your own hwt send is theirs). Only once they say so, pass their words: ` +
+    `hwt hold --release ${wt} --person-said-done "<what they said>", then hwt rm -D --kill-agents ${wt} ` +
+    `(or hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). Without their words hwt refuses while the session has talked since`,
   promoted: (wt, branch) =>
     `[now a main] ${wt} (${branch}) is a main session of its own now: it owns this worktree and its PR, and no longer reports to you`,
   mainOnly: (main, cmd, now) =>
@@ -176,8 +178,10 @@ const ko: Messages = {
     `맡은 작업의 파일만 고치고, 바꾼 파일을 hwt tell 로 알린다. 여기엔 PR·머지 큐가 없으니 끝나면 hwt tell 로 [완료] 를 보고한다.`,
   stillTalking: (how) => `머지 뒤에도 대화 중이라 남김 (${how})`,
   cleanupHeld: (wt, why) =>
-    `머지는 끝났지만 워크트리 ${wt} 와 그 세션을 남겼다: ${why}. 사용자에게 그 세션과 이야기가 끝났는지 묻고, ` +
-    `끝났다고 하면 hwt hold --release ${wt} 후 hwt rm -D --kill-agents ${wt} (또는 hwt rm --release-hold -D --kill-agents ${wt})`,
+    `머지는 끝났지만 워크트리 ${wt} 와 그 세션을 남겼다: ${why}. 사용자에게 그 세션과 이야기가 끝났는지 묻는다` +
+    `(화면이나 턴으로 짐작하지 않는다: 내 hwt send 가 아닌 턴은 사용자의 대화다). 사용자가 끝났다고 했을 때만 그 말을 넘긴다: ` +
+    `hwt hold --release ${wt} --person-said-done "<사용자의 말>" 후 hwt rm -D --kill-agents ${wt} ` +
+    `(또는 hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). 그 말 없이는 그 뒤로 대화가 있었으면 hwt 가 거부한다`,
   promoted: (wt, branch) =>
     `[메인 독립] ${wt} (${branch}) 는 이제 독립된 메인 세션이다: 이 워크트리와 PR 을 스스로 맡고, 더는 이쪽에 보고하지 않는다`,
   mainOnly: (main, cmd, now) =>

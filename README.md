@@ -104,8 +104,8 @@ Worktrees
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                  [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
                  [--no-hooks] [--over-limit]
-hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
-hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
+hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
+hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--lines N] [--json]
 ```
@@ -164,8 +164,17 @@ records the agent terminal's hc turn, counting the turn it runs in as its own (h
 If at cleanup that terminal has finished more turns, or is working past that turn, the worktree and its
 terminal stay, on hold ("still talking after the merge (turn a→b)"); the merge, deploy check, remote branch
 removal, gc, fast-forward and task close happen as always, and the owning main gets `[cleanup held]`, awake: it
-asks the person, then `hwt hold --release <wt>` and `hwt rm -D --kill-agents <wt>`. Without a turn to read (no
-hc, Herdr off) cleanup goes on as before.
+asks the person, then `hwt hold --release <wt> --person-said-done "<their words>"` and `hwt rm -D --kill-agents <wt>`.
+Without a turn to read (no hc, Herdr off) cleanup goes on as before.
+
+The tool holds the main to that, since a rule alone wasn't kept. Such a hold records where the talk stood
+(`hold_talk`: terminal, turn, working). `hold --release` and `rm --release-hold` read the terminal again and
+refuse while the person may still be talking: a turn finished since, beyond the main's own `hwt send`s (each
+counted in `hold_talk.sent`; a send counts the same way against a queued item's talk mark), or working now (a
+turn running when it was held is the person's too). What can't be read counts as maybe: hc not answering, a
+restarted session, no turn, or a hold written before 0.4.18 (only its reason) while the session is live.
+`--person-said-done "<their words>"` releases it anyway and is kept in the ledger (`hold_released`, with every
+release); a session no longer live is released without it. A new `hwt hold` reason on such a hold keeps it one.
 
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeQueue.dirtyGrace` seconds (300) from the first pass
