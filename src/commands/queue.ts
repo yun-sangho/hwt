@@ -16,6 +16,7 @@ import {
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
+import { relatedFacts } from "../facts.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
 
@@ -92,8 +93,12 @@ export function cmdTask(args: string[]): void {
       });
       if (!l.tasks?.some((t) => t.id === id)) die(`no task ${id}`);
       // The person's earlier decisions about it (or the branch it waits for), to check the decision against.
-      const related = relatedNotes(main, l, selfId(l), { tasks: [id], branches: d.startsWith("after:") ? [d.slice(6)] : [] });
-      if (related.length) printJson({ decided: id, decision: d, related_notes: related });
+      const about = { tasks: [id], branches: d.startsWith("after:") ? [d.slice(6)] : [] };
+      const related = relatedNotes(main, l, selfId(l), about);
+      const facts = relatedFacts(main, l, about);
+      if (related.length || facts.length) {
+        printJson({ decided: id, decision: d, ...(related.length ? { related_notes: related } : {}), ...(facts.length ? { related_facts: facts } : {}) });
+      }
       return;
     }
     case "done":
@@ -339,7 +344,7 @@ export function cmdMq(args: string[]): void {
         : [...new Set(a.pos)];
       if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
       if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
-      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes> };
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes>; related_facts?: string[] };
       const results: Result[] = ids.map((id) => {
         const before = (l.merges ?? []).find((m) => m.id === id);
         if (!before) return { id, error: `no merge request ${id}` };
@@ -352,8 +357,13 @@ export function cmdMq(args: string[]): void {
           else delete m.approved_patch;
           if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
         });
-        const related = relatedNotes(main, l, me, { branches: [item.branch], prs: item.pr ? [item.pr] : [] });
-        return { id, branch: item.branch, state: item.state, approved: true, ...(related.length ? { related_notes: related } : {}) };
+        const about = { branches: [item.branch], prs: item.pr ? [item.pr] : [] };
+        const related = relatedNotes(main, l, me, about);
+        const facts = relatedFacts(main, l, about);
+        return {
+          id, branch: item.branch, state: item.state, approved: true,
+          ...(related.length ? { related_notes: related } : {}), ...(facts.length ? { related_facts: facts } : {}),
+        };
       });
       // One id as before: an unknown one is an error.
       if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);

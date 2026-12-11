@@ -15,6 +15,8 @@ import { ledgerDrift, syncGitHub } from "../drift.ts";
 import { langFor } from "../config.ts";
 import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp } from "../util.ts";
+import { factLine, myFacts } from "../facts.ts";
+import { anyChild } from "./fact.ts";
 
 /**
  * hwt claim: this session is a main session. In the main checkout that is the default (the session-start hook
@@ -166,7 +168,7 @@ export function cmdAck(args: string[]): void {
 }
 
 const NOTE_USAGE =
-  "hwt note [--branch B [--ask-merge]] [--keep] [--replaces <n>] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
+  "hwt note [--branch B [--ask-merge]] [--keep] [--replaces <n>] [--from <worktree>] <text> | note ls [--all] | note --drop <n>  (n: the note's n in hwt status / note ls)";
 
 /** The notes this main keeps: its own and the ones nobody owns, oldest first (what hwt status shows). */
 function myNotes(l: Ledger, me = selfId(l)) {
@@ -207,7 +209,7 @@ export function cmdNote(args: string[]): void {
     const n = r.hiddenCount;
     return printJson({ notes: r.notes, ...(n ? { notes_hidden: n, notes_hidden_by: r.hidden, hint: "hwt note ls --all shows them" } : {}) }, true);
   }
-  const a = parse(args, { opts: ["branch", "drop", "replaces"], flags: ["ask-merge", "keep"] }, NOTE_USAGE);
+  const a = parse(args, { opts: ["branch", "drop", "replaces", "from"], flags: ["ask-merge", "keep"] }, NOTE_USAGE);
   mainOnly(projectRoot(), "note");
   if (a.opt.drop !== undefined) {
     const main = projectRoot();
@@ -236,12 +238,20 @@ export function cmdNote(args: string[]): void {
     old = mineNow[k - 1];
     if (!Number.isInteger(k) || !old) die(`no note ${a.opt.replaces} (there are ${mineNow.length})`);
   }
+  // A decision a working session relayed ([decision]): where it came from, so it isn't taken for the person's own words here.
+  let from: string | undefined;
+  if (a.opt.from !== undefined) {
+    const hit = anyChild(readLedger(main), a.opt.from);
+    if (!hit) die(`no worktree ${a.opt.from} in the ledger`);
+    from = hit[1].kind === "folder" ? hit[0] : basename(hit[1].path);
+  }
   const before = old ? [] : shownNotes(main, readLedger(main), { all: false }).notes;
   const note: Note = {
     at: stamp(), owner: null, branch, text,
     // Every branch note says whether it holds the merge, so only notes from before 0.4.11 hold it by default.
     ...(branch ? { ask_merge: ask } : {}),
     ...(a.flag.keep ? { keep: true } : {}),
+    ...(from ? { from_worktree: from } : {}),
   };
   updateLedger(main, (l) => {
     // A working session's note belongs to its main.
@@ -267,6 +277,9 @@ export function cmdNote(args: string[]): void {
       ? { similar, hint: "if the new note changes one of these, hide the old one: hwt note --drop <n>, or next time hwt note --replaces <n> \"…\"" }
       : {}),
     ...(warning ? { warning } : {}),
+    ...(from
+      ? { from_hint: `relayed by ${from}, not said here: before it leads to a merge, a deletion or a production change, ask the person here (hwt fact ls --worktree ${from} shows what that session recorded)` }
+      : {}),
   });
 }
 
@@ -347,6 +360,8 @@ export function cmdStatus(args: string[]): void {
       inbox_unacked: unacked,
       // The latest log entries, one line each (hwt inbox --log has them all).
       log_recent: myMessages(main, logInbox(main), l).slice(-5).map((m) => `${m.at.slice(11, 16)} ${m.text.split("\n")[0]!.slice(0, 140)}`),
+      // What working sessions did outside their branches or settled with the person on their screens, newest last.
+      ...factsSummary(main, l, me, full ? 1000 : STATUS_FACTS),
       worktrees: wts
         .filter((w) => !git || w.path !== main)
         .map((w) => {
@@ -381,6 +396,19 @@ export function cmdStatus(args: string[]): void {
     },
     true,
   );
+}
+
+/** How many of the newest facts hwt status shows (--full: all). */
+export const STATUS_FACTS = 10;
+
+/** facts_recent (one line each, newest last) and, when some are left out, facts_total with where to read them. */
+export function factsSummary(main: string, l: Ledger, me: string, max: number, width = 200): Record<string, unknown> {
+  const all = myFacts(main, l, me);
+  if (!all.length) return {};
+  return {
+    facts_recent: all.slice(-max).map((f) => factLine(f, width)),
+    ...(all.length > max ? { facts_total: all.length, facts_hint: "hwt fact ls [--grep WORD] [--worktree W] has them all" } : {}),
+  };
 }
 
 /**

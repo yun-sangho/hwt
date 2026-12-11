@@ -860,6 +860,18 @@ describe("merge queue runner", () => {
     expect(r.results[0].related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2, 3]);
   });
 
+  test("a merge approval request and mq approve bring what the working session recorded with hwt fact", () => {
+    const wt = work("feat/f", 3);
+    hwt(["note", "--branch", "feat/f", "--ask-merge", "the person approves this one"], t1);
+    expect(hwt(["fact", "ran the backfill on production (412 rows)"], { cwd: wt }).code).toBe(0);
+    run();
+    const ask = hwt(["inbox"], t1).out;
+    expect(ask).toContain("[merge approval]");
+    expect(ask).toMatch(/facts: \d\d-\d\d \d\d:\d\d feat-f: ran the backfill on production \(412 rows\)/);
+    const r = json(hwt(["mq", "approve", item("feat/f").id], t1));
+    expect(r.results[0].related_facts[0]).toContain("ran the backfill");
+  });
+
   test("daemon: one process, started anywhere, drains every repo hwt has seen", () => {
     const stateHome = join(dir, ".local", "state", "hwt");
     expect(JSON.parse(readFileSync(join(stateHome, "repos.json"), "utf8"))).toEqual([repo]);
@@ -2802,5 +2814,117 @@ describe("install / uninstall", () => {
     const u = json(hwt(["uninstall", "claude"]));
     expect(u.actions[0]).toMatchObject({ change: "unchanged" });
     expect(existsSync(join(d, "SKILL.md"))).toBe(true);
+  });
+});
+
+describe("facts: what a working session did outside its branch, or settled with the person", () => {
+  const terminal = (address: string, cwd: string) => {
+    const s = fake();
+    s.terminals.push({ address, name: null, agent: "claude-code", status: "done", state: "live", cwd, labels: {}, parent: null, created_ms: 1 });
+    writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify(s));
+  };
+  const as = (t: string) => ({ env: { HC_TERMINAL_ID: t } });
+  const ls = (...a: string[]) => json(hwt(["fact", "ls", ...a])).facts;
+  const briefOf = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);
+
+  test("a working session writes one without waking anyone; it stays after the worktree is merged and removed", () => {
+    config({ mainSession: true });
+    const id = json(hwt(["task", "add", "google login"])).task;
+    const wt = json(hwt(["new", "feat/oauth", "--no-space", "--task-id", id])).path;
+    const r = hwt(["fact", "made Google OAuth clients (web, android, ios); ids in 1Password 'seedbook google'"], { cwd: wt });
+    expect(r.code).toBe(0);
+    expect(json(r).fact).toMatchObject({ branch: "feat/oauth", worktree: "feat-oauth", task: id, by: "worktree" });
+    // Not a report: no message, nothing in the inbox.
+    expect(fake().sent).toEqual([]);
+    expect(hwt(["inbox"]).out).toBe("");
+    expect(ls()).toHaveLength(1);
+    expect(ls("--grep", "oauth")[0]).toMatchObject({ worktree: "feat-oauth", task: id, by: "worktree" });
+    expect(ls("--grep", "SHA-1")).toEqual([]);
+    // A working session writes only about its own worktree; a main has to say which.
+    hwt(["new", "feat/other", "--no-space"]);
+    expect(hwt(["fact", "--worktree", "feat/other", "x"], { cwd: wt }).code).toBe(1);
+    expect(hwt(["fact", "something"]).err).toContain("--worktree");
+    expect(hwt(["rm", "feat/oauth", "-D", "--task", "done"]).code).toBe(0);
+    // Gone from the disk, still answerable; a main can still add to it.
+    expect(ls("--worktree", "feat-oauth")).toHaveLength(1);
+    const m = json(hwt(["fact", "--worktree", "feat-oauth", "the person says the SHA-1 was registered yesterday"]));
+    expect(m.fact).toMatchObject({ branch: "feat/oauth", by: "main" });
+    expect(ls("--worktree", "feat/oauth").map((f: { by: string }) => f.by)).toEqual(["worktree", "main"]);
+    expect(ls("--grep", "sha-1")).toHaveLength(1);
+    expect(hwt(["fact", "--worktree", "feat/nope", "x"]).code).toBe(1);
+  });
+
+  test("each main sees its worktrees' facts; --all every main's", () => {
+    config({ mainSession: true });
+    terminal("t1", repo);
+    terminal("t2", repo);
+    hwt(["claim"], as("t1"));
+    hwt(["claim"], as("t2"));
+    const a = json(hwt(["new", "feat/a", "--no-space"], as("t1"))).path;
+    const b = json(hwt(["new", "feat/b", "--no-space"], as("t2"))).path;
+    hwt(["fact", "a did it"], { cwd: a });
+    hwt(["fact", "b did it"], { cwd: b });
+    const mine = json(hwt(["fact", "ls"], as("t1")));
+    expect(mine.facts.map((f: { text: string }) => f.text)).toEqual(["a did it"]);
+    expect(json(hwt(["fact", "ls", "--all"], as("t1"))).facts).toHaveLength(2);
+    const none = json(hwt(["fact", "ls", "--grep", "b did"], as("t1")));
+    expect(none.facts).toEqual([]);
+    expect(none.hint).toContain("--all");
+    // A working session reads its main's.
+    expect(json(hwt(["fact", "ls"], { cwd: a })).facts.map((f: { text: string }) => f.text)).toEqual(["a did it"]);
+  });
+
+  test("status and the session-start briefing carry the newest; the briefing stays under the cap", () => {
+    config({ mainSession: true });
+    const wt = json(hwt(["new", "feat/x", "--no-space"])).path;
+    hwt(["fact", "one"], { cwd: wt });
+    let st = json(hwt(["status"]));
+    expect(st.facts_recent).toHaveLength(1);
+    expect(st.facts_recent[0]).toMatch(/feat-x: one$/);
+    expect(st.facts_total).toBeUndefined();
+    const lines = Array.from({ length: 300 }, (_, i) => JSON.stringify({
+      id: `f${i}`, at: new Date().toISOString(), branch: "feat/x", worktree: "feat-x", task: null, owner: null, by: "worktree",
+      session: null, terminal: null, text: `fact ${i} ${"y".repeat(400)}`,
+    })).join("\n");
+    writeFileSync(join(repo, ".git", "hwt", "facts.jsonl"), readFileSync(join(repo, ".git", "hwt", "facts.jsonl"), "utf8") + lines + "\n");
+    st = json(hwt(["status"]));
+    expect(st.facts_recent).toHaveLength(10);
+    expect(st.facts_total).toBe(301);
+    expect(st.facts_recent.at(-1)).toContain("fact 299");
+    expect(st.facts_recent[0].length).toBeLessThan(260);
+    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
+    expect(out.length).toBeLessThanOrEqual(9000);
+    expect(out).toContain("hwt fact ls --grep");
+    const b = briefOf(out);
+    expect(b.facts_recent).toHaveLength(5);
+    expect(b.facts_recent.at(-1)).toContain("fact 299");
+    expect(b.facts_total).toBe(301);
+    expect(Object.keys(b).at(-1)).toBe("notes");
+  });
+
+  test("hwt new and task decide bring the facts about the branch and its task", () => {
+    config({ mainSession: true });
+    const id = json(hwt(["task", "add", "android release"])).task;
+    const wt = json(hwt(["new", "feat/aab", "--no-space", "--task-id", id])).path;
+    hwt(["fact", "SHA-1 of the upload key registered in the Google console"], { cwd: wt });
+    hwt(["rm", "feat/aab", "-D"]);
+    const d = json(hwt(["task", "decide", id, "now", "--why", "again"]));
+    expect(d.related_facts[0]).toContain("SHA-1");
+    expect(d.related_notes).toBeUndefined();
+    const n = json(hwt(["new", "feat/aab", "--no-space", "--task-id", id]));
+    expect(n.related_facts[0]).toContain("feat-aab: SHA-1");
+    expect(json(hwt(["new", "feat/unrelated", "--no-space"])).related_facts).toBeUndefined();
+  });
+
+  test("hwt note --from: a decision a working session relayed keeps where it came from", () => {
+    config({ mainSession: true });
+    hwt(["new", "feat/scope", "--no-space"]);
+    const r = json(hwt(["note", "--from", "feat-scope", "the person gave feat/scope the store listing too"]));
+    expect(r.noted.from_worktree).toBe("feat-scope");
+    expect(r.from_hint).toContain("ask the person here");
+    expect(json(hwt(["status"])).notes[0].from_worktree).toBe("feat-scope");
+    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
+    expect(b.notes[0]).toStartWith("(via feat-scope) ");
+    expect(hwt(["note", "--from", "feat-nope", "x"]).code).toBe(1);
   });
 });
