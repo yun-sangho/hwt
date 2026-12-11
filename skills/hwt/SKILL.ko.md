@@ -71,7 +71,8 @@ hwt task done|drop <id> [--why "…"]
 - `later`: 사용자가 순서를 정했거나 범위가 불분명 → 묻고 `note`
 - 실행 중인 세션의 PR 범위 안 작은 후속 작업: 새 태스크 대신 그 세션에 `send`
 - 판단에 코드 읽기가 필요하면 메인에서 읽지 말고 읽기 전용 조사 세션을 띄운다
-- 레포의 `maxActive`(동시에 열 워크트리 수)를 넘으면 `hwt new` 가 거부한다: `decide <id> later --why "maxActive"` 로 두고 하나가 머지되면 시작한다. `--over-limit` 는 사용자가 원할 때만
+- 레포의 `maxActive`(동시에 열 워크트리 수)를 넘으면 `hwt new` 가 거부한다: `decide <id> later --why "maxActive"` 로 두고 하나가 머지되면 시작한다. 사용자가 "바로 시작해줘"처럼 지금 시작하라고 했으면 대기시키지 말고 `--over-limit` 로 띄운다
+- dev 서버·테스트를 돌리지 않는 일(조사, 문서, 마케팅, 기획): `hwt new … --light`. `"maxActive": { "code": N, "light": M }` 이면 `code` 가 아니라 `light` 자리를 쓴다. 사용자가 어떤 일을 작업 세션 수에서 빼라고 하면 이미 열린 것은 `hwt light <워크트리>`(되돌리기 `--off`), 그리고 `note --keep` 으로 남긴다
 - 사용자가 직접 봐야 끝나는 일(가이드, 조사, 디자인, 검토할 문서): `hwt new … --hold "<사용자가 확인할 것>"`. 작업 세션의 "완료"·"정리해도 됩니다"는 사용자의 말이 아니다: 사용자가 말하기 전에는 그 워크트리를 `rm` 하지 않고, 말하면 `hold --release`. 그 작업 세션은 사용자와 화면에서 다듬다가 사용자가 됐다고 할 때 `mq add` 한다
 - **`[완료]`**(작업 세션이 PR 없이 일을 마쳤다, `hwt done`): 그 워크트리는 다른 계기로는 정리되지 않는다. 메시지에 실린 남은 것(커밋 안 된 파일, push 안 된 커밋, 베이스에 없는 커밋: `-f`/`-D` 가 버린다)을 말하며 사용자에게 지워도 되는지 묻고, 그러라고 하면 메시지의 `hwt rm` 을 그대로 한다(태스크가 있으면 `--task done`). 작업 세션의 "끝났다"는 사용자의 말이 아니다. hold 중인 워크트리는 hold 규칙을 따른다: 사용자가 그 세션과 끝났다고 말할 때만 `hwt rm --release-hold --person-said-done "…"`. 보고한 워크트리는 `hwt status` 의 `ledger.done` 에 표시된다
 
@@ -170,7 +171,7 @@ hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 �
 - `setup`: `hwt new` 가 만든 체크아웃에서만 한 번, 새 스페이스 터미널에서 에이전트보다 먼저 돈다(`--no-space` 면 바로). 실패해도 경고만 한다. `--no-hooks` 로 건너뛴다. 다른 방법으로 만든 체크아웃에는 setup 이 없으니 레포 스크립트가 스스로 준비해야 한다
 - teardown 은 없다: `rm` 은 지우기만 한다. 체크아웃이 남긴 것은 메인이 `rm` 뒤에 돌리는 레포 gc 가 회수한다
 - `mergeApproval`: `paths` 가 맞거나 줄 수가 `maxLines` 를 넘으면 사용자가 머지를 승인한다. `ignore` 에 맞는 파일(테스트·스냅샷·lockfile. `/` 없는 glob 은 어느 폴더의 파일 이름에도 맞는다)은 줄 수에서 뺀다. `paths` 는 그 파일에도 적용된다
-- `maxActive`: 동시에 열어 둘 워크트리 수(이 컴퓨터가 dev 서버·테스트를 나란히 돌릴 수 있는 만큼). 넘으면 `hwt new` 가 거부한다(`--over-limit` 로 넘김)
+- `maxActive`: 동시에 열어 둘 워크트리 수(이 컴퓨터가 dev 서버·테스트를 나란히 돌릴 수 있는 만큼). 넘으면 `hwt new` 가 거부한다(`--over-limit` 로 넘김). 숫자는 모든 워크트리를 센다. `{ "code": 4, "light": 8 }` 은 `--light` 워크트리(dev 서버·테스트 없음)를 따로 세어 각자의 수와 비교한다(빠지거나 0 인 종류는 한도 없음)
 - `mergeQueue`: `mq run` 의 머지 방식(`method`), 배포 확인(`verify`, 환경 변수 `HWT_MQ_ID/_BRANCH/_PR/_SHA`, `verifyTimeout` 초), 정리(`cleanup`, `gc`), 뒤처지기만 한 PR 도 머지 전에 갱신할지(`updateBehind`, 기본 false: GitHub 가 요구할 때만 갱신), 뒤처진 PR 갱신 최대 횟수(`maxUpdates`), 워크트리에 커밋 안 된 변경·push 안 된 커밋이 있는 PR 을 반려 전에 기다릴 시간(`dirtyGrace` 초, 기본 300, 0 이면 바로), CI 체크가 아직 없는 PR 을 기다릴지(`requireChecks`, 기본: 레포에 .github/workflows 가 있으면), PR 의 CI 에서 뺄 체크 이름(`ignoreChecks`, glob: 필수가 아니고 끝나지 않는 봇 체크. 같은 커밋에서 다시 돈 체크는 가장 최근 run 만 본다), PR 에 베이스가 없을 때의 `base` 브랜치. `deploy`(`{"workflows": ["deploy.yml"], "cancelledOk": false}`, 그냥 `{}` 도 된다): 스크립트 없이 hwt 가 배포를 확인한다. 머지된 커밋마다 push run 이 성공으로 끝나야 한다. run 이 끝난 때가 배포가 끝난 때다. `workflows` 를 생략하면 그 커밋의 push run 전부를 보고, run 이 하나도 없는 커밋은 배포된 것이 없다고 본다. 뒤 push 에 밀려 취소된 run 이 있으면 그 변경이 배포되지 않았을 수 있어 실패로 본다. 워크플로가 마지막 배포 이후 전부를 배포하게 바꿨다면 `cancelledOk`. `workflows` 를 적는다면 모든 push 에 도는 워크플로만 넣는다. `batch`(true 또는 숫자): 준비된 PR 을 먼저 모두 머지하고 배포 확인은 한 번만. 뒤처지기만 한 PR 은 갱신 없이 머지한다(GitHub 가 최신 브랜치를 요구하면 갱신). 확인 스크립트는 가장 최근 것을 `HWT_MQ_SHA/_PR/…` 로, 전부를 오래된 순서로 `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES` 로 받는다. 실패하면 묶음의 PR 이 모두 `failed` 가 되고 주인 메인을 깨운다. 레포의 배포가 마지막 push 의 변경만이 아니라 머지된 커밋 전부를 배포할 때만 켠다
 - 메시지 태그는 `lang` 을 따른다. 이 문서는 `"lang": "ko"` 기준이고, 기본(en)이면 `[task proposal]`, `[merge approval]` 처럼 영어로 나온다
 

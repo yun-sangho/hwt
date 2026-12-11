@@ -389,7 +389,7 @@ export function cmdStatus(args: string[]): void {
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold } : {}), ...(r.done ? { done: r.done } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
               : null,
             // A folder child shares its folder: only its own terminal is its.
             terminals: live

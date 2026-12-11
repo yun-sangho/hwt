@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // hwt: git worktrees as Herdr spaces, and a ledger for running many coding agents in parallel.
 import pkg from "../package.json" with { type: "json" };
-import { cmdHold, cmdLs, cmdNew, cmdRm, cmdSend, cmdTitle } from "./commands/worktree.ts";
+import { cmdHold, cmdLight, cmdLs, cmdNew, cmdRm, cmdSend, cmdTitle } from "./commands/worktree.ts";
 import { cmdAck, cmdAdopt, cmdClaim, cmdMains, cmdInbox, cmdMain, cmdNote, cmdStatus, cmdSync, cmdTell, cmdWait } from "./commands/session.ts";
 import { cmdMq, cmdTask } from "./commands/queue.ts";
 import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
@@ -16,10 +16,12 @@ const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
 Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                    [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
-                   [--no-hooks] [--over-limit]
+                   [--no-hooks] [--light] [--over-limit]
+                   (--light: no dev server or tests, e.g. research/docs; counts against maxActive.light)
                    (plain folder, no git: the child opens in the folder or --dir, no checkout)
   hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
   hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
+  hwt light <worktree|branch> [--off [--over-limit]]   count it as light work (or not) for maxActive
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
   hwt peek <worktree|terminal> [--turns N|--since 2h] [--tools] [--thinking] [--chars N] [--json]
@@ -63,6 +65,7 @@ async function main(argv: string[]): Promise<void> {
     case "ls": return cmdLs();
     case "send": return cmdSend(args);
     case "title": return cmdTitle(args);
+    case "light": return cmdLight(args);
     case "peek": return cmdPeek(args);
     case "hold": return cmdHold(args);
     case "claim": return cmdClaim();
