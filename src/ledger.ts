@@ -154,6 +154,11 @@ export interface Merge {
   from: string;
   note: string;
   requested: string;
+  /**
+   * When its worktree was made (the worktree's created), if queued from one: a worktree on the branch with another
+   * created stamp is a new one that took the name again. Stamps are in seconds, so comparing with requested can't tell.
+   */
+  wt_created?: string;
   state: MergeState;
   why: string | null;
   /** Place in line: enqueue order, kept when the same branch is queued again after a return. */

@@ -1999,6 +1999,10 @@ describe("merge queue runner", () => {
       expect(toTw()).toEqual([]);
       // The branch name taken again by a new worktree: its commits are new work, not left over from PR #1.
       const again = json(hwt(["new", "feat/clean", "--no-space"], t1)).path;
+      // Stamps are in seconds: even made in the second the merge was requested, the new worktree is told apart.
+      const l = ledger();
+      for (const m of l.merges) if (m.branch === "feat/clean") m.requested = l.worktrees["feat/clean"].created;
+      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
       commit(again, "new-work");
       expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
     });
