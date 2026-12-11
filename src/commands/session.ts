@@ -1,4 +1,5 @@
 // hwt claim / adopt / main / tell / inbox / ack / note / status / wait
+import { activeDelegations } from "../delegation.ts";
 import { codexAdapter, sessionFromEnv } from "../agents.ts";
 import { samePath, worktreeList } from "../git.ts";
 import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts";
@@ -359,6 +360,8 @@ export function cmdStatus(args: string[]): void {
       ...(hiddenCount ? { notes_hidden: hiddenCount, notes_hidden_by: shown.hidden } : {}),
       ...(notes.length > 30 ? { notes_hint: `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>)` } : {}),
       tasks: (l.tasks ?? []).filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner)),
+      // Merge approvals the person handed to this main (hwt mq policy): [merge approval] says when they apply.
+      ...activeDelegations(l, me),
       // One queue for the repo (merges go one at a time), each item marked with the main that handles it.
       merges: (l.merges ?? [])
         .filter((m) => !["done", "failed"].includes(m.state))

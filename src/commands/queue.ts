@@ -16,9 +16,10 @@ import {
   blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, pidAlive, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
-import { actsAsMain, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
+import { actsAsMain, mainOnly, noteAsksMerge, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
 import { showMerge } from "../show.ts";
+import { coveredWaiting, delegationOver, describeDelegation, untilFrom, type Delegation } from "../delegation.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, runWorker, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
 
@@ -134,7 +135,8 @@ const MQ_USAGE = `hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        mq run [--watch] [--interval S] [--timeout S] [--dry-run]
        mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
        mq approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
-       mq release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])`;
+       mq release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])
+       mq policy add --branch B | --pr N | --all [--until DATE|3d] "the person's words" | policy ls [--all] | policy drop <id> [--why T]`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
 /** A post-deploy check deferred at release: a task of the item's owning main, so it outlives the worktree. */
@@ -376,10 +378,13 @@ export function cmdMq(args: string[]): void | Promise<void> {
         // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
         const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
         const item = withItem(main, id, (m) => {
-          Object.assign(m, { approved: stamp(), approved_why: a.opt.why ?? "" });
+          // Said yes under a delegation (hwt mq policy): the person's words go with the approval.
+          const d = m.delegated ? (l.delegations ?? []).find((x) => x.id === m.delegated) : undefined;
+          const why = a.opt.why ?? (d ? `delegated ${d.id}: "${d.words}"` : "");
+          Object.assign(m, { approved: stamp(), approved_why: why });
           if (patch) m.approved_patch = patch;
           else delete m.approved_patch;
-          if (m.state === "waiting_user") move(m, "queued", by, `approved${a.opt.why ? `: ${a.opt.why}` : ""}`);
+          if (m.state === "waiting_user") move(m, "queued", by, `approved${why ? `: ${why}` : ""}`);
         });
         const about = { branches: [item.branch], prs: item.pr ? [item.pr] : [] };
         const related = relatedNotes(main, l, me, about);
@@ -403,6 +408,8 @@ export function cmdMq(args: string[]): void | Promise<void> {
       if (results.some((r) => r.error)) process.exitCode = 1;
       return;
     }
+    case "policy":
+      return cmdPolicy(rest);
     case "release":
     case "problem": {
       // The working session's answer to [post-deploy check]. The id defaults to this branch's item in checking.
@@ -561,5 +568,91 @@ function cmdDaemon(args: string[]): void | Promise<void> {
       return printJson(uninstallService());
     default:
       die(`usage: ${DAEMON_USAGE}`);
+  }
+}
+
+// ---- Delegations ---------------------------------------------------------------------------
+// hwt mq policy: merge approvals the person handed to this main, with their words. The queue still asks as
+// mergeApproval says; [merge approval] then tells the main it may say yes itself (see delegation.ts).
+
+const POLICY_USAGE = `hwt mq policy add --branch B | --pr N | --all [--until DATE|12h|3d|2w] "the person's words"
+       mq policy ls [--all]
+       mq policy drop <id> [--why TEXT]`;
+
+function cmdPolicy(args: string[]): void {
+  const [sub = "ls", ...rest] = args;
+  const main = projectRoot();
+  switch (sub) {
+    case "--help":
+    case "-h":
+      return void process.stdout.write(`usage: ${POLICY_USAGE}\n`);
+    case "add": {
+      const a = parse(rest, { opts: ["branch", "pr", "until"], flags: ["all"] }, POLICY_USAGE);
+      mainOnly(main, "note");
+      const words = a.pos.join(" ").trim();
+      if (!words) die(`give the person's words, as they said them; usage: ${POLICY_USAGE}`);
+      const scopes = [a.opt.branch !== undefined, a.opt.pr !== undefined, !!a.flag.all].filter(Boolean).length;
+      // No default scope: "merge it when the request comes" is mostly about one PR, so --all is a choice.
+      if (scopes !== 1) die(`give one of --branch B, --pr N (the PR being talked about) or --all (only when the person said every PR); usage: ${POLICY_USAGE}`);
+      let branch: string | null = a.opt.branch ?? null;
+      let pr: number | undefined;
+      if (a.opt.pr !== undefined) {
+        pr = Number(a.opt.pr);
+        if (!Number.isInteger(pr)) die(`--pr needs a number: ${a.opt.pr}`);
+        const l0 = readLedger(main);
+        branch = (l0.merges ?? []).findLast((m) => m.pr === pr)?.branch
+          ?? Object.entries(l0.worktrees).find(([, w]) => w.pr === pr)?.[0]
+          ?? prHeadBranch(main, pr)
+          ?? die(`can't tell PR #${pr}'s branch (gh): give --branch`);
+      }
+      let until: string | undefined;
+      if (a.opt.until !== undefined) until = untilFrom(a.opt.until) ?? die(`--until takes a date (2026-12-31), a time, or a span (12h, 3d, 2w): ${a.opt.until}`);
+      let d!: Delegation;
+      const l = updateLedger(main, (l) => {
+        let id = shortId("D");
+        for (let i = 0; i < 200 && (l.delegations ?? []).some((x) => x.id === id); i++) id = shortId("D");
+        d = { id, at: stamp(), owner: selfId(l) || null, branch, ...(pr !== undefined ? { pr } : {}), words, ...(until ? { until } : {}) };
+        l.delegations = [...(l.delegations ?? []), d];
+      });
+      // A --ask-merge note on the branch still wins: the person said they'd look at it themselves.
+      const held = l.notes.filter((n) => !n.replaced && n.branch && (branch === null || n.branch === branch) && noteAsksMerge(n));
+      const covers = coveredWaiting(l, (b) => ownerOf(l, b)).filter((m) => owns(selfId(l), ownerOf(l, m.branch)));
+      return printJson({
+        delegation: d.id, branch, ...(pr !== undefined ? { pr } : {}), ...(until ? { until } : {}),
+        rule: ".hwt.json mergeApproval still decides what the queue asks; [merge approval] says when this lets you say yes yourself (not past a --ask-merge note or branch protection)",
+        ...(held.length ? { ask_merge_notes: held.map((n) => ({ branch: n.branch, text: n.text })), ask_merge_hint: "these branches still go to the person; drop a note only if the person says so" } : {}),
+        ...(covers.length ? { now_covered: covers.map((m) => ({ id: m.id, branch: m.branch, pr: m.pr })), next: `approve them now: hwt mq approve ${covers.map((m) => m.id).join(" ")}` } : {}),
+      });
+    }
+    case "ls": {
+      const all = rest.includes("--all");
+      const l = readLedger(main);
+      const me = selfId(l);
+      return printJson(
+        (l.delegations ?? [])
+          .filter((d) => owns(me, d.owner))
+          .map((d) => ({ ...d, over: delegationOver(l, d) }))
+          .filter((d) => all || !d.over)
+          .map((d) => ({ ...d, line: describeDelegation(d) })),
+        true,
+      );
+    }
+    case "drop": {
+      const a = parse(rest, { opts: ["why"] }, POLICY_USAGE);
+      mainOnly(main, "note");
+      const id = a.pos[0] ?? die(`usage: ${POLICY_USAGE}`);
+      let found = false;
+      updateLedger(main, (l) => {
+        const d = (l.delegations ?? []).find((x) => x.id === id);
+        if (!d) return;
+        found = true;
+        d.dropped = stamp();
+        if (a.opt.why) d.drop_why = a.opt.why;
+      });
+      if (!found) die(`no delegation ${id}`);
+      return printJson({ dropped: id });
+    }
+    default:
+      die(`usage: ${POLICY_USAGE}`);
   }
 }
