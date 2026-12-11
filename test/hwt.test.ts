@@ -1253,7 +1253,7 @@ describe("merge queue runner", () => {
       expect(h).toHaveLength(1);
       expect(h[0].wake).toBe(true);
       expect(h[0].text).toContain("PR #1");
-      expect(h[0].text).toContain("hwt hold --release feat-t");
+      expect(h[0].text).toContain("hwt hold --release feat-t --person-said-done");
       // Once the person says the talk is over: released and removed as usual.
       expect(hwt(["rm", "feat/t", "-D", "--kill-agents", "--release-hold"], t1).code).toBe(0);
       expect(existsSync(wt)).toBe(false);
@@ -1279,6 +1279,105 @@ describe("merge queue runner", () => {
       expect(item("feat/n").talk).toBeUndefined();
       expect(run().merged).toEqual(["feat/n"]);
       expect(existsSync(wt)).toBe(false);
+    });
+
+    test("a turn from the main's own hwt send is not a talk", () => {
+      const wt = talking("feat/s", 1, "working", 3);
+      expect(json(hwt(["send", "feat-s", "one more thing"], t1)).sent).toBe(true);
+      expect(item("feat/s").talk).toEqual({ terminal: "tw", turn: 4, sent: 1 });
+      tw("done", 5);
+      expect(run().merged).toEqual(["feat/s"]);
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    /** Merged and held as "still talking" at turn 6, idle. */
+    const heldTalking = (branch: string) => {
+      const wt = talking(branch, 1, "working", 3);
+      tw("done", 6);
+      expect(run().merged).toEqual([branch]);
+      expect(ledger().worktrees[branch]).toMatchObject({ hold: "still talking after the merge (turn 4→6)", hold_talk: { terminal: "tw", turn: 6, working: false } });
+      return wt;
+    };
+
+    test("the person talked since the hold: release and rm refuse until --person-said-done carries their words", () => {
+      const wt = heldTalking("feat/h");
+      tw("done", 7);
+      const r = hwt(["hold", "--release", "feat-h"], t1);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("turn 6→7");
+      expect(r.err).toContain("--person-said-done");
+      const rm = hwt(["rm", "feat/h", "-D", "--kill-agents", "--release-hold"], t1);
+      expect(rm.code).not.toBe(0);
+      expect(rm.err).toContain("Ask the person");
+      // A new reason doesn't make it an ordinary hold.
+      expect(hwt(["hold", "feat-h", "something else"], t1).code).toBe(0);
+      expect(hwt(["hold", "--release", "feat-h"], t1).code).not.toBe(0);
+      expect(hwt(["hold", "--release", "feat-h", "--person-said-done", " "], t1).code).not.toBe(0);
+      expect(existsSync(wt)).toBe(true);
+      expect(ledger().worktrees["feat/h"].hold).toBe("something else");
+
+      expect(hwt(["rm", "feat/h", "-D", "--kill-agents", "--person-said-done", "다 끝났어, 지워도 돼"], t1).code).toBe(0);
+      expect(existsSync(wt)).toBe(false);
+      const w = ledger().worktrees["feat/h"];
+      expect(w.state).toBe("removed");
+      expect(w.hold).toBeUndefined();
+      expect(w.hold_released).toEqual([expect.objectContaining({ hold: "something else", person_said: "다 끝났어, 지워도 돼" })]);
+    });
+
+    test("working now: hold --release refuses; with the person's words it releases and records them", () => {
+      heldTalking("feat/k");
+      tw("working", 6);
+      const r = hwt(["hold", "--release", "feat-k"], t1);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("working now");
+      const ok = json(hwt(["hold", "--release", "feat-k", "--person-said-done", "그 세션은 이제 됐어"], t1));
+      expect(ok.released.person_said).toBe("그 세션은 이제 됐어");
+      const w = ledger().worktrees["feat/k"];
+      expect(w.hold).toBeUndefined();
+      expect(w.hold_talk).toBeUndefined();
+      expect(w.hold_released[0]).toMatchObject({ hold: "still talking after the merge (turn 4→6)", person_said: "그 세션은 이제 됐어" });
+    });
+
+    test("only the main's own hwt sends since the hold: released without the person's words", () => {
+      const wt = heldTalking("feat/m");
+      expect(hwt(["send", "feat-m", "wrap up"], t1).code).toBe(0);
+      expect(ledger().worktrees["feat/m"].hold_talk.sent).toBe(1);
+      tw("working", 6);
+      expect(hwt(["hold", "--release", "feat-m"], t1).code).toBe(0); // working on the send
+      expect(ledger().worktrees["feat/m"].hold_released[0].talk).toBe("no talk since the hold");
+      expect(hwt(["rm", "feat/m", "-D", "--kill-agents"], t1).code).toBe(0);
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    test("a turn past the main's sends is the person's", () => {
+      heldTalking("feat/p");
+      hwt(["send", "feat-p", "wrap up"], t1);
+      tw("done", 8);
+      const r = hwt(["hold", "--release", "feat-p"], t1);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("turn 6→8, 1 from hwt send");
+    });
+
+    test("terminals can't be read, or the session was restarted: refused without the person's words", () => {
+      heldTalking("feat/d");
+      const r = hwt(["hold", "--release", "feat-d"], { env: { HC_TERMINAL_ID: "t1", HWT_FAKE_HC_DOWN: "1" } });
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("can't be read");
+      setFake((s) => void (s.terminals.find((t) => t.address === "tw")!.address = "tw2"));
+      expect(hwt(["hold", "--release", "feat-d"], t1).err).toContain("restarted (tw → tw2)");
+      // No live session in it any more: nobody to talk with.
+      setFake((s) => void (s.terminals.find((t) => t.address === "tw2")!.state = "exited"));
+      expect(hwt(["hold", "--release", "feat-d"], t1).code).toBe(0);
+    });
+
+    test("a hold from before hold_talk (only its reason) counts as still talking while its session is live", () => {
+      heldTalking("feat/o");
+      const l = ledger();
+      delete l.worktrees["feat/o"].hold_talk;
+      l.worktrees["feat/o"].hold = "머지 뒤에도 대화 중이라 남김 (turn 4→6)";
+      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+      expect(hwt(["hold", "--release", "feat-o"], t1).err).toContain("held before hwt recorded");
+      expect(hwt(["hold", "--release", "feat-o", "--person-said-done", "ok"], t1).code).toBe(0);
     });
   });
 

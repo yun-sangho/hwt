@@ -63,6 +63,16 @@ export interface WorktreeRecord {
   created: string;
   /** Kept until the person releases it (hwt hold): rm and the merge queue's cleanup leave it. The reason. */
   hold?: string | null;
+  /**
+   * The hold is cleanup's "still talking after the merge": the person was talking with its session when the merge
+   * queue cleaned up. Its agent terminal then, the hc turn it had finished, whether it was working, and how many
+   * hwt sends the main has put into it since (each is a turn that isn't the person's). hold --release and
+   * rm --release-hold read the terminal again and refuse if the person may still be talking, unless
+   * --person-said-done carries what the person said.
+   */
+  hold_talk?: { terminal: string; turn: number; working: boolean; at: string; sent?: number };
+  /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
+  hold_released?: { at: string; hold: string; person_said?: string; talk?: string }[];
   /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */
   pr_merged?: number;
   state: "active" | "removed";
@@ -155,9 +165,10 @@ export interface Merge {
   /**
    * The working session's agent terminal when it queued (mq add) or released (mq release) this item, and the
    * hc turn it may reach without anyone having talked to it: its turn then, plus the one it was in. Past that,
-   * cleanup keeps the worktree and its terminal (the person is still talking with it).
+   * cleanup keeps the worktree and its terminal (the person is still talking with it). sent: turns the main's
+   * hwt send put into it since (not the person's).
    */
-  talk?: { terminal: string; turn: number };
+  talk?: { terminal: string; turn: number; sent?: number };
   [stateStamp: string]: unknown;
 }
 

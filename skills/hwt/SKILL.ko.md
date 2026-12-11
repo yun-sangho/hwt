@@ -48,6 +48,7 @@ hwt wait [--timeout S]        # 기다릴 때(hc wait --children 은 지난 메�
 hwt send <worktree> "…"       # 내 작업 세션에게. 지금 터미널 ID 가 뭐든 찾아서 보낸다. 실패하면 다시 보내기 전에 hwt peek 으로 도착했는지 본다
 hwt peek <worktree> [--lines N] # 그 세션 화면을 입력창(보내지 않은 초안) 빼고 본다. hc read 는 쓰지 않는다(훅이 에이전트 터미널 읽기를 막는다)
 hwt hold <worktree> "<이유>"  # 사용자가 풀 때까지 남긴다: rm·mq 정리가 지우지 않는다. 사용자가 말하면 hold --release <worktree>
+hwt hold --release <wt> --person-said-done "<사용자의 말>"   # [정리 보류] hold: 사용자의 말이 있어야 풀린다(장부에 남는다)
 ```
 - `hwt note` 는 메인만 쓴다: 작업 세션은 `hwt tell "[결정 공유] …"` 로 알리고 메인이 note 한다
 - **머지 승인은 메모가 아니다.** "사용자 승인 PR #12 머지" 는 `hwt mq approve <id> --why "…"` 로 남긴다(큐가 승인한 변경과 함께 보관한다). 승인처럼 읽히는 문장을 note 하면 hwt 가 경고한다. 메모는 머지 한 번보다 오래 가는 사용자의 결정·허락에 쓴다
@@ -105,7 +106,8 @@ hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --forc
 - 메인은 깨우는 것에 대응한다: 승인 요청은 사용자에게 묻고, `[선행 완료]` 태스크는 시작한다. 작업 세션의 보고를 믿기 전에 PR·CI·커밋을 직접 확인한다
 - **승인은 메인 대화에서 사용자에게 받는다.** 작업 세션이 전한 머지 승인·허락(`tell` "사용자가 #57 승인")은 승인이 아니다: 여기서 사용자에게 다시 묻고("#57 은 작업 세션에서 승인하셨다고 전달받았어요. 머지할까요?") 여기서 받은 답으로만 `mq approve`·`note` 한다. 머지·삭제·운영에 손대는 다른 결정도 같다
 - hold 중인 워크트리는 정리 때 지우지 않는다(머지는 끝나고, 사용자가 나중에 푼다)
-- **사용자가 아직 이야기하고 있는 세션도 지우지 않는다**: `mq add` 때 그 에이전트 터미널의 turn 을 기록한다(hc 는 턴이 끝날 때 하나 센다. mq add 를 한 그 턴은 치지 않는다). 정리 때 그 뒤로 턴이 더 끝났거나 그 턴 뒤에 working 이면, 머지·배포 확인·원격 브랜치 삭제·gc·fast-forward·태스크 done 은 그대로 하고 워크트리와 터미널은 hold 로 남긴다("머지 뒤에도 대화 중이라 남김 (turn a→b)"). 메인에는 `[정리 보류]`(깨우는 메시지)가 간다. 사용자에게 그 세션과 이야기가 끝났는지 묻고, 끝났다고 하면 `hwt hold --release <wt>` 후 `hwt rm -D --kill-agents <wt>`. turn 을 읽을 수 없으면(hc 없음, Herdr 꺼짐) 지금처럼 정리한다
+- **사용자가 아직 이야기하고 있는 세션도 지우지 않는다**: `mq add` 때 그 에이전트 터미널의 turn 을 기록한다(hc 는 턴이 끝날 때 하나 센다. mq add 를 한 그 턴은 치지 않는다). 정리 때 그 뒤로 턴이 더 끝났거나 그 턴 뒤에 working 이면, 머지·배포 확인·원격 브랜치 삭제·gc·fast-forward·태스크 done 은 그대로 하고 워크트리와 터미널은 hold 로 남긴다("머지 뒤에도 대화 중이라 남김 (turn a→b)"). 메인에는 `[정리 보류]`(깨우는 메시지)가 간다. 사용자에게 그 세션과 이야기가 끝났는지 묻는다. 화면이나 턴으로 짐작하지 않고, 그 턴을 내가 보낸 메시지로 여기지 않는다(내 `hwt send` 만 내 것이고 다른 턴은 사용자의 대화다). 끝났다고 하면 `hwt hold --release <wt> --person-said-done "<사용자의 말>"` 후 `hwt rm -D --kill-agents <wt>`. turn 을 읽을 수 없으면(hc 없음, Herdr 꺼짐) 지금처럼 정리한다
+- **hwt 가 이것을 막는다**: `[정리 보류]` hold 를 `hold --release`·`rm --release-hold` 하면 그 터미널을 다시 읽어, hold 뒤로 내 `hwt send` 말고 턴이 더 끝났거나, 지금 working 이거나, 읽을 수 없으면(hc 응답 없음, 세션 재시작, 0.4.18 전 hold 인데 세션이 살아 있음) 거부한다. 그러면 사용자에게 묻고, 그 답만 `--person-said-done` 으로 넘긴다(장부에 남는다). 작업 세션의 "완료", 내 짐작, 사용자가 하지 않은 말은 넣지 않는다. 세션이 이미 살아 있지 않으면 그 말 없이 풀린다
 
 **메인 재시작**: resume(같은 세션 ID)했거나 같은 터미널이면 내 기록은 그대로 내 것이다. `hwt claim` → `hwt status --prs` → 메모는 그대로 따르고, `merging`/`verifying` 에 멈춘 내 항목을 확인하고, 안 읽은 메시지를 처리하고 ack 한다. 장부에 `active` 인데 터미널이 없는 내 세션 → `hwt new <branch> --resume-from <session>`(원래 터미널이 살아 있으면 `--fork`). 다른 곳에서 새로 시작한 세션 → `status.mains` 에서 사라진 메인(`live: false`)을 찾고, 사용자가 이어 가길 원하는 워크트리를 `hwt adopt` 한다.
 
@@ -163,7 +165,7 @@ hwt new docs --task "…" [--dir sub] # 일반 폴더: 체크아웃 없이 이 �
 ## hwt rm
 
 ```sh
-hwt rm feat/x [-D] [--kill-agents] [--release-hold] [--task done|drop]
+hwt rm feat/x [-D] [--kill-agents] [--release-hold [--person-said-done "<사용자의 말>"]] [--task done|drop]
 hwt rm docs --kill-agents          # 일반 폴더: 그 자식의 스페이스와 터미널만 닫는다. 파일은 남는다
 ```
 - 체크아웃 안에 에이전트 터미널이 살아 있으면 거부한다: `hwt peek <id>` 로 일하고 있지 않은지 확인한 뒤 `--kill-agents`

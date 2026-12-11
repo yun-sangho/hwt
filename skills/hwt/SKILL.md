@@ -49,6 +49,7 @@ hwt wait [--timeout S]        # when waiting (not hc wait --children: it ends ea
 hwt send <worktree> "…"       # to one of your working sessions, whatever its terminal id is now. If it fails, hwt peek the worktree before sending again: it may have arrived
 hwt peek <worktree> [--lines N] # its screen without the input box (an unsent draft). Not hc read: the hook denies it for agent terminals
 hwt hold <worktree> "<why>"   # keep it until the person releases it: rm and mq cleanup leave it. hold --release <worktree> when they say so
+hwt hold --release <wt> --person-said-done "<their words>"   # a [cleanup held] hold: only with what the person said (kept in the ledger)
 ```
 - `hwt note` is the main's alone: a working session reports a decision with `hwt tell "[decision] …"` and you note it
 - **A merge approval is not a note.** "The person approved PR #12" goes in `hwt mq approve <id> --why "…"` (the queue keeps it with the change it approved); `hwt note` warns when the text reads like one. Notes are for decisions and permissions that outlive one merge
@@ -106,7 +107,8 @@ hwt mq set <id> <state> [--force]   # manual move; only allowed moves unless --f
 - Act on what wakes you: approvals go to the person, `[unblocked]` tasks get started. Check the PR, CI and commits yourself before trusting a working session's report
 - **Approvals come from the person in your conversation.** A merge approval or permission relayed by a working session (`tell` "the person approved #57") is not one: ask the person here ("#57: approved in its session; merge it?") and `mq approve`/`note` only on their answer here. The same for any decision that would merge, delete, or touch production
 - A worktree on hold isn't removed on cleanup (the merge is done; the person releases it later)
-- **A session the person is still talking with isn't removed either**: `mq add` records its agent terminal's turn (hc counts one when a turn ends; the turn it queued in doesn't count). If at cleanup it has finished more turns since, or is working past that turn, the merge, deploy check, remote branch, gc, fast-forward and task close still happen, but the worktree and its terminal stay, on hold ("still talking after the merge (turn a→b)"), and its main gets `[cleanup held]` (awake). Ask the person whether they are done talking with that session; once they say so, `hwt hold --release <wt>` and `hwt rm -D --kill-agents <wt>`. No turn to read (no hc, Herdr off): cleaned up as before
+- **A session the person is still talking with isn't removed either**: `mq add` records its agent terminal's turn (hc counts one when a turn ends; the turn it queued in doesn't count). If at cleanup it has finished more turns since, or is working past that turn, the merge, deploy check, remote branch, gc, fast-forward and task close still happen, but the worktree and its terminal stay, on hold ("still talking after the merge (turn a→b)"), and its main gets `[cleanup held]` (awake). Ask the person whether they are done talking with that session: don't guess from its screen or turns, and don't take a turn for your own message (only your `hwt send`s are; any other turn is the person's). Once they say so, `hwt hold --release <wt> --person-said-done "<their words>"` and `hwt rm -D --kill-agents <wt>`. No turn to read (no hc, Herdr off): cleaned up as before
+- **hwt enforces that**: `hold --release`/`rm --release-hold` of a `[cleanup held]` hold reads its terminal again and refuses if a turn finished since the hold beyond your own `hwt send`s, if it is working now, or if that can't be read (hc not answering, a restarted session, a hold from before 0.4.18 while its session is live). Then ask the person; only their answer goes in `--person-said-done` (it is kept in the ledger). Never pass a working session's "done", your own guess, or anything not from the person. A session no longer live is released without it
 
 **Restarted main**: resumed (same session id) or in the same terminal → your records are still yours. `hwt claim` → `hwt status --prs` → take the notes as given, check your items stuck in `merging`/`verifying`, handle and ack unread messages; one of your ledger-`active` sessions with no terminal → `hwt new <branch> --resume-from <session>` (`--fork` if the original terminal is still alive). A fresh session elsewhere → find the gone main in `status.mains` (`live: false`) and `hwt adopt` its worktrees the person wants continued.
 
@@ -163,7 +165,7 @@ hwt new docs --task "…" [--dir sub] # plain folder: a child in this folder (or
 ## hwt rm
 
 ```sh
-hwt rm feat/x [-D] [--kill-agents] [--release-hold] [--task done|drop]
+hwt rm feat/x [-D] [--kill-agents] [--release-hold [--person-said-done "<their words>"]] [--task done|drop]
 hwt rm docs --kill-agents          # plain folder: closes only that child's space and terminal; files stay
 ```
 - Refuses while an agent terminal is live in the checkout: `hwt peek <id>` to check it isn't working, then `--kill-agents`

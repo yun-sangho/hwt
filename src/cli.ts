@@ -16,8 +16,8 @@ Worktrees
                    [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
                    [--no-hooks] [--over-limit]
                    (plain folder, no git: the child opens in the folder or --dir, no checkout)
-  hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
-  hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
+  hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
+  hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
   hwt peek <worktree|terminal> [--lines N] [--json]
