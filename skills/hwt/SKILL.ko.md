@@ -50,7 +50,7 @@ hwt inbox --log               # 기록: 결정 없이 일어난 일(머지 요�
 hwt wait [--timeout S]        # 기다릴 때(hc wait --children 은 지난 메시지로 일찍 끝나서 쓰지 않는다)
 hwt send <worktree> "…"       # 내 작업 세션에게. 지금 터미널 ID 가 뭐든 찾아서 보낸다. 실패하면 다시 보내기 전에 hwt peek 으로 도착했는지 본다
 hwt peek <worktree> [--tools] [--thinking] [--turns N] # 그 세션의 대화(기본은 메시지와 답만). --screen [--lines N]: 입력창(보내지 않은 초안)을 뺀 화면. hc read 는 쓰지 않는다(훅이 에이전트 터미널 읽기를 막는다)
-hwt hold <worktree> "<이유>"  # 사용자가 풀 때까지 남긴다: rm·mq 정리가 지우지 않는다. 사용자가 말하면 hold --release <worktree>
+hwt hold <worktree> "<이유>" --until merged|reviewed|<날짜>|<n>d  # 사용자가 풀 때까지 남긴다: rm·mq 정리가 지우지 않는다. 사용자가 말하면 hold --release <worktree>
 hwt hold --release <wt> --person-said-done "<사용자의 말>"   # [정리 보류] hold: 사용자의 말이 있어야 풀린다(장부에 남는다)
 ```
 - `hwt note` 는 메인만 쓴다: 작업 세션은 `hwt tell "[결정 공유] …"` 로 알리고 메인이 `hwt note --from <그 워크트리> "…"` 한다. 출처가 작업 세션인 결정이 머지·삭제·운영으로 이어지면 여기서 사용자에게 다시 묻는다
@@ -73,7 +73,8 @@ hwt task done|drop <id> [--why "…"]
 - 판단에 코드 읽기가 필요하면 메인에서 읽지 말고 읽기 전용 조사 세션을 띄운다
 - 레포의 `maxActive`(동시에 열 워크트리 수)를 넘으면 `hwt new` 가 거부한다: `decide <id> later --why "maxActive"` 로 두고 하나가 머지되면 시작한다. 사용자가 "바로 시작해줘"처럼 지금 시작하라고 했으면 대기시키지 말고 `--over-limit` 로 띄운다
 - dev 서버·테스트를 돌리지 않는 일(조사, 문서, 마케팅, 기획): `hwt new … --light`. `"maxActive": { "code": N, "light": M }` 이면 `code` 가 아니라 `light` 자리를 쓴다. 사용자가 어떤 일을 작업 세션 수에서 빼라고 하면 이미 열린 것은 `hwt light <워크트리>`(되돌리기 `--off`), 그리고 `note --keep` 으로 남긴다
-- 사용자가 직접 봐야 끝나는 일(가이드, 조사, 디자인, 검토할 문서): `hwt new … --hold "<사용자가 확인할 것>"`. 작업 세션의 "완료"·"정리해도 됩니다"는 사용자의 말이 아니다: 사용자가 말하기 전에는 그 워크트리를 `rm` 하지 않고, 말하면 `hold --release`. 그 작업 세션은 사용자와 화면에서 다듬다가 사용자가 됐다고 할 때 `mq add` 한다
+- **hold 는 풀리는 조건을 함께 적는다**(`--until`): `merged`(PR 머지), `reviewed`(작업 세션이 나에게 보고했고 내가 ack 함: 사용자가 결과를 봤다), 또는 날짜. 날짜가 없는 hold 도 7일이 지나면 다시 나온다. 조건이 지나면 `ledger_drift` 에 `hold_over` 로 나온다: 사용자에게 지워도 되는지 한 줄로 묻고(`hwt rm --release-hold -D --kill-agents <wt>`), 더 둔다고 하면 새 `--until` 로 다시 hold 한다. 사용자가 "그 세션은 왜 남아 있어?"를 묻게 두지 않는다
+- 사용자가 직접 봐야 끝나는 일(가이드, 조사, 디자인, 검토할 문서): `hwt new … --hold "<사용자가 확인할 것>" --until reviewed`. 작업 세션의 "완료"·"정리해도 됩니다"는 사용자의 말이 아니다: 사용자가 말하기 전에는 그 워크트리를 `rm` 하지 않고, 말하면 `hold --release`. 그 작업 세션은 사용자와 화면에서 다듬다가 사용자가 됐다고 할 때 `mq add` 한다
 - **`[완료]`**(작업 세션이 PR 없이 일을 마쳤다, `hwt done`): 그 워크트리는 다른 계기로는 정리되지 않는다. 메시지에 실린 남은 것(커밋 안 된 파일, push 안 된 커밋, 베이스에 없는 커밋: `-f`/`-D` 가 버린다)을 말하며 사용자에게 지워도 되는지 묻고, 그러라고 하면 메시지의 `hwt rm` 을 그대로 한다(태스크가 있으면 `--task done`). 작업 세션의 "끝났다"는 사용자의 말이 아니다. hold 중인 워크트리는 hold 규칙을 따른다: 사용자가 그 세션과 끝났다고 말할 때만 `hwt rm --release-hold --person-said-done "…"`. 보고한 워크트리는 `hwt status` 의 `ledger.done` 에 표시된다
 
 **지시(`--task`)**: 범위, 완료 기준, 확인 명령, 그리고 "push 하고 PR 을 열자마자 `hwt mq add --pr <n>`(CI 를 기다리지 않는다) 하고 턴을 끝내기". 보고 방법(`hwt tell`, 결정이 필요할 때만)은 hwt 가 덧붙인다.

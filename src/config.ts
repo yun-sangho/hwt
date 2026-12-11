@@ -102,6 +102,13 @@ export interface RepoConfig {
   /** Language of the instructions hwt gives agents and of its message tags. */
   lang?: Lang;
   notes?: NotesConfig;
+  holds?: HoldsConfig;
+}
+
+/** When a hold comes up again for the person (see hold.ts). */
+export interface HoldsConfig {
+  /** A hold with no date (no --until, or merged/reviewed not yet met) is listed as hold_over after this many days. 0: never. Default 7. */
+  askAfterDays?: number;
 }
 
 /** What hwt status shows of the notes. Notes are never deleted for this: hidden ones are counted. */

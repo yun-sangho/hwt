@@ -81,6 +81,7 @@ hwt init --main-session     # …and the main-session workflow
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
 | `notes` | `hideAfterDays` (14; 0 = never): notes older than this leave `hwt status` (counted in `notes_hidden`), except `--keep` ones and ones holding a live branch's merge. |
+| `holds` | `askAfterDays` (7; 0 = never): a hold with no date (no `--until`, or `merged`/`reviewed` not met yet) shows up as `hold_over` in `ledger_drift` after this many days. |
 
 User defaults go in `~/.config/hwt/config.json` (`root`, `agent`, `lang`). Checkouts go where Herdr's own
 *New worktree* puts them (`worktrees.directory` in Herdr's settings, default `~/.herdr/worktrees`), or
@@ -102,10 +103,10 @@ Worktrees
 
 ```
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                 [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
+                 [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--dir D] [--no-space]
                  [--no-hooks] [--light] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
-hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
+hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt light <worktree|branch> [--off [--over-limit]]
 hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
@@ -198,6 +199,15 @@ restarted session, no turn, or a hold written before 0.4.18 (only its reason) wh
 `--person-said-done "<their words>"` releases it anyway and is kept in the ledger (`hold_released`, with every
 release); a session no longer live is released without it. A new `hwt hold` reason on such a hold keeps it one.
 
+A hold says when it ends: `hwt hold <wt> "<why>" --until merged|reviewed|<date>` (also `hwt new --hold … --until`).
+`merged`: its branch merged (in the queue, or outside it as `hwt sync` found). `reviewed`: its session reported to
+the main after the hold (`hwt tell`) and the main acked every such report. A date (`YYYY-MM-DD`, or `3d` from now):
+that day came. A hold with no date is also over after `holds.askAfterDays` (7) from when it was set, so none is
+forgotten. hwt never releases a hold by itself: an over one is `hold_over` in `ledger_drift` (status and the
+briefing), and its fix is to ask the person in one line whether it can go (`rm --release-hold`), or hold it
+again with a new `--until`. A still-talking hold ends when the person says so: it takes only a date, and its fix
+asks for their words (`--person-said-done`).
+
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeQueue.dirtyGrace` seconds (300) from the first pass
 that saw it, and goes back only if it is still so. It never merges that way.
@@ -278,7 +288,8 @@ for something the person said to the main.
 The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
 no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge
 on the way (merged by hand, or given up). `worktree_gone`: an active worktree whose folder was deleted.
-`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub. `hwt sync` asks GitHub about every running
+`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub (a held worktree is `hold_over`'s instead).
+`hold_over`: a hold whose `--until` is met, or held past `holds.askAfterDays`. `hwt sync` asks GitHub about every running
 task and open worktree the queue isn't handling: a PR merged outside the queue closes its task (`done`); a closed
 PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
 or drops a task. The mq daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it

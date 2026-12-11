@@ -15,12 +15,12 @@ const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
 
 Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                   [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
+                   [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--dir D] [--no-space]
                    [--no-hooks] [--light] [--over-limit]
                    (--light: no dev server or tests, e.g. research/docs; counts against maxActive.light)
                    (plain folder, no git: the child opens in the folder or --dir, no checkout)
   hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
-  hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
+  hwt hold <worktree|branch> REASON [--until merged|reviewed|DATE|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
   hwt light <worktree|branch> [--off [--over-limit]]   count it as light work (or not) for maxActive
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT

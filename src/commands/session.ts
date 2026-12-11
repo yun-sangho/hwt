@@ -12,6 +12,7 @@ import type { PrStates } from "../session.ts";
 import { parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
 import { ledgerDrift, syncGitHub } from "../drift.ts";
+import { heldSince } from "../hold.ts";
 import { langFor } from "../config.ts";
 import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp } from "../util.ts";
@@ -344,7 +345,7 @@ export function cmdStatus(args: string[]): void {
   const cut = (t: string | undefined) => (full || !t || t.length <= 200 ? t : `${t.slice(0, 200)}… (hwt status --full)`);
   const unacked = myMessages(main, unackedInbox(main), l);
   markShown(main, unacked.map((m) => m.id));
-  const drift = ledgerDrift(l, me, { git });
+  const drift = ledgerDrift(l, me, { git, main });
   printJson(
     {
       me: me || null,
@@ -389,7 +390,7 @@ export function cmdStatus(args: string[]): void {
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r) } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
               : null,
             // A folder child shares its folder: only its own terminal is its.
             terminals: live
@@ -511,5 +512,5 @@ export function cmdSync(args: string[]): void {
   if (!isGit(main)) die("hwt sync compares a git repo with GitHub");
   const r = syncGitHub(main, { force: true });
   const l = readLedger(main);
-  printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { git: true }) }, true);
+  printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { git: true, main }) }, true);
 }
