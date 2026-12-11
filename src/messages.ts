@@ -26,6 +26,8 @@ export interface Messages {
   };
   /** To the working session once its PR is deployed: what to check, and how to answer. */
   postDeployCheck(id: string, verify: string[], post: string[]): string;
+  /** [merged] after a release that deferred checks: what now waits as the main's tasks. */
+  deferredChecks(deferred: { check: string; task: string }[]): string;
   /** The criteria the main set at hwt new, appended to the task. */
   verifyInTask(verify: string[]): string;
   /** After the runner merged the base into a PR branch: what the working session does. */
@@ -72,7 +74,10 @@ const en: Messages = {
     `deployed. Check production now, read-only and with test accounts only:\n` +
     [...verify.map((v) => `- (main's criterion) ${v}`), ...post.map((v) => `- (implementation risk) ${v}`)].join("\n") +
     `\nAll fine: hwt mq release ${id} --result "what you saw, per item" (the queue then cleans up this worktree). ` +
+    `An item that can't be seen yet (a nightly job, the next app release): don't wait for it, add --defer "<what to check, and when>" per item; it goes to the main as a task and the worktree is still cleaned up. ` +
     `Something wrong: hwt mq problem ${id} "what and how" (the worktree stays, the main hears it and decides with the person whether to revert; fixes go in a new PR from here)`,
+  deferredChecks: (d) =>
+    `Deferred post-deploy checks, now your tasks (check each once it can be seen, then hwt task done <id>):\n${d.map((x) => `- ${x.task}: ${x.check}`).join("\n")}`,
   verifyInTask: (verify) =>
     `After the deploy, these must hold in production (you check them when the queue sends [post-deploy check]):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(FYI, nothing to do and no ack: hwt inbox --log ${id})`,
@@ -152,7 +157,10 @@ const ko: Messages = {
     `배포됐다. 지금 운영에서 아래를 점검한다(읽기 전용, 테스트 계정만):\n` +
     [...verify.map((v) => `- (메인 기준) ${v}`), ...post.map((v) => `- (구현 위험) ${v}`)].join("\n") +
     `\n이상 없으면: hwt mq release ${id} --result "항목별로 본 것" (그 뒤 큐가 이 워크트리를 정리한다). ` +
+    `지금 확인할 수 없는 항목(밤 작업, 다음 앱 릴리스 뒤 등)은 기다리지 말고 항목마다 --defer "<무엇을, 언제 볼지>" 를 붙인다: 메인의 태스크로 넘어가고 워크트리는 그대로 정리된다. ` +
     `이상 있으면: hwt mq problem ${id} "무엇이 어떻게" (워크트리는 남고 메인에 알려진다. revert 는 메인이 사용자와 정하고, 고침은 여기서 새 PR)`,
+  deferredChecks: (d) =>
+    `미룬 배포 뒤 점검, 태스크로 넘어왔다(볼 수 있게 되면 점검하고 hwt task done <id>):\n${d.map((x) => `- ${x.task}: ${x.check}`).join("\n")}`,
   verifyInTask: (verify) =>
     `배포 뒤 운영에서 성립해야 할 것(큐가 [배포 점검] 을 보내면 점검한다):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(알림: 할 일 없음, ack 불필요 · hwt inbox --log ${id})`,

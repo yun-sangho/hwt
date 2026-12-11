@@ -1169,6 +1169,37 @@ describe("merge queue runner", () => {
       expect(existsSync(a.wt)).toBe(false);
     });
 
+    test("release --defer: what can't be seen yet goes to the main as tasks, and the worktree is still cleaned up", () => {
+      config({ mainSession: true });
+      sh(["git", "push", "-q", "origin", "main"]);
+      const a = checked("feat/a", 1, ["page loads", "nightly record at 23:59"], ["works in the next app build"]);
+      run();
+      expect(item("feat/a")).toMatchObject({ state: "checking" });
+      // problem takes no --defer
+      expect(hwt(["mq", "problem", "x", "--defer", "y"], { cwd: a.wt }).code).toBe(1);
+      const r = json(hwt(["mq", "release", "--result", "page loads", "--defer", "nightly record at 23:59", "--defer", "works in the next app build"], { cwd: a.wt }));
+      expect(r.released).toBe(item("feat/a").id);
+      expect(r.deferred.map((d: { check: string }) => d.check)).toEqual(["nightly record at 23:59", "works in the next app build"]);
+      const tasks = ledger().tasks.filter((t: { id: string }) => r.deferred.some((d: { task: string }) => d.task === t.id));
+      expect(tasks).toHaveLength(2);
+      const owner = ledger().worktrees["feat/a"].owner;
+      expect(owner).toBeTruthy();
+      for (const t of tasks) expect(t).toMatchObject({ state: "queued", owner, branch: null });
+      expect(tasks[0].title).toContain("nightly record at 23:59");
+      expect(tasks[0].title).toContain("PR #1");
+      // Another runner (the daemon, say): the owning main hears [merged] with the deferred checks.
+      const report = json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } }));
+      expect(report.deferred_tasks.map((d: { id: string }) => d.id)).toEqual(r.deferred.map((d: { task: string }) => d.task));
+      expect(item("feat/a")).toMatchObject({ state: "done", check_result: "page loads" });
+      expect(item("feat/a").deferred).toHaveLength(2);
+      expect(existsSync(a.wt)).toBe(false);
+      // Cleanup closes the branch's own task, not the deferred ones.
+      expect(ledger().tasks.filter((t: { id: string; state: string }) => r.deferred.some((d: { task: string }) => d.task === t.id) && t.state === "queued")).toHaveLength(2);
+      const merged = inboxTexts().find((t) => t.startsWith("[merged]") && t.includes("feat/a"));
+      expect(merged).toContain(`${r.deferred[0].task}: nightly record at 23:59`);
+      expect(merged).toContain(`${r.deferred[1].task}: works in the next app build`);
+    });
+
     test("a problem fails it, keeps the worktree and wakes the main; an overdue check tells the main once", () => {
       config({ mainSession: true, mergeQueue: { checkTimeout: 0 } });
       sh(["git", "push", "-q", "origin", "main"]);

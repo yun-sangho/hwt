@@ -159,6 +159,11 @@ request as it is (`already_in_line: true`; only the note and `--post-deploy`, if
 after a return or failure makes a new request that keeps the place in line, as before.
 `--pr N` must be the PR of the worktree's own branch: `mq add` refuses another branch's PR (it would queue the wrong branch).
 
+A post-deploy check that can't be seen yet (a nightly job, the next app store release) doesn't keep the worktree
+waiting: `hwt mq release --result "…" --defer "<what to check, and when>"` (repeatable) turns each deferred item
+into a task of the owning main (`queued`, titled `post-deploy check (<branch> PR #n): …`), and the worktree is
+cleaned up as usual. The main's `[merged]` lists the deferred tasks; it closes each with `hwt task done` once checked.
+
 Cleanup after a merge leaves a working session the person is still talking with. `mq add` (and `mq release`)
 records the agent terminal's hc turn, counting the turn it runs in as its own (hc counts a turn when it ends).
 If at cleanup that terminal has finished more turns, or is working past that turn, the worktree and its

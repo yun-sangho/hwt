@@ -157,6 +157,8 @@ export interface Merge {
   checking_since?: string;
   released?: string;
   check_result?: string;
+  /** Checks the working session couldn't make yet (hwt mq release --defer): each went to the owning main as a task. */
+  deferred?: { check: string; task: string }[];
   check_overdue?: string;
   history?: MergeEvent[];
   approved?: string;

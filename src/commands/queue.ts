@@ -5,7 +5,7 @@ import { langFor } from "../config.ts";
 import { currentBranch, samePath, toplevel, touchedPaths } from "../git.ts";
 import { childKey, isGit, projectRoot, requireGit } from "../project.ts";
 import * as herdr from "../herdr.ts";
-import { readLedger, updateLedger, type MergeState } from "../ledger.ts";
+import { readLedger, updateLedger, type Ledger, type MergeState } from "../ledger.ts";
 import { messages } from "../messages.ts";
 import { basename, die, printJson, shortId, stamp } from "../util.ts";
 import { tell } from "./session.ts";
@@ -135,6 +135,22 @@ const MQ_USAGE = `hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        mq release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
+/** A post-deploy check deferred at release: a task of the item's owning main, so it outlives the worktree. */
+function deferTask(l: Ledger, m: Merge, check: string): string {
+  let id = shortId("T");
+  for (let i = 0; i < 200 && (l.tasks ?? []).some((t) => t.id === id); i++) id = shortId("T");
+  const pr = m.pr ? ` PR #${m.pr}` : "";
+  (l.tasks ??= []).push({
+    id, title: `post-deploy check (${m.branch}${pr}): ${check}`,
+    detail: `Deferred at hwt mq release ${m.id} (${m.branch}${pr}, merged and deployed): it couldn't be checked yet. ` +
+      `Check it in production once it can be (read-only, test accounts), then hwt task done ${id} --why "…"; ` +
+      `if it fails, a fix is new work (hwt task add).`,
+    touches: [], from: l.worktrees[m.branch] ? basename(l.worktrees[m.branch]!.path) : m.branch,
+    owner: ownerOf(l, m.branch), added: stamp(), state: "queued", decision: null, why: null, branch: null,
+  });
+  return id;
+}
+
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
   let found: Merge | undefined;
   updateLedger(main, (l) => {
@@ -382,8 +398,8 @@ export function cmdMq(args: string[]): void {
     case "release":
     case "problem": {
       // The working session's answer to [post-deploy check]. The id defaults to this branch's item in checking.
-      const usage = sub === "release" ? "hwt mq release [id] [--result TEXT]" : "hwt mq problem [id] TEXT";
-      const a = parse(rest, { opts: ["result"] }, usage);
+      const usage = sub === "release" ? "hwt mq release [id] [--result TEXT] [--defer CHECK]..." : "hwt mq problem [id] TEXT";
+      const a = parse(rest, { opts: sub === "release" ? ["result", "defer"] : [] }, usage);
       const main = projectRoot();
       const l = readLedger(main);
       let id = a.pos[0] && /^M\d/.test(a.pos[0]) && l.merges?.some((m) => m.id === a.pos[0]) ? a.pos.shift()! : undefined;
@@ -394,14 +410,22 @@ export function cmdMq(args: string[]): void {
       const by = herdr.myTerminal() || selfId(l) || "user";
       // The [post-deploy check] made a turn of its own: the talk is measured from this one on.
       const talk = sub === "release" ? herdr.talkMark(l.merges?.find((m) => m.id === id)?.path ?? toplevel() ?? "") : null;
-      const item = withItem(main, id, (m) => {
+      // Checks that can't be seen now (a nightly job, the next app store release): they go to the owning main as
+      // tasks, and the worktree is cleaned up instead of waiting for them.
+      const defer = (a.opt.defer ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+      let deferred: { check: string; task: string }[] = [];
+      updateLedger(main, (l2) => {
+        const m = (l2.merges ?? []).find((y) => y.id === id) ?? die(`no merge request ${id}`);
         if (m.state !== "checking") die(`${id} is ${m.state}, not checking`);
-        if (sub === "release") Object.assign(m, { released: stamp(), check_result: text, ...(talk ? { talk } : {}) });
-        else {
+        if (sub === "release") {
+          deferred = defer.map((check) => ({ check, task: deferTask(l2, m, check) }));
+          Object.assign(m, { released: stamp(), check_result: text, ...(deferred.length ? { deferred } : {}), ...(talk ? { talk } : {}) });
+        } else {
           m.check_result = text;
           move(m, "failed", by, `post-deploy check: ${text}`);
         }
       });
+      const item = readLedger(main).merges?.find((m) => m.id === id) ?? die(`no merge request ${id}`);
       if (sub === "problem") {
         const owner = ownerOf(readLedger(main), item.branch);
         const msg = `${messages(langFor(main)).tags.postDeployProblem} ${id} ${item.branch}${item.pr ? ` PR #${item.pr}` : ""}: ${text} ` +
@@ -409,7 +433,10 @@ export function cmdMq(args: string[]): void {
         if (owner) notifyMain(main, owner, { branch: item.branch, path: item.path, text: msg, wake: true });
         return printJson({ problem: id, branch: item.branch, state: "failed", next: "the main decides about a revert; fix it here in a new PR (push, PR, mq add), then end your turn" });
       }
-      return printJson({ released: id, branch: item.branch, next: "end your turn: the queue cleans up this worktree and tells the main [merged]" });
+      return printJson({
+        released: id, branch: item.branch, ...(deferred.length ? { deferred } : {}),
+        next: `end your turn: the queue cleans up this worktree and tells the main [merged]${deferred.length ? " with the deferred checks (now its tasks)" : ""}`,
+      });
     }
     case "edit": {
       // The main changes what is checked after the deploy (say while approving): the lists are replaced.
