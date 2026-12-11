@@ -3,6 +3,7 @@
 // HWT_LANG / the user config) switches to Korean.
 import { realpathSync } from "node:fs";
 import type { Lang } from "./config.ts";
+import type { AfterMerge } from "./aftermerge.ts";
 
 /** A working session's end without a PR (hwt done): what is still only in its worktree, and what keeps it. */
 export interface DoneState {
@@ -55,6 +56,7 @@ export interface Messages {
     checkOverdue: string;
     cleanupHeld: string;
     done: string;
+    afterMerge: string;
   };
   /** After a [done] tell: what is still only in the worktree, and asking the person whether it can go. */
   doneReport(s: DoneState): string;
@@ -72,6 +74,8 @@ export interface Messages {
   stillTalking(how: string): string;
   /** To the owning main: the worktree stayed for that talk; ask the person, then remove it. */
   cleanupHeld(wt: string, why: string): string;
+  /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
+  afterMergeWorker(pr: number | null, branch: string, a: AfterMerge, base: string): string;
   /** After a return: how to get back in line. */
   requeue: string;
   /** Appended to a log entry put in front of a main: it only keeps the main's picture current. */
@@ -106,6 +110,7 @@ const en: Messages = {
     checkOverdue: "[check overdue]",
     cleanupHeld: "[cleanup held]",
     done: "[done]",
+    afterMerge: "[after merge]",
   },
   doneReport: (s) => {
     const left = s.folder
@@ -137,6 +142,13 @@ const en: Messages = {
   fyi: (id) => `(FYI, nothing to do and no ack: hwt inbox --log ${id})`,
   baseUpdated: "its turn came and the merge queue merged the base into the PR branch; git pull before committing more. CI runs again, nothing else to do",
   requeue: "Fix it, push, then hwt mq add --pr <n> again (you keep your place in line)",
+  afterMergeWorker: (pr, branch, a, base) => {
+    const h = a.merged_head.slice(0, 7);
+    const what = [a.commits ? `${a.commits} commit(s) after it${a.pushed ? " (pushed to origin)" : ""}` : "", a.dirty ? "the uncommitted changes in this worktree" : ""].filter(Boolean).join(" and ");
+    return `${pr ? `PR #${pr}` : branch} was merged at ${h}; ${what} are NOT in it and won't reach ${base} by themselves. Don't say they are in ${pr ? `PR #${pr}` : "the merge"}. ` +
+      `Put them in a new PR from here: git switch -c <new branch> (uncommitted changes come along; commit them), git rebase --onto origin/${base} ${h}, ` +
+      `git push -u origin <new branch>, gh pr create, then hwt mq add --pr <n>. If the person says to drop them instead, ask them and tell the main with hwt tell.`;
+  },
   workerInstructions: (self) =>
     `[hwt] Don't report progress, status or completion to the main session: every tell is a turn in its conversation. ` +
     `Tell it only what it has to decide, with \`${self} tell "..."\` (never hc send): ` +
@@ -150,6 +162,7 @@ const en: Messages = {
     `If the work ends without a PR (an investigation, an ops task, getting something ready), run \`${self} done "what came of it"\` and end your turn: it tells the main what is still only in this worktree, and the main asks the person whether to remove it. ` +
     `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and mq add again, without telling the main; ` +
     `while the PR is in line, a change is just commit and push: the queue reads the PR's latest commits (no mq add again, no mq drop). ` +
+    `But a commit is in the PR only if it was pushed before the merge: after pushing, look once (gh pr view <n>, not a loop) that the PR was still open before saying it is in; merged already, it isn't: say so and put it in a new PR ([after merge] tells you how). ` +
     `If the person is still polishing it with you on this screen (a held task, or they keep asking for changes), mq add when they say it is done. ` +
     `When its turn comes the queue may merge the base into your PR branch without a message (a [base updated] record in ${self} inbox --log): after mq add, git pull before committing more. ` +
     `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
@@ -208,6 +221,7 @@ const ko: Messages = {
     checkOverdue: "[점검 미완료]",
     cleanupHeld: "[정리 보류]",
     done: "[완료]",
+    afterMerge: "[머지 뒤 변경]",
   },
   doneReport: (s) => {
     const left = s.folder
@@ -239,6 +253,13 @@ const ko: Messages = {
   fyi: (id) => `(알림: 할 일 없음, ack 불필요 · hwt inbox --log ${id})`,
   baseUpdated: "차례가 와서 머지 큐가 베이스 브랜치를 PR 브랜치에 반영했다. 더 커밋하기 전에 git pull 한다. CI 는 다시 돌고, 따로 할 일은 없다",
   requeue: "고쳐서 push 한 뒤 hwt mq add --pr <n> 을 다시 한다(줄 순서는 유지된다)",
+  afterMergeWorker: (pr, branch, a, base) => {
+    const h = a.merged_head.slice(0, 7);
+    const what = [a.commits ? `그 뒤 커밋 ${a.commits}개${a.pushed ? "(origin 에 push 됨)" : ""}` : "", a.dirty ? "이 워크트리의 커밋 안 된 변경" : ""].filter(Boolean).join(", ");
+    return `${pr ? `PR #${pr}` : branch} 는 ${h} 에서 머지됐다. 그 뒤의 것은 거기에 들어 있지 않고 저절로 ${base} 에 가지 않는다: ${what}. ${pr ? `PR #${pr}` : "머지"}에 들어 있다고 말하지 않는다. ` +
+      `여기서 새 PR 로 올린다: git switch -c <새 브랜치>(커밋 안 된 변경도 따라온다. 커밋한다), git rebase --onto origin/${base} ${h}, ` +
+      `git push -u origin <새 브랜치>, gh pr create, 그다음 hwt mq add --pr <n>. 사용자가 버리자고 하면 사용자에게 확인하고 hwt tell 로 메인에 알린다.`;
+  },
   workerInstructions: (self) =>
     `[hwt] 메인 세션에 진행 상황·완료를 보고하지 않는다(tell 하나하나가 메인 대화의 한 턴이 된다). ` +
     `메인이 판단할 것만 \`${self} tell "..."\` 로 보낸다(hc send 금지): [워크트리 요청]·[작업 제안](\`${self} task add\`)·다른 작업에 영향을 주는 일. ` +
@@ -251,6 +272,7 @@ const ko: Messages = {
     `PR 없이 끝나는 일(조사, 운영 작업, 준비 작업)이면 끝났을 때 \`${self} done "결과 한 줄"\` 하고 턴을 끝낸다: 이 워크트리에만 남은 것을 메인에 알리고, 지울지는 메인이 사용자에게 묻는다. ` +
     `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 mq add 한다. ` +
     `줄에 있는 동안 고친 것은 commit·push 만 하면 된다(큐가 PR 의 최신 커밋을 읽는다. 다시 mq add·mq drop 하지 않는다). ` +
+    `단 커밋은 머지 전에 push 됐을 때만 PR 에 들어간다: push 한 뒤 PR 이 아직 열려 있었는지 한 번(gh pr view <n>, 반복 금지) 확인하고 나서 들어 있다고 말한다. 이미 머지됐으면 들어 있지 않다: 그렇게 말하고 새 PR 로 올린다([머지 뒤 변경] 이 방법을 알려 준다). ` +
     `사용자가 이 화면에서 계속 다듬는 중이면(hold 작업, 계속 수정 요청) 사용자가 됐다고 할 때 mq add 한다. 차례가 오면 큐가 메시지 없이 베이스를 PR 브랜치에 반영할 수 있다(${self} inbox --log 의 [베이스 반영] 기록). mq add 뒤에 더 커밋하려면 먼저 git pull 한다. ` +
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
   taskProposal: (id, title, touches) =>

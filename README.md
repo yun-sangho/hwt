@@ -278,6 +278,12 @@ task and open worktree the queue isn't handling: a PR merged outside the queue c
 PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
 or drops a task. The mq daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
 removes the worktree; without it, `rm` says the task is still running (the queue closes it after its own merge).
+`commits_after_merge` / `dirty_after_merge`: work on a merged branch that isn't in the merge, because a squash
+merge takes the PR's head at that moment. The queue records the head it merged; its cleanup, and `hwt sync`
+after it, compare the branch (local and origin's) and the worktree with it. Commits past it, or uncommitted
+changes, keep the worktree and that branch (no `hwt rm` failure, nothing deleted), the working session hears
+`[after merge]` with how to move them to a new PR (`git switch -c`, `git rebase --onto origin/<base> <head>`),
+and the main gets a record. It clears once that work is gone, or the same worktree queues a new PR.
 
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 

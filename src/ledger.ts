@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { isGit, stateDirFor } from "./project.ts";
 import { rememberRepo } from "./repos.ts";
 import { die, shQuote, sleepMs } from "./util.ts";
+import type { AfterMergeRecord } from "./aftermerge.ts";
 
 /** A main session. Its id is its agent session id, else its hc terminal (see mainId). */
 export interface MainRecord {
@@ -87,6 +88,10 @@ export interface WorktreeRecord {
   done?: { at: string; summary: string; inbox: string };
   /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */
   pr_merged?: number;
+  /** That PR's head when it merged (hwt sync), to tell later work on the branch from the merged one. */
+  merged_head?: string;
+  /** Work on the branch after that merge, not in it (hwt sync): ledger_drift until it is gone or in a new PR. */
+  after_merge?: AfterMergeRecord;
   state: "active" | "removed";
   removed?: string;
 }
@@ -156,6 +161,13 @@ export interface Merge {
   updates?: number;
   /** The merge commit, once merged. */
   sha?: string;
+  /** The PR's head that GitHub merged: commits on the branch past it are not in the merge. */
+  merged_head?: string;
+  /**
+   * Work on the branch after the merge (commits past merged_head, uncommitted changes in its worktree), seen at
+   * cleanup or by hwt sync: not in the merge. ledger_drift until it is gone or the worktree queues a new PR.
+   */
+  after_merge?: AfterMergeRecord;
   /** What must hold in production after the deploy: the main's criteria (hwt new --verify), only it changes them. */
   verify?: string[];
   /** Risks of this implementation to check after the deploy: the working session's (hwt mq add --post-deploy). */

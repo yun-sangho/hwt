@@ -702,6 +702,9 @@ describe("main-session workflow", () => {
     expect(task).toContain("don't wait for CI");
     expect(task).not.toContain("--json state");
     expect(task).toContain("[rebase request]");
+    // A commit after mq add: in the PR only if pushed before the merge.
+    expect(task).toContain("in the PR only if it was pushed before the merge");
+    expect(task).toContain("[after merge]");
   });
 
   test("--help prints usage and adds nothing", () => {
@@ -1762,6 +1765,95 @@ describe("merge queue runner", () => {
     expect(item("feat/native").state).toBe("returned");
     expect(existsSync(wt)).toBe(true);
     expect(originBranch("feat/native").code).toBe(0);
+  });
+
+  describe("work on a branch after its merge", () => {
+    /** A PR in a GitHub merge queue, merged there at its head; its session's agent terminal is tw. */
+    const mergedThere = (branch: string, n: number) => {
+      const wt = work(branch, n);
+      setFake((s) => {
+        s.prs![n]!.mergeQueue = "required";
+        s.terminals.push({ address: "tw", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
+      });
+      expect(run().merged).toEqual([]);
+      const head = completeNativeMerge(n, branch);
+      setFake((s) => void (s.prs![n]!.mergedHead = head));
+      return { wt, head };
+    };
+    const commit = (wt: string, file: string, push = true) => {
+      writeFileSync(join(wt, file), `${file}\n`);
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", file], wt);
+      if (push) sh(["git", "push", "-q", "origin", "HEAD"], wt);
+    };
+    const toTw = () => fake().sent.filter((x) => x.to === "tw" && x.text.startsWith("[after merge]"));
+    const drift = () => (json(hwt(["status"], t1)).ledger_drift ?? []).map((d: { kind: string; branch: string; commits?: number }) => [d.kind, d.branch, d.commits]);
+
+    test("a push after the merge: the branch and worktree stay, the session hears how to make a new PR, the main sees it; a new PR from there clears it", () => {
+      const { wt, head } = mergedThere("feat/late", 1);
+      commit(wt, "late");
+      expect(run().merged).toEqual(["feat/late"]);
+      const x = item("feat/late");
+      expect(x).toMatchObject({ state: "done", merged_head: head, after_merge: { merged_head: head, commits: 1, pushed: true, dirty: false } });
+      expect(x.why).toContain("not in the merge: 1 commit(s) after the merged head");
+      expect(x.why).not.toContain("hwt rm failed");
+      // Nothing is lost: the worktree, its branch and origin's branch stay.
+      expect(existsSync(wt)).toBe(true);
+      expect(originBranch("feat/late").code).toBe(0);
+      expect(toTw()).toHaveLength(1);
+      expect(toTw()[0]!.text).toContain(`git rebase --onto origin/main ${head.slice(0, 7)}`);
+      expect(toTw()[0]!.text).toContain("Don't say they are in PR #1");
+      expect(drift()).toEqual([["commits_after_merge", "feat/late", 1]]);
+      // Seen again: nothing new, nothing said again.
+      expect(json(hwt(["sync"], t1)).after_merge).toEqual([{ branch: "feat/late", pr: 1, commits: 1, pushed: true, dirty: false }]);
+      expect(toTw()).toHaveLength(1);
+      // The session puts it in a new PR from the same worktree: no longer drift.
+      sh(["git", "switch", "-qc", "feat/late-2"], wt);
+      sh(["git", "rebase", "-q", "--onto", "origin/main", head], wt);
+      sh(["git", "push", "-q", "-u", "origin", "feat/late-2"], wt);
+      pr(2, "feat/late-2");
+      expect(hwt(["mq", "add", "--pr", "2"], { cwd: wt }).code).toBe(0);
+      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
+      expect(item("feat/late").after_merge).toBeUndefined();
+      expect(drift()).toEqual([]);
+    });
+
+    test("uncommitted changes after the merge: kept without an rm failure; a later push to the deleted branch is found by sync", () => {
+      const { wt } = mergedThere("feat/edit", 1);
+      writeFileSync(join(wt, "more"), "more\n");
+      expect(run().merged).toEqual(["feat/edit"]);
+      const x = item("feat/edit");
+      expect(x.after_merge).toMatchObject({ commits: 0, dirty: true });
+      expect(x.why).toContain("uncommitted changes in the worktree");
+      expect(x.why).not.toContain("hwt rm failed");
+      expect(existsSync(wt)).toBe(true);
+      // Nothing was pushed after the merge: origin's branch goes as usual.
+      expect(originBranch("feat/edit").code).not.toBe(0);
+      expect(toTw()).toHaveLength(1);
+      expect(drift()).toEqual([["dirty_after_merge", "feat/edit", undefined]]);
+      // The session commits and pushes it to the same branch: origin has the branch again, with work not in PR #1.
+      commit(wt, "more");
+      const r = json(hwt(["sync"], t1));
+      expect(r.after_merge).toEqual([{ branch: "feat/edit", pr: 1, commits: 1, pushed: true, dirty: false }]);
+      expect(toTw()).toHaveLength(2);
+      const inbox = readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(inbox.filter((e) => e.to === "t1" && !e.wake && e.text.startsWith("[after merge] feat/edit PR #1: 1 commit(s) (pushed) after the merge not in it"))).toHaveLength(1);
+      expect(drift()).toEqual([["commits_after_merge", "feat/edit", 1]]);
+    });
+
+    test("a merge with nothing after it records the merged head and nothing else", () => {
+      const { wt, head } = mergedThere("feat/clean", 1);
+      expect(run().merged).toEqual(["feat/clean"]);
+      expect(item("feat/clean").merged_head).toBe(head);
+      expect(item("feat/clean").after_merge).toBeUndefined();
+      expect(existsSync(wt)).toBe(false);
+      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
+      expect(toTw()).toEqual([]);
+      // The branch name taken again by a new worktree: its commits are new work, not left over from PR #1.
+      const again = json(hwt(["new", "feat/clean", "--no-space"], t1)).path;
+      commit(again, "new-work");
+      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
+    });
   });
 
   test("rechecks legacy cleanup before removing a worktree or trusting deployment verification", () => {

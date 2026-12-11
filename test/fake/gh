@@ -13,6 +13,7 @@ const git = (...a: string[]) => {
 };
 const count = (range: string) => Number(git("rev-list", "--count", range).out) || 0;
 const arg = (key: string) => args.find((value) => value.startsWith(key + "="))?.slice(key.length + 1);
+const headOid = (pr: FakePr) => pr.mergedHead ?? git("rev-parse", pr.head).out;
 const queueCapacity = (pr: FakePr) => s.nativeQueues?.[pr.base] ?? (pr.mergeQueue ? 1 : null);
 const queueId = (pr: FakePr) => "MQ_" + pr.base;
 const squash = (pr: FakePr) => {
@@ -20,7 +21,8 @@ const squash = (pr: FakePr) => {
   if (!tree.ok) process.exit(1);
   const c = git("commit-tree", tree.out.split("\n")[0]!, "-p", pr.base, "-m", `squash ${pr.head}`).out;
   git("update-ref", `refs/heads/${pr.base}`, c);
-  Object.assign(pr, { state: "MERGED", sha: c });
+  // GitHub keeps a merged PR's head where it merged, whatever is pushed to its branch afterwards.
+  Object.assign(pr, { state: "MERGED", sha: c, mergedHead: git("rev-parse", pr.head).out });
 };
 
 const flag = (name: string) => {
@@ -75,6 +77,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
   save(s);
   out({
     state: pr.state,
+    headRefOid: headOid(pr),
     mergeCommit: pr.sha ? { oid: pr.sha } : null,
     mergeQueueEntry: pr.mergeQueue === "queued" ? { id: "MQE_" + id, mergeQueue: { id: queueId(pr) } } : null,
     autoMergeRequest: pr.autoMerge ? { enabledAt: "2026-11-26T00:00:00Z" } : null,
@@ -83,7 +86,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
   const head = flag("--head");
   s.calls.push({ cmd: "gh pr list", arg: { head } });
   save(s);
-  out(Object.entries(s.prs ?? {}).filter(([, p]) => p.head === head).map(([n, p]) => ({ number: Number(n), state: p.state })));
+  out(Object.entries(s.prs ?? {}).filter(([, p]) => p.head === head).map(([n, p]) => ({ number: Number(n), state: p.state, headRefOid: headOid(p) })));
 } else if (args[0] === "pr") {
   const [, sub, ref] = args;
   const byHead = (k: string) => s.prs![k]!.head === ref;
@@ -100,7 +103,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
       id: "PR_" + n,
       number: Number(n),
       url: "https://github.com/test/repo/pull/" + n,
-      headRefOid: git("rev-parse", pr.head).out,
+      headRefOid: headOid(pr),
       state: pr.state,
       mergeCommit: pr.sha ? { oid: pr.sha } : null,
       mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
