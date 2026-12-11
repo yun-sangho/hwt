@@ -1124,6 +1124,70 @@ describe("merge queue runner", () => {
     });
   });
 
+  describe("mq show: one word for where a merge stands", () => {
+    const show = (ref: string) => hwt(["mq", "show", ref], t1);
+
+    test("in line, merged, finished: by id, PR number or branch, with the merge commit", () => {
+      work("feat/a", 1);
+      const id = item("feat/a").id;
+      for (const ref of [id, "1", "#1", "feat/a"]) {
+        expect(json(show(ref))).toMatchObject({ state: "queued", merged: false, id, branch: "feat/a", pr: 1, place: 1 });
+      }
+      expect(json(show("1")).line).toStartWith("not merged: in line (place 1); next: merges on the runner's next pass");
+      run();
+      const done = json(show("1"));
+      expect(done).toMatchObject({ state: "done", merged: true, sha: item("feat/a").sha, deploy: { result: "none" } });
+      expect(done.line).toBe(`merged (${item("feat/a").sha.slice(0, 7)}) and finished; no deploy runs on it`);
+    });
+
+    test("waiting for the person, and a deploy still running", () => {
+      config({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeQueue: { deploy: { workflows: ["deploy.yml"] } } });
+      sh(["git", "push", "-q", "origin", "main"]);
+      work("db/x", 3, "m.sql");
+      const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
+      mkdirSync(join(wt, "db"), { recursive: true });
+      writeFileSync(join(wt, "db", "m.sql"), "x\n");
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", "db"], wt);
+      sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
+      pr(2, "feat/db");
+      hwt(["mq", "add", "--pr", "2"], { cwd: wt });
+      json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t1", HWT_DEPLOY_POLL_MS: "50", HWT_DEPLOY_APPEAR_MS: "100" } }));
+      const ask = json(show("2"));
+      expect(ask).toMatchObject({ state: "waiting_user", merged: false });
+      expect(ask.line).toContain(`waits for the person's approval (hwt mq approve ${item("feat/db").id})`);
+      // db/x merged; its deploy run is still going (the ledger put back in verifying, as a runner would leave it).
+      const sha = item("db/x").sha;
+      setFake((s) => void (s.runs = [{ databaseId: 9, workflow: "deploy.yml", sha, status: "in_progress", conclusion: "", completeAfter: 99, then: "success" }]));
+      const l = ledger();
+      for (const m of l.merges) if (m.branch === "db/x") m.state = "verifying";
+      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+      const v = json(show("db/x"));
+      expect(v).toMatchObject({ state: "verifying", merged: true, sha, deploy: { result: "running" } });
+      expect(v.line).toBe(`merged (${sha.slice(0, 7)}); deploy check running: deploy running (deploy.yml in_progress)`);
+    });
+
+    test("GitHub over the ledger: merged before the queue saw it, merged outside it, open, unknown", () => {
+      work("feat/a", 1);
+      completeNativeMerge(1, "feat/a");
+      const lag = json(show("1"));
+      expect(lag).toMatchObject({ state: "merged", merged: true, ledger_state: "queued", id: item("feat/a").id });
+      expect(lag.line).toContain("the queue records it on its next pass");
+      // A PR the ledger never had.
+      setFake((s) => void (s.prs![7] = { head: "feat/out", base: "main", state: "MERGED", checks: "pass", sha: "abcdef1234" }));
+      for (const ref of ["7", "feat/out"]) {
+        const out = json(show(ref));
+        expect(out).toMatchObject({ state: "merged", merged: true, id: null, pr: 7, branch: "feat/out", sha: "abcdef1234" });
+        expect(out.line).toStartWith("merged outside the merge queue (abcdef1)");
+      }
+      setFake((s) => void (s.prs![8] = { head: "feat/open", base: "main", state: "OPEN", checks: "pass" }));
+      expect(json(show("8"))).toMatchObject({ state: "open", merged: false });
+      const none = show("feat/nothing");
+      expect(none.code).not.toBe(0);
+      expect(none.err).toContain("no merge request or PR for feat/nothing");
+    });
+  });
+
   describe("post-deploy check", () => {
     const inboxTexts = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x)).filter((x) => x.wake !== false).map((x) => x.text as string);
     /** A worktree made with the main's --verify, queued with the working session's --post-deploy. */
