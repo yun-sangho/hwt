@@ -7,6 +7,7 @@ import { shellWords, slug } from "../src/util.ts";
 import { peekScreen } from "../src/screen.ts";
 import { hcReads } from "../src/guard.ts";
 import { parseSince, parseTranscript, projectDirName, select, render, type Entry } from "../src/transcript.ts";
+import { holdOver, parseUntil } from "../src/hold.ts";
 import type { FakePr, FakeState } from "./fake/state.ts";
 
 setDefaultTimeout(30_000);
@@ -2971,6 +2972,86 @@ describe("ledger stays true", () => {
     expect(status().ledger_drift).toEqual([expect.objectContaining({ kind: "worktree_gone", branch: "feat/b" })]);
     expect(json(hwt(["rm", "feat/b", "--task", "done"])).tasks_closed).toEqual([b.id]);
     expect(task(b.id).state).toBe("done");
+    expect(status().ledger_drift).toBeUndefined();
+  });
+
+  test("holdOver: --until merged, reviewed or a date ends a hold; a hold with no date comes up after the days", () => {
+    const now = Date.parse("2026-12-12T12:00:00+0900");
+    const w = (x: object) => ({ path: "/w", terminal: null, name: null, session: null, created: "2026-12-01T10:00:00+0900", state: "active" as const, hold: "the person reads it", hold_at: "2026-12-10T10:00:00+0900", ...x });
+    const l = { mains: {}, notes: [], worktrees: {}, merges: [] as any[] };
+    const c = { ledger: l, days: 7, now };
+    expect(holdOver("b", w({}), c)).toBeNull();
+    expect(holdOver("b", w({ hold_at: undefined }), c)).toContain("held 11 days (since 2026-12-01, no --until)");
+    expect(holdOver("b", w({ hold_at: "2026-12-01T10:00:00+0900" }), { ...c, days: 0 })).toBeNull();
+    expect(holdOver("b", w({ hold_until: "merged" }), c)).toBeNull();
+    l.merges.push({ branch: "b", pr: 7, state: "cleaning" });
+    expect(holdOver("b", w({ hold_until: "merged" }), c)).toBe("held until merged, and PR #7 merged");
+    expect(holdOver("x", w({ hold_until: "merged", pr_merged: 9 }), c)).toBe("held until merged, and PR #9 merged");
+    expect(holdOver("b", w({ hold_until: "reviewed" }), { ...c, reviewed: () => false })).toBeNull();
+    expect(holdOver("b", w({ hold_until: "reviewed" }), { ...c, reviewed: (_b, since) => since === "2026-12-10T10:00:00+0900" })).toContain("reviewed");
+    expect(holdOver("b", w({ hold_until: "2026-12-12" }), c)).toBe("held until 2026-12-12");
+    // A date outlasts the default days.
+    expect(holdOver("b", w({ hold_until: "2026-12-31", hold_at: "2026-11-01T10:00:00+0900" }), c)).toBeNull();
+    // Merged or reviewed not met: still asked after the days.
+    expect(holdOver("b", w({ hold_until: "reviewed", hold_at: "2026-12-01T10:00:00+0900" }), c)).toContain("until reviewed");
+    expect(parseUntil(" merged ")).toBe("merged");
+    expect(parseUntil("3d", new Date(now))).toBe("2026-12-15");
+    expect(parseUntil("2027-01-05")).toBe("2027-01-05");
+  });
+
+  test("hold --until: an over hold is hold_over in status and the briefing, with a one-line question for the person", () => {
+    config({ mainSession: true });
+    const wt = json(hwt(["new", "docs/r", "--no-space", "--hold", "the person reads the research", "--until", "reviewed"])).path;
+    expect(ledger().worktrees["docs/r"]).toMatchObject({ hold: "the person reads the research", hold_until: "reviewed", hold_at: expect.any(String) });
+    expect(hwt(["new", "docs/x", "--no-space", "--until", "merged"]).code).toBe(1);
+    expect(hwt(["hold", "docs-r", "x", "--until", "someday"]).err).toContain("--until takes");
+    expect(hwt(["hold", "--release", "docs-r", "--until", "merged"]).code).toBe(1);
+    expect(status().ledger_drift).toBeUndefined();
+    expect(status().worktrees.find((w: { branch: string }) => w.branch === "docs/r").ledger).toMatchObject({ hold_until: "reviewed" });
+    // Its session reports; once the main handled it, the hold is over.
+    const id = json(hwt(["tell", "[done] research written up"], { cwd: wt })).id;
+    expect(status().ledger_drift).toBeUndefined();
+    hwt(["ack", id]);
+    const d = status().ledger_drift;
+    expect(d).toEqual([expect.objectContaining({ kind: "hold_over", branch: "docs/r", hold: "the person reads the research" })]);
+    expect(d[0].fix).toContain("ask the person in one line whether docs-r can go");
+    expect(d[0].fix).toContain("hwt rm --release-hold -D --kill-agents docs-r");
+    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
+    expect(b.ledger_drift[0]).toMatchObject({ kind: "hold_over", branch: "docs/r" });
+    // The person wants it a while longer: holding again starts anew.
+    const h = json(hwt(["hold", "docs-r", "until the demo", "--until", "2099-01-01"]));
+    expect(h).toMatchObject({ until: "2099-01-01" });
+    expect(h.hint).toBeUndefined();
+    expect(status().ledger_drift).toBeUndefined();
+    expect(json(hwt(["hold", "docs-r", "no end"])).hint).toContain("after 7 days");
+    expect(ledger().worktrees["docs/r"].hold_until).toBeUndefined();
+    // A past date, or no date and older than holds.askAfterDays.
+    hwt(["hold", "docs-r", "until then", "--until", "2020-01-01"]);
+    expect(status().ledger_drift[0].why).toBe("held until 2020-01-01");
+    hwt(["hold", "docs-r", "kept"]);
+    const l = ledger();
+    l.worktrees["docs/r"].hold_at = "2020-01-01T00:00:00+0900";
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    expect(status().ledger_drift[0].why).toContain("no --until");
+    config({ mainSession: true, holds: { askAfterDays: 0 } });
+    expect(status().ledger_drift).toBeUndefined();
+    const r = json(hwt(["hold", "--release", "docs-r"]));
+    expect(r.released).toMatchObject({ hold: "kept" });
+    expect(ledger().worktrees["docs/r"].hold_at).toBeUndefined();
+  });
+
+  test("a still-talking hold: only a date fits; when over, the fix asks for the person's words", () => {
+    config({ mainSession: true });
+    json(hwt(["new", "feat/st", "--no-space"]));
+    const l = ledger();
+    Object.assign(l.worktrees["feat/st"], { hold: "still talking after the merge (turn 4→6)", hold_talk: { terminal: "tw", turn: 6, working: false, at: "2020-01-01T00:00:00+0900" } });
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const d = status().ledger_drift;
+    expect(d).toEqual([expect.objectContaining({ kind: "hold_over", branch: "feat/st" })]);
+    expect(d[0].fix).toContain('hwt rm --release-hold --person-said-done "<their words>" -D --kill-agents feat-st');
+    expect(hwt(["hold", "feat-st", "still talking", "--until", "merged"]).err).toContain("Give a date");
+    expect(hwt(["hold", "feat-st", "still talking after the merge (turn 4→6)", "--until", "2099-01-01"]).code).toBe(0);
+    expect(ledger().worktrees["feat/st"]).toMatchObject({ hold_until: "2099-01-01", hold_talk: { terminal: "tw" } });
     expect(status().ledger_drift).toBeUndefined();
   });
 

@@ -74,6 +74,10 @@ export interface WorktreeRecord {
   created: string;
   /** Kept until the person releases it (hwt hold): rm and the merge queue's cleanup leave it. The reason. */
   hold?: string | null;
+  /** When the hold ends (hwt hold --until): "merged", "reviewed" or a local date YYYY-MM-DD. See hold.ts. */
+  hold_until?: string;
+  /** When the hold was set (holds from before --until have none: see heldSince). */
+  hold_at?: string;
   /**
    * The hold is cleanup's "still talking after the merge": the person was talking with its session when the merge
    * queue cleaned up. Its agent terminal then, the hc turn it had finished, whether it was working, and how many
@@ -83,7 +87,7 @@ export interface WorktreeRecord {
    */
   hold_talk?: { terminal: string; turn: number; working: boolean; at: string; sent?: number };
   /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
-  hold_released?: { at: string; hold: string; person_said?: string; talk?: string }[];
+  hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
   /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
   done?: { at: string; summary: string; inbox: string };
   /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */

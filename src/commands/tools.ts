@@ -318,7 +318,7 @@ export async function cmdHook(args: string[]): Promise<void> {
       const others = Object.keys(l.mains).filter((x) => x !== id).length;
       const shown = shownNotes(main, l, { all: false, me: id });
       const hidden = shown.hiddenCount;
-      const drift = ledgerDrift(l, id, { git });
+      const drift = ledgerDrift(l, id, { git, main });
       const intro = m.sessionStartMain(basename(main) + (promoted ? ` (${git ? "worktree" : "child"} ${git ? basename(l.worktrees[key]!.path) : key})` : ""), claimed);
       const brief = fitBrief(intro, {
         me: id || null,

@@ -931,6 +931,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         const y = l2.worktrees[x.branch];
         if (y?.state !== "active") return;
         y.hold = why;
+        y.hold_at = stamp();
         if (t) y.hold_talk = { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: herdr.statusWord(t) === "working", at: stamp() };
       });
       notes.push(`worktree kept: ${why}`);

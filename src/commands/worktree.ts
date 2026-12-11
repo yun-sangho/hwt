@@ -11,9 +11,10 @@ import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../l
 import { messages, selfCommand } from "../messages.ts";
 import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
+import { holdAskDays, isTalkHold, parseUntil, UNTIL_USAGE } from "../hold.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
-const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
+const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
 
 export function worktreePath(main: string, branchOrName: string): string {
   const base = join(worktreesRoot(), basename(main));
@@ -55,7 +56,7 @@ export function cmdNew(args: string[]): void {
   const a = parse(
     args,
     {
-      opts: ["agent", "task", "title", "task-id", "resume-from", "dir", "hold", "verify"],
+      opts: ["agent", "task", "title", "task-id", "resume-from", "dir", "hold", "verify", "until"],
       flags: ["fork", "no-space", "no-hooks", "light", "over-limit"],
       // Herdr starts every worktree agent on its own (no parent) and can't name a terminal; these are
       // accepted so old callers keep working. `hc run` is the way to get a child agent.
@@ -72,6 +73,8 @@ export function cmdNew(args: string[]): void {
   const taskId = a.opt["task-id"];
   // What must hold in production after the deploy: kept in the ledger (worktree, task), checked in [post-deploy check].
   const verify = a.opt.verify?.split("\n").map((s) => s.trim()).filter(Boolean) ?? [];
+  if (a.opt.until !== undefined && !a.opt.hold) die(`--until says when a --hold ends: ${NEW_USAGE}`);
+  const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
 
   const main = projectRoot();
   // In a git repo every child gets a worktree; in a plain folder it opens in the folder (or --dir), sharing it.
@@ -145,7 +148,7 @@ export function cmdNew(args: string[]): void {
       l.worktrees[branch] = {
         path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), state: "active",
         ...(light ? { light: true } : {}),
-        ...(a.opt.hold ? { hold: a.opt.hold } : {}),
+        ...(a.opt.hold ? newHold(a.opt.hold, until) : {}),
         ...(verify.length ? { verify } : {}),
       };
     });
@@ -206,7 +209,7 @@ export function cmdNew(args: string[]): void {
       task: task ? task.slice(0, 600) : (prev?.task ?? ""), owner: owner ?? prev?.owner ?? null,
       created: prev?.created ?? stamp(), state: "active",
       ...(light || prev?.light ? { light: true } : {}),
-      ...((a.opt.hold ?? prev?.hold) ? { hold: a.opt.hold ?? prev?.hold } : {}),
+      ...(a.opt.hold ? newHold(a.opt.hold, until) : prev?.hold ? pick(prev, ["hold", "hold_until", "hold_at"]) : {}),
       ...((verify.length ? verify : prev?.verify)?.length ? { verify: verify.length ? verify : prev!.verify } : {}),
       ...(folder ? { kind: "folder" as const } : {}),
       ...(prev?.pr ? { pr: prev.pr } : {}),
@@ -248,12 +251,6 @@ export interface RmOptions {
   task?: "done" | "drop";
 }
 
-/** Hold reasons cleanup wrote before hold_talk existed (0.4.13–0.4.17): "still talking after the merge (…)". */
-const TALK_REASONS = (["en", "ko"] as const).map((x) => messages(x).stillTalking("").replace(/\s*\(\)$/, ""));
-
-/** The hold is cleanup's "still talking after the merge" (not one the main set for the person to look at). */
-export const isTalkHold = (w: WorktreeRecord): boolean => !!w.hold && (!!w.hold_talk || TALK_REASONS.some((r) => w.hold!.startsWith(r)));
-
 /**
  * Whether the person may still be talking with a session held as "still talking": its agent terminal read again
  * against where the talk stood when it was held. Why, or null when the terminal says no one talked since (no live
@@ -289,12 +286,13 @@ function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions, c
   if (!o.releaseHold && !o.personSaid) {
     die(`${name} is on hold: ${w.hold}\n  remove it only once the person says so (hwt hold --release ${name}, or rm --release-hold)`);
   }
-  if (!isTalkHold(w)) return { at: stamp(), hold: w.hold, ...(o.personSaid ? { person_said: o.personSaid } : {}) };
+  const base = { at: stamp(), hold: w.hold, ...(w.hold_until ? { until: w.hold_until } : {}) };
+  if (!isTalkHold(w)) return { ...base, ...(o.personSaid ? { person_said: o.personSaid } : {}) };
   if (o.personSaid !== undefined && !o.personSaid.trim()) die("--person-said-done needs the person's words");
-  if (o.personSaid) return { at: stamp(), hold: w.hold, person_said: o.personSaid };
+  if (o.personSaid) return { ...base, person_said: o.personSaid };
   const why = talkSinceHold(w);
   if (why) die(talkRefusal(name, w.hold, why, cmd));
-  return { at: stamp(), hold: w.hold, talk: "no talk since the hold" };
+  return { ...base, talk: "no talk since the hold" };
 }
 
 type HoldRelease = NonNullable<WorktreeRecord["hold_released"]>[number];
@@ -310,6 +308,17 @@ function recordRelease(w: WorktreeRecord, r: HoldRelease): void {
   (w.hold_released ??= []).push(r);
   delete w.hold;
   delete w.hold_talk;
+  delete w.hold_until;
+  delete w.hold_at;
+}
+
+/** A hold set now: its reason, when it ends (--until, parsed), and when it was set. */
+function newHold(reason: string, until: string | undefined): Pick<WorktreeRecord, "hold" | "hold_until" | "hold_at"> {
+  return { hold: reason, ...(until ? { hold_until: until } : {}), hold_at: stamp() };
+}
+
+function pick<T extends object, K extends keyof T>(o: T, keys: K[]): Partial<Pick<T, K>> {
+  return Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])) as Partial<Pick<T, K>>;
 }
 
 export interface RmResult {
@@ -565,16 +574,19 @@ export function cmdRm(args: string[]): void {
   );
 }
 
-const HOLD_USAGE = "hwt hold <worktree|branch> <reason> | hold --release <worktree|branch> [--person-said-done TEXT]";
+const HOLD_USAGE = `hwt hold <worktree|branch> <reason> [${UNTIL_USAGE}] | hold --release <worktree|branch> [--person-said-done TEXT]`;
 
 /**
  * hwt hold <worktree> REASON: keep a worktree (and its session) until the person releases it, e.g. a guide or
  * research the person still has to read. rm refuses it and the merge queue's cleanup leaves it. --release lets it go;
  * a "still talking" hold (cleanup's) only once the person said the talk is over (--person-said-done), or when its
  * terminal shows no talk since. A new reason on a "still talking" hold keeps it one.
+ * --until says when the hold ends (merged, reviewed, a date, or <n>d): then, or after holds.askAfterDays with no
+ * date, ledger_drift lists it (hold_over) for the main to ask the person (see hold.ts). Holding again starts anew.
+ * A "still talking" hold ends when the person says so: only a date fits it.
  */
 export function cmdHold(args: string[]): void {
-  const a = parse(args, { opts: ["person-said-done"], flags: ["release"] }, HOLD_USAGE);
+  const a = parse(args, { opts: ["person-said-done", "until"], flags: ["release"] }, HOLD_USAGE);
   const [target, ...reason] = a.pos;
   if (!target || (!a.flag.release && !reason.length)) die(`usage: ${HOLD_USAGE}`);
   const main = projectRoot();
@@ -584,13 +596,28 @@ export function cmdHold(args: string[]): void {
   if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
   const [key, rec] = hit;
   if (a.opt["person-said-done"] !== undefined && !a.flag.release) die(`--person-said-done goes with --release: ${HOLD_USAGE}`);
+  if (a.opt.until !== undefined && a.flag.release) die(`--until goes with a reason, not --release: ${HOLD_USAGE}`);
+  const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
+  if ((until === "merged" || until === "reviewed") && isTalkHold(rec)) {
+    die(`${key} is held because the person was talking with its session after the merge: that ends when they say so, not when it is ${until}. Give a date (--until YYYY-MM-DD or <n>d), or none`);
+  }
   const release = a.flag.release ? refuseHeld(key, rec, { releaseHold: true, personSaid: a.opt["person-said-done"] }, "hold --release") : null;
   updateLedger(main, (x) => {
     const w = x.worktrees[key]!;
-    if (!a.flag.release) w.hold = reason.join(" ");
-    else if (release) recordRelease(w, release);
+    if (!a.flag.release) {
+      delete w.hold_until;
+      Object.assign(w, newHold(reason.join(" "), until));
+    } else if (release) recordRelease(w, release);
   });
-  printJson({ worktree: key, hold: a.flag.release ? null : reason.join(" "), ...(release ? { released: release } : {}) });
+  const days = holdAskDays(main);
+  printJson({
+    worktree: key, hold: a.flag.release ? null : reason.join(" "),
+    ...(!a.flag.release ? { until: until ?? null } : {}),
+    ...(release ? { released: release } : {}),
+    ...(!a.flag.release && !until && days
+      ? { hint: `no --until: hwt status lists it as hold_over after ${days} days for you to ask the person; say when it ends (${UNTIL_USAGE})` }
+      : {}),
+  });
 }
 
 /** The live agent working in <wt>, if any. */

@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { afterMerge, afterMergeFound, afterMergeKey, type AfterMerge, type AfterMergeRecord } from "./aftermerge.ts";
 import { langFor } from "./config.ts";
+import { holdAskDays, holdOver, isTalkHold, reviewedFrom } from "./hold.ts";
 import * as herdr from "./herdr.ts";
 import { readLedger, updateLedger, type Ledger, type Merge } from "./ledger.ts";
 import { messages } from "./messages.ts";
@@ -14,7 +15,7 @@ import { basename, has, run, stamp } from "./util.ts";
 export interface Drift {
   kind:
     | "task_without_worktree" | "task_pr_closed" | "worktree_gone" | "worktree_merged" | "keep_note_over"
-    | "commits_after_merge" | "dirty_after_merge";
+    | "commits_after_merge" | "dirty_after_merge" | "hold_over";
   task?: string;
   branch?: string;
   /** keep_note_over: the note's n, as hwt status and hwt note --drop count it. */
@@ -23,6 +24,9 @@ export interface Drift {
   /** commits_after_merge: how many, and whether some are on origin. */
   commits?: number;
   pushed?: boolean;
+  /** hold_over: the hold's reason and why it is over. */
+  hold?: string;
+  why?: string;
   /** What to run (after asking the person, where it says so). */
   fix: string;
 }
@@ -40,8 +44,11 @@ const LIVE_MERGE = (s: string) => !["done", "failed", "dropped"].includes(s);
  *   this asks the main to check with the person whether it still holds.
  * - commits_after_merge / dirty_after_merge: the merge queue's cleanup or hwt sync found work on a merged branch
  *   past the head that merged (pushed or not), or uncommitted changes in its worktree: none of it is in the merge.
+ * - hold_over: a worktree on hold whose hold is over (its --until met, or held past holds.askAfterDays; see
+ *   hold.ts). hwt doesn't release it: the main asks the person in one line whether it can go.
+ * main: where to read the inbox for --until reviewed, and .hwt.json (without it, reviewed holds wait for the days).
  */
-export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[] {
+export function ledgerDrift(l: Ledger, me: string, o: { git: boolean; main?: string; now?: number }): Drift[] {
   const out: Drift[] = [];
   const mine = (owner: string | null | undefined) => owns(me, owner);
   const live = (b: string) => (l.merges ?? []).some((m) => m.branch === b && LIVE_MERGE(m.state));
@@ -64,6 +71,17 @@ export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[]
       out.push({ kind: "keep_note_over", note: n, fix: `what this --keep note names is over, but it is shown at every start: ask the person whether it still holds; if not, hwt note --drop ${n}` });
     }
   }
+  const check = { ledger: l, days: o.main ? holdAskDays(o.main) : 7, now: o.now, ...(o.main ? { reviewed: reviewedFrom(o.main) } : {}) };
+  for (const [b, w] of Object.entries(l.worktrees)) {
+    if (w.state !== "active" || !w.hold || !mine(w.owner) || (o.git && !existsSync(w.path))) continue;
+    const why = holdOver(b, w, check);
+    if (!why) continue;
+    const wt = o.git ? basename(w.path) : b;
+    const fix = isTalkHold(w)
+      ? `ask the person in one line whether they are done talking with ${wt}'s session; yes: hwt rm --release-hold --person-said-done "<their words>" -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until <date>`
+      : `ask the person in one line whether ${wt} can go; yes: hwt rm --release-hold -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until merged|reviewed|<date>`;
+    out.push({ kind: "hold_over", branch: b, hold: w.hold.slice(0, 160), why, fix });
+  }
   if (o.git) {
     const after = afterMergeRecords(l);
     for (const x of after) {
@@ -75,7 +93,8 @@ export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[]
     for (const [b, w] of Object.entries(l.worktrees)) {
       if (w.state !== "active" || !mine(w.owner)) continue;
       if (!existsSync(w.path)) out.push({ kind: "worktree_gone", branch: b, fix: `hwt rm ${b} (records it as removed)` });
-      else if (w.pr_merged && !live(b) && !afterBranches.has(b)) {
+      // A held one is hold_over's: kept until the person says it can go.
+      else if (w.pr_merged && !live(b) && !afterBranches.has(b) && !w.hold) {
         out.push({ kind: "worktree_merged", branch: b, pr: w.pr_merged, fix: `PR #${w.pr_merged} is merged: ask the person, then hwt rm -D --kill-agents ${basename(w.path)}` });
       }
     }
