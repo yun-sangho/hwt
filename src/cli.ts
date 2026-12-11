@@ -22,8 +22,11 @@ Worktrees
   hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
-  hwt peek <worktree|terminal> [--lines N] [--json]
-                   another session's screen without its input box (use it, not hc read: the box is an unsent draft)
+  hwt peek <worktree|terminal> [--turns N|--since 2h] [--tools] [--thinking] [--chars N] [--json]
+                   another session's conversation from its transcript: messages to it and its answers
+                   (tool calls and thinking only when asked). Use it, not hc read
+  hwt peek <worktree|terminal> --screen [--lines N]
+                   its screen without the input box (the box is an unsent draft)
 
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]

@@ -7,7 +7,67 @@ export interface HcRead {
   target: string | null;
 }
 
-/** Split on ; & | && || newlines and ( ), outside quotes. Command substitutions come back as their own commands. */
+/** A here-document's opener at s[i] (`<<EOF`, `<<-'EOF'`): its delimiter, and where the opener ends. */
+function heredocAt(s: string, i: number): Heredoc & { end: number } | null {
+  if (s[i] !== "<" || s[i + 1] !== "<" || s[i + 2] === "<" || s[i - 1] === "<") return null;
+  let j = i + 2;
+  const strip = s[j] === "-";
+  if (strip) j++;
+  while (s[j] === " " || s[j] === "\t") j++;
+  let delim = "";
+  let quoted = false;
+  let q: string | null = null;
+  for (; j < s.length; j++) {
+    const c = s[j]!;
+    if (q) {
+      if (c === q) q = null;
+      else delim += c;
+    } else if (c === "'" || c === '"') {
+      q = c;
+      quoted = true;
+    } else if (c === "\\" && j + 1 < s.length) {
+      delim += s[++j];
+      quoted = true;
+    } else if (/[\s;&|()<>]/.test(c)) break;
+    else delim += c;
+  }
+  return delim ? { delim, strip, quoted, end: j } : null;
+}
+
+interface Heredoc {
+  delim: string;
+  /** <<- : tabs before the delimiter line don't count. */
+  strip: boolean;
+  /** The delimiter was quoted: nothing in the body is expanded. */
+  quoted: boolean;
+  /** A shell reads it (bash <<EOF): the body is commands. */
+  run?: boolean;
+}
+
+/**
+ * Where the bodies of <docs> end: just after each one's delimiter line (<from>: the start of the first body
+ * line). The $(…) and `…` of a body with an unquoted delimiter still run: they go to <subs>.
+ */
+function skipBodies(s: string, from: number, docs: Heredoc[], subs: string[]): number {
+  let at = from;
+  for (const d of docs) {
+    for (;;) {
+      if (at >= s.length) return s.length;
+      const nl = s.indexOf("\n", at);
+      const line = s.slice(at, nl < 0 ? s.length : nl);
+      at = nl < 0 ? s.length : nl + 1;
+      if ((d.strip ? line.replace(/^\t+/, "") : line) === d.delim) break;
+      if (d.run) subs.push(line);
+      else if (!d.quoted) for (const m of line.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) subs.push(m[1] ?? m[2] ?? "");
+    }
+  }
+  return at;
+}
+
+/**
+ * Split on ; & | && || newlines and ( ), outside quotes. Command substitutions come back as their own commands.
+ * Here-document bodies are text, not commands: `hwt new --task "$(cat <<'EOF' … EOF)"` may mention hc read.
+ */
 function commands(s: string, out: string[][], depth: number): void {
   if (depth > 4) return;
   let words: string[] = [];
@@ -28,18 +88,42 @@ function commands(s: string, out: string[][], depth: number): void {
   const sub = (i: number, close: string): [string, number] => {
     let level = 1;
     let j = i;
+    const docs: Heredoc[] = [];
     for (; j < s.length; j++) {
-      if (close === ")" && s[j] === "(") level++;
+      const h = heredocAt(s, j);
+      if (h) {
+        docs.push(h);
+        j = h.end - 1;
+      } else if (s[j] === "\n" && docs.length) {
+        j = skipBodies(s, j + 1, docs.splice(0), []) - 1;
+      } else if (close === ")" && s[j] === "(") level++;
       else if (s[j] === close && --level === 0) break;
     }
     return [s.slice(i, j), j];
   };
+  const pending: Heredoc[] = [];
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (q === "'") {
       if (c === "'") q = null;
       else cur += c;
       continue;
+    }
+    if (!q) {
+      const h = heredocAt(s, i);
+      if (h) {
+        endWord();
+        pending.push({ ...h, run: words.some((w) => SHELLS.has(base(w))) });
+        i = h.end - 1;
+        continue;
+      }
+      if (c === "\n" && pending.length) {
+        endCmd();
+        const subs: string[] = [];
+        i = skipBodies(s, i + 1, pending.splice(0), subs) - 1;
+        for (const x of subs) commands(x, out, depth + 1);
+        continue;
+      }
     }
     if (c === "$" && s[i + 1] === "(") {
       const [inner, j] = sub(i + 2, ")");

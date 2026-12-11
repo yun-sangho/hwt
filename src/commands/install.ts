@@ -209,14 +209,14 @@ export function codexBlock(lang: Lang): string {
 
 - 워크트리는 \`hwt\` 로만 만들고 지운다. \`git worktree add\` 를 직접 쓰지 않는다. 사용법 전체는 \`hwt\` 스킬(\`${join(codexDir(), "skills", "hwt", "SKILL.md")}\`).
 - git 레포에서 세션을 시작하면 먼저 \`${self} hook session-start\` 를 실행해 이 세션이 메인 세션인지 작업 세션인지, 장부에 무엇이 있는지 확인하고 그 안내를 따른다(출력이 없으면 hwt 작업 방식이 아닌 레포다).
-- 다른 세션 화면은 \`hc read\` 가 아니라 \`hwt peek <worktree|terminal>\` 로 본다: 입력창의 글은 보내지 않은 초안이라 빼고 보여 준다.
+- 다른 세션이 하는 일은 \`hc read\` 가 아니라 \`hwt peek <worktree|terminal>\` 로 본다: 기본은 대화(메시지와 답)만, 필요할 때만 \`--tools\`·\`--thinking\`·\`--screen\`(입력창의 초안은 빼고 보여 준다).
 - 작업 세션은 메인에게 \`hwt tell "[…] …"\` 로만 보내고, \`GIT_DIR\` 등으로 메인 체크아웃의 git 상태를 우회해 고치지 않는다(커밋이 막히면 사용자에게 알린다).
 - 지울 때 \`-f\`(변경 버림)·\`-D\`(브랜치 삭제)는 사용자 허락 없이 쓰지 않는다.`
       : `## hwt (worktrees and the main-session workflow)
 
 - Make and remove worktrees only with \`hwt\`, never \`git worktree add\`. Full usage: the \`hwt\` skill (\`${join(codexDir(), "skills", "hwt", "SKILL.md")}\`).
 - When a session starts in a git repo, first run \`${self} hook session-start\`: it says whether this session is the main session or a working session and what the ledger holds. Follow it (no output: the repo doesn't use the hwt workflow).
-- Read another session's screen with \`hwt peek <worktree|terminal>\`, never \`hc read\`: the input box holds an unsent draft, and peek leaves it out.
+- See what another session is doing with \`hwt peek <worktree|terminal>\`, never \`hc read\`: its conversation by default (messages and answers), \`--tools\`, \`--thinking\` or \`--screen\` only when needed (the screen leaves out the input box, an unsent draft).
 - A working session reaches the main only with \`hwt tell "[…] …"\` and never works around the main checkout's git state (\`GIT_DIR\` …); if a commit is blocked, tell the person.
 - Don't use \`-f\` (discard changes) or \`-D\` (delete the branch) on removal without the person's permission.`;
   return `${BEGIN}\n${body}\n${END}`;

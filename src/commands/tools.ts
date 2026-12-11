@@ -223,8 +223,16 @@ export function fitBrief(
   const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}… (hwt note ls)` : t);
   const keepNotes = notes.filter((n) => n.keep);
   let keep = keepNotes.map((n) => clip(n.text, KEEP_MAX));
-  // Room for the notes keys and hints below.
-  const reserve = 300;
+  const others = notes.filter((n) => !n.keep);
+  // Many notes usually means old decisions left standing next to the ones that changed them.
+  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
+  const notesHint = (left: number) =>
+    [
+      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, mq approve and merge approval requests list the notes about what they touch` : "",
+      review,
+    ].filter(Boolean).join("; ");
+  // Room for the notes keys and hints below, at their longest (every other note left out).
+  const reserve = JSON.stringify({ notes_omitted: others.length, notes_hint: notesHint(others.length), hint: "" }).length + 40;
   const over = () => size({ ...b, notes: keep }) + reserve > BRIEF_MAX;
   // The summary's lists give way first, longest list first.
   while (over()) {
@@ -242,16 +250,10 @@ export function fitBrief(
     keep = keep.slice(1);
     b.keep_omitted = ((b.keep_omitted as number | undefined) ?? 0) + 1;
   }
-  const others = notes.filter((n) => !n.keep);
   const rest = others.slice(-BRIEF_NOTES).reverse().map((n) => clip(n.text, NOTE_MAX));
-  // Many notes usually means old decisions left standing next to the ones that changed them.
-  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
   const out = (k: number) => {
     const left = others.length - k;
-    const hint = [
-      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, mq approve and merge approval requests list the notes about what they touch` : "",
-      review,
-    ].filter(Boolean).join("; ");
+    const hint = notesHint(left);
     return {
       ...b,
       ...(left ? { notes_omitted: left } : {}),

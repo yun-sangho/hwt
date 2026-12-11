@@ -177,7 +177,7 @@ const en: Messages = {
     `take over a gone main's worktrees with hwt adopt. ` +
     `Work the hwt way: the task list is hwt task, record the person's decisions and permissions right away with hwt note, ` +
     `hand implementation to working sessions with hwt new, merge one at a time through hwt mq, and run the repo's gc after hwt rm. ` +
-    `To see another session's screen use hwt peek <worktree> (not hc read): it leaves out the input box, whose text is an unsent draft, not the person's words. ` +
+    `To see what another session is doing use hwt peek <worktree> (not hc read): its conversation, messages and answers only (--tools, --thinking, --screen when you need more). ` +
     `Working sessions don't report progress; what they did outside their branch or settled with the person is in hwt fact ls: before saying something isn't done or you don't know, hwt fact ls --grep <word> (--all: every main's). ` +
     `Below is the ledger (hwt status) in short.`,
   sessionStartWorker: (repo, wt, branch, self) =>
@@ -276,7 +276,7 @@ const ko: Messages = {
     `사라진 메인의 워크트리는 hwt adopt 로 넘겨받는다. ` +
     `작업 방식은 hwt 를 따른다: 작업 목록은 hwt task, 사용자 결정·허락은 받는 즉시 hwt note, 구현은 hwt new 로 작업 세션에 맡기고 ` +
     `머지는 hwt mq 로 하나씩, hwt rm 뒤에는 레포의 gc. ` +
-    `다른 세션 화면은 hc read 가 아니라 hwt peek <worktree> 로 본다: 입력창(보내지 않은 초안, 사용자의 말이 아니다)을 빼고 보여 준다. ` +
+    `다른 세션이 하는 일은 hc read 가 아니라 hwt peek <worktree> 로 본다: 대화(메시지와 답)만 보여 준다(더 필요할 때만 --tools·--thinking·--screen). ` +
     `작업 세션은 진행을 보고하지 않는다. 브랜치 밖에서 한 일과 사용자와 정한 것은 hwt fact ls 에 있다: "아직 안 했다/모른다"고 말하기 전에 hwt fact ls --grep <단어>(--all: 모든 메인 것)부터 본다. 아래는 장부(hwt status) 요약이다.`,
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). 자기 워크트리만 고치고, 워크트리를 만들거나 지우거나 ` +

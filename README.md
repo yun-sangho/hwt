@@ -107,11 +107,26 @@ hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
-hwt peek <worktree|terminal> [--lines N] [--json]
+hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
+hwt peek <worktree|terminal> --screen [--lines N] [--json]
 ```
 
-`hwt peek` shows another session's screen without its input box. Text in an agent's input box is a draft the
-person typed but hasn't sent, so it is not theirs to read yet: peek cuts the box and everything under it
+`hwt peek` shows what another session is doing. By default it is the conversation, read from the Claude
+session's transcript (`~/.claude/projects/<cwd>/<session>.jsonl`; the session id is the one `hwt new` gave it,
+from the ledger): the messages to it and its answers, oldest first, without tool calls, tool output or thinking.
+Each message says who it came from: the task (`hwt new --task`, the first prompt), the person, hwt (a tagged
+message such as `[merge returned]`), a letter from another terminal (`<hc from=…>`: `hwt tell`, `hwt send`), or a
+slash command. It shows the last 10 turns (a turn starts at each message to the agent) within about 12,000
+characters, dropping older turns first; long messages are cut in the middle (`--chars N`, 0 for whole).
+`--turns N` or `--since 30m|2h|1d|<date>` choose the range (no length limit then), `--tools` adds one line per
+tool call (its name, what it was asked, and the result's size or error), `--thinking` adds thinking, `--json`
+gives the entries. When the session moved on in the same worktree (`/clear`, a fork, a resume), peek follows the
+newest transcript there; in a shared folder (the main checkout) it trusts only the ledger's id. The transcript
+holds only what was sent, never the input box's draft.
+
+When there is no transcript to read (Codex, a session the ledger has no id for) peek shows the screen instead,
+as `--screen` (or `--lines N`) always does. Text in an agent's input box is a draft the person typed but hasn't
+sent, so it is not theirs to read yet: the screen view cuts the box and everything under it
 (Claude Code: from the rule above the `❯` box, or the top of a permission/question dialog, which can hold typed
 text too; Codex: from its last `›` prompt line), squeezes blank lines, and prints the last N lines (default 40)
 on stdout, with what was hidden on stderr. When it can't find an agent's input box it prints nothing and says
@@ -290,11 +305,12 @@ hwt uninstall claude
     checkout as a main, and tells each new session whether it is a main or a working session and what of the
     ledger is its own.
   - PreToolUse on Bash, running `hwt hook pre-tool-use`. A command that would `hc read` an agent terminal is
-    denied, and Claude is told to use `hwt peek <worktree>` instead. That covers another session's terminal and
+    denied, and Claude is told to use `hwt peek <worktree>` instead (the conversation; `--screen` for the screen). That covers another session's terminal and
     the session's own (the person may be typing its next message there), and a read whose terminal can't be
     known from the text (`hc read $t`, `xargs hc read`, a name hc doesn't list). Shell terminals (no agent in
     `hc ls`: dev servers, test runs) stay readable. Only `hc read` in command position counts (also inside
-    `bash -c`, `eval`, `$(…)`, after `timeout`/`env`); `grep "hc read"` doesn't. If the hook fails or hc doesn't
+    `bash -c`, `eval`, `$(…)`, after `timeout`/`env`); `grep "hc read"` doesn't, and neither does a here-document's
+    text (`hwt new --task "$(cat <<'EOF' … EOF)"`) unless a shell reads it (`bash <<EOF`). If the hook fails or hc doesn't
     answer, the command goes through.
 - **Codex**: writes the skill to `~/.codex/skills/hwt/SKILL.md` and a marked block to `~/.codex/AGENTS.md`.
   Codex has no session-start hook, so the block tells it to run `hwt hook session-start` itself, and to read
