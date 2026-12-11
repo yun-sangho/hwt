@@ -86,7 +86,10 @@ else if (args[0] === "api" && args[1] === "graphql") {
   out(Object.entries(s.prs ?? {}).filter(([, p]) => p.head === head).map(([n, p]) => ({ number: Number(n), state: p.state })));
 } else if (args[0] === "pr") {
   const [, sub, ref] = args;
-  const n = s.prs?.[ref!] ? ref : Object.keys(s.prs ?? {}).find((k) => s.prs![k]!.head === ref && s.prs![k]!.state === "OPEN");
+  const byHead = (k: string) => s.prs![k]!.head === ref;
+  // gh pr view <branch> finds the branch's open PR, else its latest one in any state.
+  const n = s.prs?.[ref!] ? ref : (Object.keys(s.prs ?? {}).find((k) => byHead(k) && s.prs![k]!.state === "OPEN") ??
+    (sub === "view" ? Object.keys(s.prs ?? {}).filter(byHead).at(-1) : undefined));
   const pr = n === undefined ? undefined : s.prs?.[n];
   if (!pr) process.exit(1);
   s.calls.push({ cmd: `gh pr ${sub}`, arg: { n } });

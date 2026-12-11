@@ -128,7 +128,7 @@ hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | no
 hwt done [TEXT]
 hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
-hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
+hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
 hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
 hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
@@ -190,6 +190,12 @@ While a PR waits in GitHub's merge queue, the runner checks the other PRs and se
 It can also submit eligible PRs up to each GitHub queue's reported build limit. The runner waits for
 dependencies declared with `--after` and serializes submissions when `mergeQueue.verify` or
 `mergeQueue.gc` is configured. Use `hwt mq next` or `hwt mq run --dry-run` to inspect the plan.
+
+`hwt mq show <id|pr|branch>` says where one merge stands: `state` in one word (the ledger's: queued,
+updating, waiting_user, merging, verifying, checking, cleaning, done, returned, failed, dropped; or, from
+GitHub, merged, open, closed), `merged` true or false, and a `line` on what it waits for next, its merge
+commit and its deploy runs. GitHub has the last word on the merge: a PR merged outside the queue, or before
+the queue recorded it, is `merged`. A main answers the person's "is #340 merged?" by quoting it.
 
 `hwt mq daemon` is the same runner as one long-lived process for the whole computer: every round
 (default 60 s) it takes each repo whose ledger hwt has written (remembered in

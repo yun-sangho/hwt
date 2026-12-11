@@ -17,6 +17,7 @@ import {
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
+import { showMerge } from "../show.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
 
@@ -128,7 +129,7 @@ export function cmdTask(args: string[]): void {
 // owns it, and takes each through the deploy check and cleanup before the next.
 
 const MQ_USAGE = `hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT]
-       mq ls [--all] | next | log <id>
+       mq ls [--all] | next | log <id> | show <id|pr|branch>
        mq run [--watch] [--interval S] [--timeout S] [--dry-run]
        mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
        mq approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
@@ -340,6 +341,12 @@ export function cmdMq(args: string[]): void {
         remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }),
       });
       return printJson(report, true);
+    }
+    case "show": {
+      // One word for where a merge stands (and one line on what it waits for), checked against GitHub.
+      const main = projectRoot();
+      const ref = rest[0] ?? die("usage: hwt mq show <id|pr|branch>");
+      return printJson(showMerge(main, readLedger(main), ref) ?? die(`no merge request or PR for ${ref}`));
     }
     case "log": {
       const main = projectRoot();

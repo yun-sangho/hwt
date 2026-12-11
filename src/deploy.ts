@@ -24,7 +24,7 @@ export interface DeployTarget {
   pr: number | null;
 }
 
-interface Run {
+export interface Run {
   databaseId: number;
   status: string;
   conclusion: string;
@@ -36,7 +36,7 @@ const pollMs = () => Number(process.env.HWT_DEPLOY_POLL_MS) || 15_000;
 const appearMs = () => Number(process.env.HWT_DEPLOY_APPEAR_MS) || 5 * 60_000;
 
 /** The push runs on <sha> (of <workflow>, or of every workflow), the newest per workflow. */
-function findRuns(main: string, sha: string, workflow?: string): Run[] | "error" {
+export function findRuns(main: string, sha: string, workflow?: string): Run[] | "error" {
   const r = run(
     ["gh", "run", "list", ...(workflow ? ["--workflow", workflow] : []), "--commit", sha, "--event", "push", "--json", "databaseId,status,conclusion,url,workflowName"],
     { cwd: main },
