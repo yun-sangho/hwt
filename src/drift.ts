@@ -128,6 +128,13 @@ function afterMergeDrift(branch: string, pr: number | null, path: string, a: Aft
 /** Look at merges done this long ago at most for work after them. */
 export const AFTER_MERGE_DAYS = 30;
 
+/** The worktree on a merge item's branch is the one it was queued from (see afterMergeCandidates). */
+function sameWorktree(x: Merge, w: Ledger["worktrees"][string]): boolean {
+  if (x.wt_uid) return w.uid === x.wt_uid;
+  if (x.wt_created) return w.created === x.wt_created;
+  return Date.parse(w.created) <= Date.parse(x.requested);
+}
+
 /** When a merge item was done (its last move), as epoch ms. */
 const doneAt = (x: Merge) => Date.parse(x.history?.at(-1)?.at ?? x.requested);
 
@@ -144,9 +151,10 @@ function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: num
     if (merges.slice(i + 1).some((y) => y.state !== "dropped" && (y.branch === x.branch || y.path === x.path))) return;
     if (now - doneAt(x) > AFTER_MERGE_DAYS * 86_400_000) return;
     const w = l.worktrees[x.branch];
-    // The branch name taken again by a new worktree: new work, not left over from this merge. Items from before
-    // wt_created: one made after this was queued (its own came before; stamps are in seconds).
-    if (w && (x.wt_created ? w.created !== x.wt_created : Date.parse(w.created) > Date.parse(x.requested))) return;
+    // The branch name taken again by a new worktree: new work, not left over from this merge. By its uid; items
+    // from before wt_uid by its created stamp (in seconds: two made in one second look alike), and before
+    // wt_created, one made after this was queued (its own came before).
+    if (w && !sameWorktree(x, w)) return;
     out.push({ branch: x.branch, pr: x.pr, path: x.path, head: x.merged_head, active: w?.state === "active" && w.path === x.path, item: x.id });
   });
   for (const [b, w] of Object.entries(l.worktrees)) {

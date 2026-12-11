@@ -146,7 +146,7 @@ export function cmdNew(args: string[]): void {
     }
     updateLedger(main, (l) => {
       l.worktrees[branch] = {
-        path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), state: "active",
+        path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), uid: crypto.randomUUID(), state: "active",
         ...(light ? { light: true } : {}),
         ...(a.opt.hold ? newHold(a.opt.hold, until) : {}),
         ...(verify.length ? { verify } : {}),
@@ -207,7 +207,7 @@ export function cmdNew(args: string[]): void {
     l.worktrees[branch] = {
       path: wt, title: title || prev?.title || "", agent: kind, terminal: null, name: null, session,
       task: task ? task.slice(0, 600) : (prev?.task ?? ""), owner: owner ?? prev?.owner ?? null,
-      created: prev?.created ?? stamp(), state: "active",
+      created: prev?.created ?? stamp(), uid: prev ? prev.uid : crypto.randomUUID(), state: "active",
       ...(light || prev?.light ? { light: true } : {}),
       ...(a.opt.hold ? newHold(a.opt.hold, until) : prev?.hold ? pick(prev, ["hold", "hold_until", "hold_at"]) : {}),
       ...((verify.length ? verify : prev?.verify)?.length ? { verify: verify.length ? verify : prev!.verify } : {}),

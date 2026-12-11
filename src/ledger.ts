@@ -73,6 +73,11 @@ export interface WorktreeRecord {
   /** The Herdr space hwt opened for it. */
   space?: string | null;
   created: string;
+  /**
+   * Made once when the worktree is made (kept when it reopens): which worktree this is. A branch name taken again
+   * gets a new one, even in the same second as the last (created is in seconds). Records from before 0.4.21 have none.
+   */
+  uid?: string;
   /** Kept until the person releases it (hwt hold): rm and the merge queue's cleanup leave it. The reason. */
   hold?: string | null;
   /** When the hold ends (hwt hold --until): "merged", "reviewed" or a local date YYYY-MM-DD. See hold.ts. */
@@ -159,6 +164,8 @@ export interface Merge {
    * created stamp is a new one that took the name again. Stamps are in seconds, so comparing with requested can't tell.
    */
   wt_created?: string;
+  /** Its worktree's uid, if queued from one: a worktree on the branch with another uid is a new one. Wins over wt_created. */
+  wt_uid?: string;
   state: MergeState;
   why: string | null;
   /** Place in line: enqueue order, kept when the same branch is queued again after a return. */
