@@ -353,7 +353,7 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
 type QueueStep =
   | { act: "merge" }
   | { act: "update"; why: string }
-  | { act: "wait"; why: string; holds?: true }
+  | { act: "wait"; why: string; holds?: true; computing?: true }
   | { act: "blocked"; why: string }
   | { act: "ask"; why: string; patch?: string | null }
   | { act: "return"; why: string; rebase?: boolean }
@@ -363,6 +363,7 @@ type QueueStep =
 export type Step = QueueStep | { act: "enqueue" };
 
 export const BEHIND_WAIT = "behind; updated when its turn comes";
+export const COMPUTING_WAIT = "GitHub is still computing whether it can merge";
 
 /**
  * Whether an item takes a turn at the head of the line: it was just updated, or it is up to date and only
@@ -420,7 +421,10 @@ export function plan(
     return { act: "update", why: `${c.behind} commit(s) behind ${c.base}` };
   }
   const holds = ask ? {} : { holds: true as const };
-  if (c.pr.ci === "pending" || c.pr.mergeable === "UNKNOWN") return { act: "wait", why: "CI running", ...holds };
+  if (c.pr.ci === "pending") return { act: "wait", why: "CI running", ...holds };
+  // Right after a merge GitHub recomputes the other PRs' mergeability for a few seconds (mergeable UNKNOWN): the
+  // runner looks again shortly in the same run (see runQueue) rather than leaving them to the next round.
+  if (c.pr.mergeable === "UNKNOWN") return { act: "wait", why: COMPUTING_WAIT, computing: true, ...holds };
   if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet", ...holds };
   // The person is asked only about a change that can merge as it is (no conflict, CI passed on its own head):
   // an approval is never followed by a return for CI. Approved ahead (mq approve before the ask), it holds.
@@ -517,7 +521,7 @@ export interface RunReport {
 
 type PendingMerge =
   | { kind: "native"; queue: string; why: string }
-  | { kind: "serial"; why: string };
+  | { kind: "serial"; why: string; confirming?: true };
 
 type PendingMerges = Map<string, PendingMerge>;
 type Progress = "next" | "restart" | PendingMerge;
@@ -713,6 +717,10 @@ export function verifyScript(main: string, script: string, xs: Merge[], timeoutS
   if (timedOut) return { why: `deploy check didn't finish in ${timeoutS}s (mergeQueue.verifyTimeout)`, log: out };
   return { why: `deploy check failed (exit ${r.exitCode})`, log: out };
 }
+
+/** How many times (and how often) a run looks again while GitHub recomputes mergeability after a merge. */
+const SETTLE_LOOKS = 12;
+const settleMs = () => Number(process.env.HWT_MQ_SETTLE_MS) || 5_000;
 
 /** Drain the queue: see the file comment. Returns what happened and what still waits. */
 export function runQueue(main: string, o: RunOptions): RunReport {
@@ -1021,7 +1029,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         giveBackMerge(x, "PR closed before merging");
         return "next";
       case "open":
-        if (submission?.result.ok) return { kind: "serial", why: "waiting for GitHub to confirm the merge request" };
+        if (submission?.result.ok) return { kind: "serial", why: "waiting for GitHub to confirm the merge request", confirming: true };
         if (submission) moveItem(x.id, "queued", `${submission.command} failed: ${tail(submission.result.err || submission.result.out, 3)}`);
         else giveBackMerge(x, "PR is open with no pending GitHub merge request");
         return "next";
@@ -1104,8 +1112,12 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     }
   };
 
+  /** Whether the last pass left an item waiting for GitHub to compute its mergeability (COMPUTING_WAIT). */
+  let computing = false;
+
   /** One pass over the line: in-flight items first (a crashed runner left them), then in order. */
   const pass = (): PendingMerges | "restart" => {
+    computing = false;
     fetch();
     let l = readLedger(main);
     const pending: PendingMerges = new Map();
@@ -1138,6 +1150,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       }
       let s = schedule(main, x, c, readLedger(main), cfg, pending, turns);
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
+      if (s.act === "wait" && s.computing) computing = true;
       if (s.act === "merge") merges++;
       const progress = step(x, s);
       if (progress === "restart") return progress;
@@ -1162,11 +1175,27 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   let pending: PendingMerges = new Map();
   try {
     const end = Date.now() + o.timeout * 1000;
+    // Looks again since the last merge of this run: bounded, and counted afresh after each merge (finitely many).
+    let looks = 0;
+    let mergedSeen = 0;
     for (;;) {
       beat(main);
       const progress = pass();
       if (progress === "restart") continue;
       pending = progress;
+      if (report.merged.length !== mergedSeen) {
+        mergedSeen = report.merged.length;
+        looks = 0;
+      }
+      // A merge in this run left another item waiting while GitHub recomputes its mergeability, or a merge just
+      // submitted isn't confirmed yet (it holds the line): look again in a few seconds, so one round merges every
+      // item that is ready, not only those GitHub had already computed.
+      const confirming = [...pending.values()].some((p) => p.kind === "serial" && p.confirming);
+      if (((computing && mergedSeen > 0) || confirming) && looks < SETTLE_LOOKS) {
+        looks++;
+        sleepMs(settleMs());
+        continue;
+      }
       const l = readLedger(main);
       const inLine = (l.merges ?? []).some((x) => x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && x.approved));
       if (!o.watch || (!pending.size && !inLine) || Date.now() >= end) break;

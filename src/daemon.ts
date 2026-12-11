@@ -18,9 +18,9 @@ import { dirname, join } from "node:path";
 import { worktreesRoot } from "./config.ts";
 import { gitOut } from "./git.ts";
 import { isGit } from "./project.ts";
-import { readLedger } from "./ledger.ts";
+import { readLedger, stateDir } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
-import { IN_FLIGHT, leaseLive, runQueue } from "./mq.ts";
+import { IN_FLIGHT, leaseLive, runQueue, type RunReport } from "./mq.ts";
 import { die, run, shellWords, stamp } from "./util.ts";
 import { selfCommand } from "./messages.ts";
 import { forgetRepos, knownRepos, readJson, rememberRepo, stateHome, writeJson } from "./repos.ts";
@@ -185,6 +185,24 @@ export function runWorker(main: string, remove: (branch: string) => void): void 
   }
   const r = runQueue(main, { watch: false, interval: 60, timeout: 0, dryRun: false, by: `daemon@${hostname()}`, remove });
   for (const e of r.events) log(`${main}: ${e.id} ${e.branch} ${e.from} → ${e.to}${e.why ? ` (${e.why})` : ""}`);
+  logWaits(main, r.waiting);
+}
+
+/**
+ * Why each item still waits (or is blocked), in the log only when it changed since the round before: the last
+ * reasons logged are kept in the repo's state dir (mq-waits.json), so a long wait is one line, not one per round.
+ */
+function logWaits(main: string, waiting: RunReport["waiting"]): void {
+  const f = join(stateDir(main), "mq-waits.json");
+  const before = readJson<Record<string, string>>(f, {});
+  const now: Record<string, string> = {};
+  for (const w of waiting) {
+    if (w.step.act !== "wait" && w.step.act !== "blocked") continue;
+    const why = `${w.step.act === "wait" ? "waits" : "blocked"}: ${w.step.why}`;
+    now[w.id] = why;
+    if (before[w.id] !== why) log(`${main}: ${w.id} ${w.branch} ${w.state} ${why}`);
+  }
+  if (JSON.stringify(now) !== JSON.stringify(before)) writeJson(f, now);
 }
 
 /**

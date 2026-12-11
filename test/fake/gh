@@ -23,6 +23,7 @@ const squash = (pr: FakePr) => {
   git("update-ref", `refs/heads/${pr.base}`, c);
   // GitHub keeps a merged PR's head where it merged, whatever is pushed to its branch afterwards.
   Object.assign(pr, { state: "MERGED", sha: c, mergedHead: git("rev-parse", pr.head).out });
+  if (s.unknownAfterMerge) for (const p of Object.values(s.prs ?? {})) if (p.state === "OPEN") p.unknownViews = s.unknownAfterMerge;
 };
 
 const flag = (name: string) => {
@@ -70,6 +71,10 @@ else if (args[0] === "api" && args[1] === "graphql") {
     });
     process.exit(0);
   }
+  if (pr.confirming && --pr.confirming === 0) {
+    delete pr.confirming;
+    squash(pr);
+  }
   if (pr.mergeQueue === "queued" && pr.mergeAfterPolls && --pr.mergeAfterPolls === 0) {
     squash(pr);
     delete pr.mergeQueue;
@@ -99,6 +104,8 @@ else if (args[0] === "api" && args[1] === "graphql") {
   if (sub === "view") {
     const conflict = pr.state === "OPEN" && !git("merge-tree", "--write-tree", pr.base, pr.head).ok;
     const behind = pr.state === "OPEN" && count(`${pr.head}..${pr.base}`) > 0;
+    const unknown = pr.state === "OPEN" && (pr.unknownViews ?? 0) > 0;
+    if (unknown) pr.unknownViews!--;
     out({
       id: "PR_" + n,
       number: Number(n),
@@ -106,8 +113,8 @@ else if (args[0] === "api" && args[1] === "graphql") {
       headRefOid: headOid(pr),
       state: pr.state,
       mergeCommit: pr.sha ? { oid: pr.sha } : null,
-      mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
-      mergeStateStatus: conflict ? "DIRTY" : behind && !s.behindAllowed ? "BEHIND" : pr.checks === "pending" ? "BLOCKED" : "CLEAN",
+      mergeable: unknown ? "UNKNOWN" : conflict ? "CONFLICTING" : "MERGEABLE",
+      mergeStateStatus: unknown ? "UNKNOWN" : conflict ? "DIRTY" : behind && !s.behindAllowed ? "BEHIND" : pr.checks === "pending" ? "BLOCKED" : "CLEAN",
       baseRefName: pr.base,
       headRefName: pr.head,
       statusCheckRollup: pr.rollup ?? (pr.checks === "none" ? [] : [{ name: "ci", conclusion: pr.checks === "pass" ? "SUCCESS" : pr.checks === "fail" ? "FAILURE" : "", state: pr.checks === "pending" ? "PENDING" : "" }]),
@@ -119,7 +126,8 @@ else if (args[0] === "api" && args[1] === "graphql") {
       save(s);
       process.exit(0);
     }
-    squash(pr);
+    if (pr.confirmAfterPolls) pr.confirming = pr.confirmAfterPolls;
+    else squash(pr);
   } else if (sub === "update-branch") {
     const tree = git("merge-tree", "--write-tree", pr.head, pr.base);
     if (!tree.ok) process.exit(1);

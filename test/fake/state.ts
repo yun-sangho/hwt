@@ -29,6 +29,8 @@ export interface FakeState {
   sendFailures?: number;
   /** Branch protection doesn't require PRs up to date: a behind PR reports CLEAN, not BEHIND. */
   behindAllowed?: boolean;
+  /** After a merge GitHub recomputes the other open PRs' mergeability: they read UNKNOWN for this many views. */
+  unknownAfterMerge?: number;
   /** Workflow runs for gh run list: by workflow and head commit. */
   runs?: FakeRun[];
 }
@@ -58,6 +60,12 @@ export interface FakePr {
   sha?: string;
   /** The head it merged at (set by the fake's squash; a test may set it). */
   mergedHead?: string;
+  /** Views left that read mergeable UNKNOWN (GitHub still computing). */
+  unknownViews?: number;
+  /** gh pr merge succeeds, but GitHub shows it merged only after this many status reads. */
+  confirmAfterPolls?: number;
+  /** Status reads left before a merge accepted with confirmAfterPolls shows. */
+  confirming?: number;
 }
 
 const file = () => process.env.HWT_FAKE_STATE ?? "/tmp/hwt-fake-state.json";

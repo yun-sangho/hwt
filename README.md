@@ -221,7 +221,10 @@ whose queue a main's `mq run --watch` holds. Repos don't wait for each other: a 
 worker while one runs, so its merges stay in order (one at a time with a deploy check). A check cut
 off by a daemon restart runs again from the start on the next round; `verifyTimeout` ends the verify
 script's whole process group. `hwt mq daemon status` shows each repo's worker and the deploy checks
-running now (`deploy_checks`: kind, how long, timeout). Only one daemon runs at a time. `hwt mq daemon install` keeps it up with
+running now (`deploy_checks`: kind, how long, timeout). A worker merges every ready PR in one round: after
+a merge GitHub recomputes the other PRs' mergeability for a few seconds, and the worker looks again every
+few seconds (up to a minute after its last merge) rather than leaving them to the next round. The log
+says why each item waits, once per change of reason. Only one daemon runs at a time. `hwt mq daemon install` keeps it up with
 launchd on macOS (log: `~/Library/Logs/hwt/mq-daemon.log`); it records your current `PATH`, so
 `gh`, `hc` and your repos' `verify`/`gc` commands resolve the same as in your shell. Rerun install
 after changing `PATH`.
