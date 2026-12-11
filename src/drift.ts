@@ -2,17 +2,27 @@
 // the ledger and the disk (it runs at every session start); syncGitHub asks GitHub and closes what it can prove
 // over (the mq daemon runs it now and then, hwt sync on demand).
 import { existsSync } from "node:fs";
-import { readLedger, updateLedger, type Ledger } from "./ledger.ts";
-import { noteOver, owns } from "./session.ts";
+import { afterMerge, afterMergeFound, afterMergeKey, type AfterMerge, type AfterMergeRecord } from "./aftermerge.ts";
+import { langFor } from "./config.ts";
+import * as herdr from "./herdr.ts";
+import { readLedger, updateLedger, type Ledger, type Merge } from "./ledger.ts";
+import { messages } from "./messages.ts";
+import { baseBranch, hasOrigin } from "./mq.ts";
+import { noteOver, notifyMain, owns } from "./session.ts";
 import { basename, has, run, stamp } from "./util.ts";
 
 export interface Drift {
-  kind: "task_without_worktree" | "task_pr_closed" | "worktree_gone" | "worktree_merged" | "keep_note_over";
+  kind:
+    | "task_without_worktree" | "task_pr_closed" | "worktree_gone" | "worktree_merged" | "keep_note_over"
+    | "commits_after_merge" | "dirty_after_merge";
   task?: string;
   branch?: string;
   /** keep_note_over: the note's n, as hwt status and hwt note --drop count it. */
   note?: number;
   pr?: number;
+  /** commits_after_merge: how many, and whether some are on origin. */
+  commits?: number;
+  pushed?: boolean;
   /** What to run (after asking the person, where it says so). */
   fix: string;
 }
@@ -28,6 +38,8 @@ const LIVE_MERGE = (s: string) => !["done", "failed", "dropped"].includes(s);
  * - worktree_merged: hwt sync found the PR of an open worktree merged outside the queue.
  * - keep_note_over: a --keep note whose branch, or everything it names, is over. It is still shown at every start;
  *   this asks the main to check with the person whether it still holds.
+ * - commits_after_merge / dirty_after_merge: the merge queue's cleanup or hwt sync found work on a merged branch
+ *   past the head that merged (pushed or not), or uncommitted changes in its worktree: none of it is in the merge.
  */
 export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[] {
   const out: Drift[] = [];
@@ -53,15 +65,141 @@ export function ledgerDrift(l: Ledger, me: string, o: { git: boolean }): Drift[]
     }
   }
   if (o.git) {
+    const after = afterMergeRecords(l);
+    for (const x of after) {
+      if (!mine(l.worktrees[x.branch]?.owner)) continue;
+      out.push(...afterMergeDrift(x.branch, x.pr, x.path, x.after));
+    }
+    // Work after the merge says what to do with that worktree; worktree_merged's rm -D would lose it.
+    const afterBranches = new Set(after.map((x) => x.branch));
     for (const [b, w] of Object.entries(l.worktrees)) {
       if (w.state !== "active" || !mine(w.owner)) continue;
       if (!existsSync(w.path)) out.push({ kind: "worktree_gone", branch: b, fix: `hwt rm ${b} (records it as removed)` });
-      else if (w.pr_merged && !live(b)) {
+      else if (w.pr_merged && !live(b) && !afterBranches.has(b)) {
         out.push({ kind: "worktree_merged", branch: b, pr: w.pr_merged, fix: `PR #${w.pr_merged} is merged: ask the person, then hwt rm -D --kill-agents ${basename(w.path)}` });
       }
     }
   }
   return out;
+}
+
+function afterMergeDrift(branch: string, pr: number | null, path: string, a: AfterMergeRecord): Drift[] {
+  const out: Drift[] = [];
+  const h = a.merged_head.slice(0, 7);
+  const what = pr ? `PR #${pr}` : `the merge of ${branch}`;
+  const wt = basename(path);
+  if (a.commits) {
+    out.push({
+      kind: "commits_after_merge", branch, ...(pr ? { pr } : {}), commits: a.commits, pushed: a.pushed,
+      fix: `${a.commits} commit(s) on ${branch} after ${what} merged (at ${h})${a.pushed ? ", pushed to origin," : ""} are not in it: don't report them as shipped. ` +
+        `Its working session, if live, was told to put them in a new PR; if it isn't, ask the person: a new worktree for them (git cherry-pick ${h}..${a.pushed ? `origin/${branch}` : branch} onto the base), or drop them` +
+        `${a.pushed ? ` (git push origin --delete ${branch})` : ""}`,
+    });
+  }
+  if (a.dirty) {
+    out.push({
+      kind: "dirty_after_merge", branch, ...(pr ? { pr } : {}),
+      fix: `${wt} has uncommitted changes after ${what} merged, so it can't be removed (hwt rm: uncommitted changes) and they are in no PR. ` +
+        `Its working session, if live, was told to commit them to a new branch and PR; if the person says to discard them: hwt rm -f -D --kill-agents ${wt}`,
+    });
+  }
+  return out;
+}
+
+/** Look at merges done this long ago at most for work after them. */
+export const AFTER_MERGE_DAYS = 30;
+
+/** When a merge item was done (its last move), as epoch ms. */
+const doneAt = (x: Merge) => Date.parse(x.history?.at(-1)?.at ?? x.requested);
+
+/**
+ * Merged branches to look at for work after the merge: done merges with a merged head (the latest for their
+ * branch, and no later request from the same worktree: a new PR from there carries the follow-up), and open
+ * worktrees hwt sync found merged outside the queue.
+ */
+function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: number | null; path: string; head: string; active: boolean; item?: string }[] {
+  const merges = l.merges ?? [];
+  const out: ReturnType<typeof afterMergeCandidates> = [];
+  merges.forEach((x, i) => {
+    if (x.state !== "done" || !x.merged_head) return;
+    if (merges.slice(i + 1).some((y) => y.state !== "dropped" && (y.branch === x.branch || y.path === x.path))) return;
+    if (now - doneAt(x) > AFTER_MERGE_DAYS * 86_400_000) return;
+    const w = l.worktrees[x.branch];
+    // The branch name taken again by a worktree made after this was queued (its own worktree came before):
+    // new work, not left over from this merge.
+    if (w && Date.parse(w.created) > Date.parse(x.requested)) return;
+    out.push({ branch: x.branch, pr: x.pr, path: x.path, head: x.merged_head, active: w?.state === "active" && w.path === x.path, item: x.id });
+  });
+  for (const [b, w] of Object.entries(l.worktrees)) {
+    if (w.state !== "active" || !w.pr_merged || !w.merged_head) continue;
+    if (merges.some((y) => y.branch === b && y.state !== "dropped")) continue;
+    out.push({ branch: b, pr: w.pr_merged, path: w.path, head: w.merged_head, active: true });
+  }
+  return out;
+}
+
+/** Recorded work after a merge, wherever it is recorded (merge item, or worktree merged outside the queue). */
+function afterMergeRecords(l: Ledger): { branch: string; pr: number | null; path: string; after: AfterMergeRecord }[] {
+  const out: ReturnType<typeof afterMergeRecords> = [];
+  for (const x of l.merges ?? []) if (x.after_merge && afterMergeFound(x.after_merge)) out.push({ branch: x.branch, pr: x.pr, path: x.path, after: x.after_merge });
+  for (const [b, w] of Object.entries(l.worktrees)) if (w.after_merge && afterMergeFound(w.after_merge)) out.push({ branch: b, pr: w.pr_merged ?? null, path: w.path, after: w.after_merge });
+  return out;
+}
+
+export interface AfterMergeFound {
+  branch: string;
+  pr: number | null;
+  commits: number;
+  pushed: boolean;
+  dirty: boolean;
+}
+
+/**
+ * Look at merged branches for work after the merge (see afterMergeCandidates): record it for ledger_drift, and
+ * when it is new or changed, tell the working session (if live) how to put it in a new PR and its main (a
+ * record). What is gone, or now on its way in a new PR, is cleared.
+ */
+export function checkAfterMerge(main: string, now = Date.now()): AfterMergeFound[] {
+  const l = readLedger(main);
+  const cands = afterMergeCandidates(l, now);
+  const stale = (l.merges ?? []).some((x) => x.after_merge) || Object.values(l.worktrees).some((w) => w.after_merge);
+  if (!cands.length && !stale) return [];
+  if (cands.length && hasOrigin(main)) run(["git", "fetch", "-q", "--prune", "origin"], { cwd: main });
+  const base = baseBranch(main);
+  const seen = new Map<string, { c: (typeof cands)[number]; a: AfterMerge | null }>();
+  for (const c of cands) seen.set(c.item ?? `wt:${c.branch}`, { c, a: afterMerge(main, { branch: c.branch, path: c.active ? c.path : null, head: c.head, base }) });
+  const found: AfterMergeFound[] = [];
+  const tell: { c: (typeof cands)[number]; a: AfterMerge }[] = [];
+  const apply = (key: string, rec: { after_merge?: AfterMergeRecord }) => {
+    const s = seen.get(key);
+    // Not looked at (no longer a candidate) or nothing there: cleared. Not comparable (null): left as it was.
+    if (!s) return void delete rec.after_merge;
+    if (!s.a) return;
+    if (!afterMergeFound(s.a)) return void delete rec.after_merge;
+    const k = afterMergeKey(s.a);
+    const prev = rec.after_merge;
+    rec.after_merge = { ...s.a, at: prev && afterMergeKey(prev) === k ? prev.at : stamp(), ...(prev?.told ? { told: prev.told } : {}) };
+    if (prev?.told !== k) {
+      rec.after_merge.told = k;
+      tell.push({ c: s.c, a: s.a });
+    }
+    found.push({ branch: s.c.branch, pr: s.c.pr, commits: s.a.commits, pushed: s.a.pushed, dirty: s.a.dirty });
+  };
+  updateLedger(main, (x) => {
+    for (const y of x.merges ?? []) if (y.after_merge || seen.has(y.id)) apply(y.id, y);
+    for (const [b, w] of Object.entries(x.worktrees)) if (w.after_merge || seen.has(`wt:${b}`)) apply(`wt:${b}`, w);
+  });
+  const m = messages(langFor(main));
+  const owners = readLedger(main);
+  for (const { c, a } of tell) {
+    const text = `${m.tags.afterMerge} ${c.item ? `${c.item} ` : ""}${c.branch}: ${m.afterMergeWorker(c.pr, c.branch, a, base)}`;
+    const agent = c.active ? herdr.agentIn(c.path)?.address : undefined;
+    if (agent) herdr.send(agent, text);
+    const owner = owners.worktrees[c.branch]?.owner;
+    const line = `${m.tags.afterMerge} ${c.branch}${c.pr ? ` PR #${c.pr}` : ""}: ${a.commits ? `${a.commits} commit(s)${a.pushed ? " (pushed)" : ""} after the merge` : ""}${a.commits && a.dirty ? ", " : ""}${a.dirty ? "uncommitted changes" : ""} not in it${agent ? "; its working session was told" : "; no live working session: see ledger_drift"}`;
+    if (owner) notifyMain(main, owner, { branch: c.branch, path: c.path, text: line, wake: false });
+  }
+  return found;
 }
 
 /** Sync at most this often from the daemon (hwt sync always runs). */
@@ -72,15 +210,17 @@ export interface SyncResult {
   tasks_done: { id: string; branch: string; pr: number }[];
   prs_closed: { id: string; branch: string; pr: number }[];
   worktrees_merged: { branch: string; pr: number }[];
+  /** Merged branches with work after the merge, not in it (see checkAfterMerge). */
+  after_merge: AfterMergeFound[];
   skipped?: string;
 }
 
 /** The newest PR from <branch> as gh sees it, or null (none, or gh failed). */
-function latestPr(main: string, branch: string): { number: number; state: string } | null {
-  const r = run(["gh", "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number,state"], { cwd: main });
+function latestPr(main: string, branch: string): { number: number; state: string; headRefOid?: string } | null {
+  const r = run(["gh", "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number,state,headRefOid"], { cwd: main });
   if (!r.ok) return null;
   try {
-    const v = JSON.parse(r.out) as { number: number; state: string }[];
+    const v = JSON.parse(r.out) as { number: number; state: string; headRefOid?: string }[];
     return v.sort((a, b) => b.number - a.number)[0] ?? null;
   } catch {
     return null;
@@ -93,7 +233,7 @@ function latestPr(main: string, branch: string): { number: number; state: string
  * worktree whose PR was merged is marked (pr_merged). It never removes a worktree or drops a task by itself.
  */
 export function syncGitHub(main: string, o: { force?: boolean; now?: number } = {}): SyncResult {
-  const res: SyncResult = { checked: [], tasks_done: [], prs_closed: [], worktrees_merged: [] };
+  const res: SyncResult = { checked: [], tasks_done: [], prs_closed: [], worktrees_merged: [], after_merge: [] };
   const now = o.now ?? Date.now();
   const l = readLedger(main);
   if (!o.force && l.synced && now - Date.parse(l.synced) < SYNC_EVERY_MS) return { ...res, skipped: "synced recently" };
@@ -102,7 +242,7 @@ export function syncGitHub(main: string, o: { force?: boolean; now?: number } = 
   const branches = new Set<string>();
   for (const t of l.tasks ?? []) if (t.state === "running" && t.branch && !live(t.branch)) branches.add(t.branch);
   for (const [b, w] of Object.entries(l.worktrees)) if (w.state === "active" && !w.pr_merged && !live(b)) branches.add(b);
-  const found = new Map<string, { number: number; state: string }>();
+  const found = new Map<string, { number: number; state: string; headRefOid?: string }>();
   for (const b of branches) {
     res.checked.push(b);
     const pr = latestPr(main, b);
@@ -127,9 +267,11 @@ export function syncGitHub(main: string, o: { force?: boolean; now?: number } = 
       const pr = w.state === "active" ? found.get(b) : undefined;
       if (pr?.state === "MERGED" && !w.pr_merged) {
         w.pr_merged = pr.number;
+        if (pr.headRefOid) w.merged_head = pr.headRefOid;
         res.worktrees_merged.push({ branch: b, pr: pr.number });
       }
     }
   });
+  res.after_merge = checkAfterMerge(main, now);
   return res;
 }

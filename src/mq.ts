@@ -21,6 +21,7 @@ import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
+import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge } from "./aftermerge.ts";
 import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -208,7 +209,7 @@ export function prInfo(main: string, pr: number): PrInfo | null {
 }
 
 type MergeStatus =
-  | { kind: "merged"; sha: string }
+  | { kind: "merged"; sha: string; head: string | null }
   | { kind: "queued"; queue: string }
   | { kind: "closed" | "open" | "pending" | "unknown" };
 
@@ -244,14 +245,15 @@ function mergeState(pr: Record<string, unknown> | null): MergeStatus {
   if (pr?.state === "CLOSED") return { kind: "closed" };
   if (pr?.state === "OPEN") return { kind: "open" };
   if (pr?.state === "MERGED" && isObject(pr.mergeCommit) && typeof pr.mergeCommit.oid === "string" && pr.mergeCommit.oid) {
-    return { kind: "merged", sha: pr.mergeCommit.oid };
+    // A merged PR's head stays the one GitHub merged, whatever is pushed to its branch afterwards.
+    return { kind: "merged", sha: pr.mergeCommit.oid, head: nonemptyString(pr.headRefOid) };
   }
   return { kind: "unknown" };
 }
 
 function mergeStatus(main: string, number: number | null): MergeStatus {
   if (number === null) return { kind: "unknown" };
-  const pr = readGhJson(main, ["pr", "view", String(number), "--json", "state,mergeCommit,id,url"]);
+  const pr = readGhJson(main, ["pr", "view", String(number), "--json", "state,mergeCommit,headRefOid,id,url"]);
   if (!pr) return { kind: "unknown" };
   const state = mergeState(pr);
   if (state.kind !== "open") return state;
@@ -260,7 +262,7 @@ function mergeStatus(main: string, number: number | null): MergeStatus {
 
   const current = readGhJson(main, [
     "api", "graphql", "--hostname", ref.host, "-f", `id=${ref.id}`,
-    "-f", "query=query($id:ID!){node(id:$id){...on PullRequest{state mergeCommit{oid} mergeQueueEntry{id mergeQueue{id}} autoMergeRequest{enabledAt}}}}",
+    "-f", "query=query($id:ID!){node(id:$id){...on PullRequest{state headRefOid mergeCommit{oid} mergeQueueEntry{id mergeQueue{id}} autoMergeRequest{enabledAt}}}}",
     "--jq", ".data.node",
   ]);
   const observed = mergeState(current);
@@ -747,9 +749,16 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   };
 
   /** Merged: record it, then (unless batching, which checks later) the deploy check and cleanup. */
-  const finish = (x: Merge, sha: string, why: string | null): "done" | "deferred" => {
+  const finish = (x: Merge, sha: string, why: string | null, head: string | null): "done" | "deferred" => {
     const { id } = x;
     const verified = x.state === "cleaning" && x.sha === sha;
+    if (head && !x.merged_head) {
+      x.merged_head = head;
+      updateLedger(main, (l) => {
+        const y = (l.merges ?? []).find((z) => z.id === id);
+        if (y) y.merged_head ??= head;
+      });
+    }
     if (!verified && (x.state !== "verifying" || x.sha !== sha)) {
       moveItem(id, "verifying", why, (y) => { y.sha = sha; });
       if (x.state !== "verifying" && x.state !== "cleaning") report.merged.push(x.branch);
@@ -895,6 +904,20 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const w = l.worktrees[x.branch];
     const ownMain = !!w?.self_main;
     let talking: string | null = null;
+    // Work on the branch past the merged head (a push after the merge, a commit or an edit in its worktree) isn't
+    // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
+    fetch();
+    const head = x.merged_head ?? readLedger(main).merges?.find((y) => y.id === id)?.merged_head;
+    const after = head ? afterMerge(main, { branch: x.branch, path: w?.state === "active" ? x.path : null, head, base: baseBranch(main) }) : null;
+    const unmerged = afterMergeFound(after);
+    if (unmerged) {
+      notes.push(`not in the merge: ${describeAfterMerge(after)}`);
+      const told = giveBack(x, `${m.tags.afterMerge} ${id} ${x.branch}: ${m.afterMergeWorker(x.pr, x.branch, after, baseBranch(main))}`, false);
+      updateLedger(main, (l2) => {
+        const y = (l2.merges ?? []).find((z) => z.id === id);
+        if (y) y.after_merge = { ...after, at: stamp(), ...(told ? { told: afterMergeKey(after) } : {}) };
+      });
+    }
     if (ownMain) notes.push("worktree kept: its session is a main of its own");
     else if (w?.state === "active" && w.hold) notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
     else if (w?.state === "active" && (talking = stillTalking(x))) {
@@ -912,6 +935,8 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       });
       notes.push(`worktree kept: ${why}`);
       tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(wt, why)}`);
+    } else if (w?.state === "active" && unmerged) {
+      notes.push("worktree kept: work after the merge");
     } else if (w?.state === "active") {
       try {
         o.remove(x.branch);
@@ -919,7 +944,8 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         notes.push(`hwt rm failed: ${(e as Error).message}`);
       }
     }
-    if (hasOrigin(main) && hasRef(main, `refs/remotes/origin/${x.branch}`)) run(["git", "push", "-q", "origin", "--delete", x.branch], { cwd: main });
+    if (after?.pushed) notes.push(`origin/${x.branch} kept`);
+    else if (hasOrigin(main) && hasRef(main, `refs/remotes/origin/${x.branch}`)) run(["git", "push", "-q", "origin", "--delete", x.branch], { cwd: main });
     if (cfg.gc) {
       const g = run(["sh", "-c", cfg.gc], { cwd: main });
       if (!g.ok) notes.push(`gc failed: ${tail(g.err || g.out, 3)}`);
@@ -947,7 +973,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const status = mergeStatus(main, x.pr);
     switch (status.kind) {
       case "merged":
-        if (finish(x, status.sha, null) === "deferred") {
+        if (finish(x, status.sha, null, status.head) === "deferred") {
           fetch(); // the next item's checks see this merge on the base
           return "next";
         }
@@ -981,7 +1007,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       case "merged_elsewhere": {
         const status = mergeStatus(main, x.pr);
         if (status.kind !== "merged") return { kind: "serial", why: "can't confirm PR merge status (gh)" };
-        if (finish(x, status.sha, "merged outside the queue") === "deferred") {
+        if (finish(x, status.sha, "merged outside the queue", status.head) === "deferred") {
           fetch();
           return "next";
         }

@@ -56,6 +56,8 @@ export interface FakePr {
   mergeAfterPolls?: number;
   queueReadError?: boolean;
   sha?: string;
+  /** The head it merged at (set by the fake's squash; a test may set it). */
+  mergedHead?: string;
 }
 
 const file = () => process.env.HWT_FAKE_STATE ?? "/tmp/hwt-fake-state.json";
