@@ -1,14 +1,15 @@
 name: ci
+
+# PRs and main run on Linux only: macOS took ~3.5x as long and was the merge queue's bottleneck.
+# The shipped binaries are still tested on macOS (where hwt runs: Herdr, launchd, brew) in
+# release.yml, before anything is published.
 on:
   push:
     branches: [main]
   pull_request:
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

@@ -1,7 +1,8 @@
 name: release
 
 # A v* tag (pushed by hand, or created by auto-tag.yml after a version bump) builds the binaries,
-# publishes the GitHub release and bumps Formula/hwt.rb in yun-sangho/homebrew-tap.
+# publishes the GitHub release and bumps Formula/hwt.rb in yun-sangho/homebrew-tap, once the tests
+# pass on macOS.
 on:
   push:
     tags: ["v*"]
@@ -19,7 +20,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # CI runs on Linux only; the release is where macOS (the platform hwt runs on: launchd, brew) is
+  # tested. A failure here stops the release and the tap bump.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+
   release:
+    needs: test-macos
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
