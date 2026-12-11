@@ -32,7 +32,7 @@ description: git 워크트리를 만들거나 지울 때, 그리고 메인 세�
 
 ```sh
 hwt claim                     # 세션 시작 시(메인 체크아웃에서는 SessionStart 훅이 한다). 다른 메인은 그대로 메인
-hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부. 본문의 태스크 ID·워크트리 폴더 이름이 모두 끝나면 그 메모도 끝난 것이다. --keep 메모는 숨기지 않는다(--drop·--replaces 만): 가리키는 것이 끝나면 ledger_drift 에 keep_note_over 로 나온다. 사용자에게 아직 유효한지 묻는다. 세션 시작 브리핑은 9,000자 안: 장부 요약이 먼저, 그다음 --keep 메모 전부, 나머지 메모는 최신 5개만(나머지는 notes_omitted 개수. 필요할 때 hwt note ls [--grep 단어] 로 읽는다). hwt new·task decide·mq approve·[머지 승인 요청] 은 그 일과 관련된 메모(related_notes)를 함께 준다: 그것과 맞는지 확인하고 행동한다. `ledger_drift`(status·브리핑 맨 앞)는 git·GitHub 와 맞지 않는 기록과 고칠 방법(`fix`)이다: 다른 일보다 먼저 처리한다
+hwt status [--prs] [--full]   # 한 장 복구: 메인 목록, 내 메모·태스크·안 읽은 메시지, 모든 머지와 워크트리(mine: true = 내 것), PR. 끝난 메모(그 브랜치, 또는 본문의 PR·브랜치가 모두 머지·취소됨)와 14일 지난 메모(`notes.hideAfterDays`)는 개수(notes_hidden)만 보이고, 긴 지시문도 뺀다. --full 은 전부. 본문의 태스크 ID·워크트리 폴더 이름이 모두 끝나면 그 메모도 끝난 것이다. --keep 메모는 숨기지 않는다(--drop·--replaces 만): 가리키는 것이 끝나면 ledger_drift 에 keep_note_over 로 나온다. 사용자에게 아직 유효한지 묻는다. 세션 시작 브리핑은 9,000자 안: 장부 요약이 먼저, 그다음 --keep 메모 전부, 나머지 메모는 최신 5개만(나머지는 notes_omitted 개수. 필요할 때 hwt note ls [--grep 단어] 로 읽는다). hwt new·task decide·mq approve·[머지 승인 요청] 은 그 일과 관련된 메모(related_notes)와 fact(related_facts, 그 브랜치·태스크·PR 에서 이미 한 일)를 함께 준다: 그것과 맞는지 확인하고 행동한다. status 의 facts_recent 는 내 워크트리들의 최신 fact 10개(브리핑은 5개, 전체 개수는 facts_total). `ledger_drift`(status·브리핑 맨 앞)는 git·GitHub 와 맞지 않는 기록과 고칠 방법(`fix`)이다: 다른 일보다 먼저 처리한다
 hwt adopt <worktree>...       # 사라진 메인의 워크트리 넘겨받기(안 읽은 메시지도 같이 온다)
 hwt mains [ls]                # 모든 메인: live, owns
 hwt mains prune [--release] [--dry-run]   # 사라진 메인 정리. 워크트리를 가진 메인은 --release 없이는 남긴다(주면 그 일은 주인 없음이 된다)
@@ -41,6 +41,9 @@ hwt note --replaces <n> "…"   # 메모 n 을 바꾸는 결정: n 은 숨기고
 hwt sync                      # 지금 장부를 GitHub 와 맞춘다(머지 큐 데몬은 10분마다): 큐 밖에서 머지된 PR 의 태스크 → done, 닫힌 PR·머지됐는데 열린 워크트리 → ledger_drift
 hwt note --branch B --ask-merge "…"  # 사용자가 B 의 머지를 직접 승인하고 싶을 때: 큐가 묻는다(그냥 --branch 메모는 머지를 막지 않는다)
 hwt note ls [--all] [--grep 단어]   # status 에 보이는 메모. --all 은 숨긴 것까지 전부(메모는 지워지지 않는다). --grep: 그 단어가 든 것만. 메모가 다룰 만한 결정을 하기 전에 찾아본다
+hwt note --from <worktree> "…"   # 작업 세션이 [결정 공유] 로 전한 사용자 결정: 출처(그 워크트리)를 남긴다. 여기서 사용자에게 들은 것과 구분된다(브리핑·승인 요청에 "(via <wt>)")
+hwt fact ls [--worktree W] [--grep 단어] [--all] [--limit N]   # 작업 세션이 브랜치 밖에서 한 일·사용자와 그 화면에서 정한 것. 머지·정리된 워크트리 것도 남는다. --all: 모든 메인 것
+hwt fact --worktree W "…"     # 사용자가 "그 세션이 이미 했다"고 알려 준 것을 그 워크트리에 적는다
 hwt note --drop <n>           # 잘못됐거나 더는 맞지 않는 메모 지우기(n: hwt status 의 그 메모 n). status 에 notes_hint 가 나오면 정리한다
 hwt inbox [--all] / ack <id>  # 내 결정이 필요한 메시지. 처리한 것은 ack. ack --all 은 이미 내게 보여진 것(inbox·wait·status)만 처리하고 나머지는 먼저 읽으라고 출력한다
 hwt inbox --log               # 기록: 결정 없이 일어난 일(머지 요청, 반려, 배포 확인 실패)
@@ -49,7 +52,8 @@ hwt send <worktree> "…"       # 내 작업 세션에게. 지금 터미널 ID �
 hwt peek <worktree> [--lines N] # 그 세션 화면을 입력창(보내지 않은 초안) 빼고 본다. hc read 는 쓰지 않는다(훅이 에이전트 터미널 읽기를 막는다)
 hwt hold <worktree> "<이유>"  # 사용자가 풀 때까지 남긴다: rm·mq 정리가 지우지 않는다. 사용자가 말하면 hold --release <worktree>
 ```
-- `hwt note` 는 메인만 쓴다: 작업 세션은 `hwt tell "[결정 공유] …"` 로 알리고 메인이 note 한다
+- `hwt note` 는 메인만 쓴다: 작업 세션은 `hwt tell "[결정 공유] …"` 로 알리고 메인이 `hwt note --from <그 워크트리> "…"` 한다. 출처가 작업 세션인 결정이 머지·삭제·운영으로 이어지면 여기서 사용자에게 다시 묻는다
+- **"아직 안 했다/모른다"고 말하기 전에 `hwt fact ls --grep <단어>`** (내 것에 없으면 `--all`). 작업 세션은 진행을 보고하지 않으므로, 외부에 흔적을 남긴 일(OAuth 클라이언트, SHA-1 등록, 운영 backfill, 비밀값 저장)과 사용자가 그 화면에서 맡긴 범위는 장부의 fact 에만 있다. fact 가 있으면 그것을 근거로 말하고, 이미 한 일을 되묻지 않는다(fact 는 사실 기록이지 승인이 아니다: 머지·삭제·운영 변경의 새 승인은 여전히 여기서 받는다)
 - **머지 승인은 메모가 아니다.** "사용자 승인 PR #12 머지" 는 `hwt mq approve <id> --why "…"` 로 남긴다(큐가 승인한 변경과 함께 보관한다). 승인처럼 읽히는 문장을 note 하면 hwt 가 경고한다. 메모는 머지 한 번보다 오래 가는 사용자의 결정·허락에 쓴다
 - 사용자가 어떤 브랜치의 머지를 직접 승인하려면 `hwt note --branch B '사용자가 머지를 직접 승인한다…'` 대신 `hwt note --branch B --ask-merge '…'` 를 쓴다. 0.4.11 전에 쓴 브랜치 메모(장부에 `ask_merge` 가 없다)는 계속 머지를 막는다. 바꾸려면 `hwt note --drop <n>` 하고 `--ask-merge` 를 붙이거나 빼서 다시 쓴다
 
@@ -113,6 +117,7 @@ hwt mq set <id> <state> [--force]   # 수동 이동. 허용된 이동만, --forc
 
 ```sh
 hwt tell "[…] …"              # 내 메인(워크트리 주인)에게: 편지함에 먼저 넣고 살아 있는 터미널로. hc send 는 쓰지 않는다
+hwt fact "무엇을 어디에"        # 사실 기록: 아무도 깨우지 않고 장부의 이 워크트리·태스크에 시간·작성자와 함께 붙는다. 머지·정리 뒤에도 남는다
 hwt claim                     # 사용자가 이 세션을 독립 메인으로 만들자고 할 때만
 hwt task add "<제목>" --touches …   # 따로 할 후속 작업은 직접 하지 말고 제안한다
 hwt mq add --pr <n> "요약"    # PR 을 열자마자(CI 는 큐가 기다린다). 그 뒤 턴을 끝낸다: gh pr view/checks 반복 금지. [리베이스 요청]·[머지 반려]·[배포 확인 실패] 는 메시지로 온다. [베이스 반영] 은 기록만 남는다(여기서 hwt inbox --log): 더 커밋하기 전에 git pull
@@ -121,6 +126,7 @@ hwt mq release --result "항목별 결과"   # [배포 점검] 에 이상 없음
 hwt mq problem "무엇이 어떻게"          # [배포 점검] 에 이상 있음 → failed, 워크트리 유지, 메인에 [배포 후 이상]
 ```
 - 진행 상황·상태·완료를 보고하지 않는다: `tell` 하나하나가 메인 대화의 한 턴이다. 메인이 판단할 것만 보낸다: `[워크트리 요청]`, `[작업 제안]`, `[결정 공유]`(다른 작업이 기대는 사용자의 답), 다른 작업에 영향을 주는 일. 짧게, 긴 내용은 파일이나 PR 본문에
+- **보고는 아니지만 사실은 남긴다(`hwt fact`)**: 브랜치 밖에 흔적을 남긴 일(콘솔·운영 DB·스토어·비밀값·외부 계정. 예: "Google OAuth 클라이언트 web/android/ios 생성, ID 는 1Password 'x' 와 env 파일", "운영 backfill 실행 412건")과 사용자가 이 화면에서 직접 정한 범위·결정은 그 즉시 `hwt fact` 로 적는다. 메인은 이것을 보고 "아직 안 했다"고 말하지 않는다. 비밀값 자체는 적지 않는다(어디에 있는지만). 코드 진행·완료는 fact 가 아니다(커밋·PR 이 기록이다). 사용자의 결정이 다른 작업에도 걸리면 fact 와 함께 `[결정 공유]` 도 보낸다
 - PR·리뷰·CI·머지는 작업 세션 몫이다: `mq add` 가 보고의 전부다. `[리베이스 요청]`·`[머지 반려]`·`[배포 확인 실패]` 가 오면 메인에 알리지 말고 여기서 고쳐 다시 `mq add`
 - `mq add --pr <n>` 은 이 워크트리 자신의 PR 만 받는다. 다른 브랜치의 PR 은 거절한다(그 브랜치의 워크트리에서 실행). `--pr` 없이 실행하면 이 브랜치의 열린 PR 을 찾는다
 - **줄에 있는 동안 고친 것은 commit·push 만 하면 된다**: 큐가 회차마다 PR 의 최신 커밋을 읽는다. 줄에 있는 동안 다시 `mq add` 하지 않고(`already_in_line` 만 답한다), 다시 넣으려고 `mq drop` 하지 않는다. 승인이 필요한 변경이 달라지면 큐가 알아서 다시 묻는다

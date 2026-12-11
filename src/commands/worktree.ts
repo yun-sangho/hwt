@@ -10,6 +10,7 @@ import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
 import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
+import { relatedFacts } from "../facts.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--over-limit]";
@@ -109,10 +110,14 @@ export function cmdNew(args: string[]): void {
     });
   }
   // The person's earlier decisions about this branch or task: the main checks its --task against them.
-  const related = relatedNotes(main, readLedger(main), owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
+  const lNow = readLedger(main);
+  const related = relatedNotes(main, lNow, owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
+  // What was already done for this branch or task (an earlier worktree of it, outside its branch): don't redo it.
+  const facts = relatedFacts(main, lNow, { branches: [branch], tasks: taskId ? [taskId] : [] });
   const base = {
     path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}),
     ...(related.length ? { related_notes: related } : {}),
+    ...(facts.length ? { related_facts: facts } : {}),
   };
 
   if (nospace) {

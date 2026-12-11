@@ -20,6 +20,7 @@ import { appendInbox, readLedger, updateLedger, type Ledger, type Merge, type Me
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
+import { relatedFacts } from "./facts.ts";
 import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -1009,10 +1010,14 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           const owner = ownerOf(lNow, x.branch);
           const checks = checkList(x);
           // The person's earlier decisions about this branch, task or PR, so the main asks with them in hand.
-          const related = relatedNotes(main, lNow, owner ?? "", { branches: [x.branch], prs: x.pr ? [x.pr] : [] }).slice(0, 5);
+          const about = { branches: [x.branch], prs: x.pr ? [x.pr] : [] };
+          const related = relatedNotes(main, lNow, owner ?? "", about).slice(0, 5);
+          // What its working session did outside the branch (production, consoles, secrets) or settled with the person.
+          const facts = relatedFacts(main, lNow, about, 5);
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt mq approve ${x.id}` +
             (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt mq edit ${x.id} --verify … --post-deploy …)` : "") +
-            (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "");
+            (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
+            (facts.length ? `\nfacts: ${facts.join(" | ")}` : "");
           if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
           else warn(text);
         }

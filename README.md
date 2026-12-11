@@ -124,7 +124,8 @@ Main-session workflow
 hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
-hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] TEXT | note ls [--all] [--grep WORD] | note --drop N
+hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
+hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
 hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -208,6 +209,22 @@ dropped, the worktree removed), as with PRs and branches. A `--keep` note stays;
 earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`notes_hidden_by.replaced`), not
 deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
 stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
+
+Facts (`hwt fact "…"`) are what a working session did that left a trace outside its branch (a console, a
+production database, a store, a secret, an outside account) and what the person settled with it on its screen
+(scope, decisions). Working sessions don't report progress, so without them a main only knows what reached it
+by `hwt tell`, and tells the person "not done yet" about something done yesterday. A fact wakes no one: it is
+appended to `facts.jsonl` next to the ledger with its worktree, branch, task, time and writer, and never rewritten,
+so it outlives the worktree, the merge and the session. A working session writes about its own worktree; a main
+writes with `--worktree W` (removed worktrees too). `hwt fact ls` lists this main's worktrees' facts (`--all`:
+every main's; `--worktree`, `--grep`, `--limit`, default the newest 50). `hwt status` shows the 10 newest in
+`facts_recent` (the briefing 5, each cut at 160 characters, and they give way like the other lists), and
+`hwt new`, `hwt task decide`, `hwt mq approve` and `[merge approval]` requests bring the facts about their branch,
+task or PR (`related_facts`). A main checks `hwt fact ls --grep WORD` before saying something isn't done.
+
+A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
+keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
+for something the person said to the main.
 
 The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
 no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge

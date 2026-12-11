@@ -13,7 +13,7 @@ import { basename, die, has, printJson, run, runOut, warn } from "../util.ts";
 import { liveDaemon, serviceInstalled } from "../daemon.ts";
 import { hookPreToolUse } from "./peek.ts";
 import { claudeDir, claudeHooksMissing, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
-import { shownNotes } from "./session.ts";
+import { factsSummary, shownNotes } from "./session.ts";
 import { ledgerDrift } from "../drift.ts";
 
 const INIT_USAGE = "hwt init [--main-session] [--setup CMD] [--lang en|ko] [--force]";
@@ -198,6 +198,8 @@ const NOTE_MAX = 400;
  * about what they touch.
  */
 export const BRIEF_NOTES = 5;
+/** The newest facts the briefing carries (each cut at 160 characters); they give way like the other lists. */
+export const BRIEF_FACTS = 5;
 /** A --keep note is cut only past this (they all go in, so one very long one can't crowd out the rest). */
 const KEEP_MAX = 1000;
 
@@ -216,7 +218,7 @@ export function fitBrief(
 ): Record<string, unknown> {
   const size = (b: object) => intro.length + 1 + JSON.stringify(b).length + 1;
   const b: Record<string, unknown> = { ...base };
-  const lists = ["inbox_unacked", "worktrees", "tasks", "merges"].filter((k) => Array.isArray(b[k]));
+  const lists = ["facts_recent", "inbox_unacked", "worktrees", "tasks", "merges"].filter((k) => Array.isArray(b[k]));
   const trimmed: Record<string, number> = {};
   const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}… (hwt note ls)` : t);
   const keepNotes = notes.filter((n) => n.keep);
@@ -333,8 +335,10 @@ export async function cmdHook(args: string[]): Promise<void> {
         worktrees: Object.entries(l.worktrees)
           .filter(([b, w]) => w.state === "active" && mine(w.owner) && b !== key)
           .map(([b, w]) => ({ branch: b, title: w.title ?? null, session: w.session })),
+        // The newest things working sessions did outside their branches or settled with the person (hwt fact ls).
+        ...factsSummary(main, l, id, BRIEF_FACTS, 160),
         ...(hidden ? { notes_hidden: hidden, notes_hidden_by: shown.hidden } : {}),
-      }, shown.notes);
+      }, shown.notes.map((n) => (n.from_worktree ? { ...n, text: `(via ${n.from_worktree}) ${n.text}` } : n)));
       process.stdout.write(`${intro}\n${JSON.stringify(brief)}\n`);
     } else if (git) {
       process.stdout.write(m.sessionStartWorker(basename(main), basename(toplevel()!), currentBranch(), self) + "\n");

@@ -38,6 +38,11 @@ export interface Note {
   keep?: boolean;
   /** When a later note replaced this one (hwt note --replaces <n>): hidden, never deleted. */
   replaced?: string;
+  /**
+   * hwt note --from <worktree>: the main didn't hear this from the person; a working session relayed it (a
+   * [decision] tell). The worktree folder it came from, so the main can tell it from what the person said here.
+   */
+  from_worktree?: string;
 }
 
 export interface WorktreeRecord {

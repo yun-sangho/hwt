@@ -290,7 +290,8 @@ export interface About {
  * PRs. hwt hands these over when the main acts (new, task decide, mq approve, a merge approval request), so it
  * doesn't have to know which notes to look up.
  */
-export function relatedNotes(main: string, l: Ledger, me: string, about: About): { n: number; text: string; keep?: true }[] {
+/** What an action touches, widened: a task brings its branch, a PR its branch, a branch its tasks and PRs. */
+export function expandAbout(l: Ledger, about: About): { branches: Set<string>; tasks: Set<string>; prs: Set<number> } {
   const branches = new Set(about.branches ?? []);
   const tasks = new Set(about.tasks ?? []);
   const prs = new Set(about.prs ?? []);
@@ -298,9 +299,16 @@ export function relatedNotes(main: string, l: Ledger, me: string, about: About):
   for (const m of l.merges ?? []) if (m.pr && prs.has(m.pr)) branches.add(m.branch);
   for (const t of l.tasks ?? []) if (t.branch && branches.has(t.branch)) tasks.add(t.id);
   for (const m of l.merges ?? []) if (m.pr && branches.has(m.branch)) prs.add(m.pr);
+  // A worktree's folder name stands for its branch too (facts carry both).
+  for (const [b, w] of Object.entries(l.worktrees)) if (branches.has(b)) branches.add(basename(w.path));
+  return { branches, tasks, prs };
+}
+
+export function relatedNotes(main: string, l: Ledger, me: string, about: About): { n: number; text: string; keep?: true; from_worktree?: string }[] {
+  const { branches, tasks, prs } = expandAbout(l, about);
   if (!branches.size && !tasks.size && !prs.size) return [];
   const days = noteHideDays(main);
-  const out: { n: number; text: string; keep?: true }[] = [];
+  const out: { n: number; text: string; keep?: true; from_worktree?: string }[] = [];
   let n = 0;
   for (const x of l.notes) {
     if (!owns(me, x.owner)) continue;
@@ -310,7 +318,7 @@ export function relatedNotes(main: string, l: Ledger, me: string, about: About):
     // A branch the ledger doesn't know yet (hwt new is making it) is looked for by name too.
     const hit = (!!x.branch && branches.has(x.branch)) || r.branches.some((b) => branches.has(b)) || [...branches].some((b) => names(x.text, b)) ||
       r.tasks.some((t) => tasks.has(t)) || r.prs.some((p) => prs.has(p));
-    if (hit) out.push({ n, text: x.text, ...(x.keep ? { keep: true as const } : {}) });
+    if (hit) out.push({ n, text: x.text, ...(x.keep ? { keep: true as const } : {}), ...(x.from_worktree ? { from_worktree: x.from_worktree } : {}) });
   }
   return out;
 }
