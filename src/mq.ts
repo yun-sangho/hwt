@@ -508,6 +508,8 @@ export interface RunReport {
   /** Items still in line, with what they wait for. */
   waiting: { id: string; branch: string; state: MergeState; step: Step }[];
   unblocked_tasks: { id: string; title: string; owner: string | null }[];
+  /** Post-deploy checks deferred at release (hwt mq release --defer) of items done this run: the main's tasks now. */
+  deferred_tasks?: { id: string; branch: string; check: string; owner: string | null }[];
   dry_run?: boolean;
 }
 
@@ -798,7 +800,9 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const done = (x: Merge, why: string | null) => {
     moveItem(x.id, "done", why);
     const owner = ownerOf(readLedger(main), x.branch);
-    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}`;
+    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}` +
+      (x.deferred?.length ? `\n${m.deferredChecks(x.deferred)}` : "");
+    for (const d of x.deferred ?? []) (report.deferred_tasks ??= []).push({ id: d.task, branch: x.branch, check: d.check, owner });
     // A main that ran the runner itself has the result in its output already.
     if (owner && owner !== o.by) notifyMain(main, owner, { branch: x.branch, path: main, text, wake: true });
   };
