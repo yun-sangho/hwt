@@ -420,6 +420,59 @@ describe("main-session workflow", () => {
     expect(hwt(["inbox", "--all"], as("t1")).out.trim().split("\n")).toHaveLength(1);
   });
 
+  test("done: a worktree's work ends without a PR; the main hears what is left in it and asks the person", () => {
+    config({ mainSession: true });
+    terminal("t1", repo);
+    hwt(["claim"], as("t1"));
+    const wt = json(hwt(["new", "feat/d", "--no-space", "--title", "Bundle prep"], as("t1"))).path;
+    // Clean, nothing beyond the base: it wakes the main (inbox, not the log) and records itself.
+    const r = json(hwt(["done", "bundle", "ready"], { cwd: wt }));
+    expect(r).toMatchObject({ main: "t1", delivered: true, reported: true, state: { dirty: 0, ahead: 0, base: "main", hold: null } });
+    let sent = fake().sent.at(-1)!.text;
+    expect(sent).toStartWith("[done] bundle ready — feat-d: Bundle prep — nothing left in it");
+    expect(sent).toContain("Ask the person whether feat-d and its session can go; only on their yes: hwt rm -D --kill-agents feat-d");
+    expect(hwt(["inbox"], as("t1")).out).toContain("Ask the person");
+    expect(ledger().worktrees["feat/d"].done).toMatchObject({ summary: "bundle ready", inbox: r.id });
+    expect(json(hwt(["status"], as("t1"))).worktrees[0].ledger.done.summary).toBe("bundle ready");
+    // A commit never pushed and an uncommitted file: both are named, and what rm would drop with them.
+    writeFileSync(join(wt, "a.txt"), "a");
+    sh(["git", "add", "a.txt"], wt);
+    sh(["git", "commit", "-qm", "a"], wt);
+    writeFileSync(join(wt, "b.txt"), "b");
+    expect(json(hwt(["tell", "[done]", "looked into it"], { cwd: wt }))).toMatchObject({ reported: true, state: { dirty: 1, unpushed: null, ahead: 1 } });
+    sent = fake().sent.at(-1)!.text;
+    expect(sent).toContain("left in it: 1 uncommitted file(s), never pushed, 1 commit(s) not in main.");
+    expect(sent).toContain("-f drops the uncommitted files, -D the commits not in main");
+    expect(sent).toContain("hwt rm -f -D --kill-agents feat-d");
+    // Held: the hold's rule comes first.
+    hwt(["hold", "feat-d", "the person reads the notes"], as("t1"));
+    hwt(["done"], { cwd: wt });
+    sent = fake().sent.at(-1)!.text;
+    expect(sent).toContain("It is held (the person reads the notes): the hold comes first");
+    expect(sent).toContain('hwt rm --release-hold --person-said-done "<…>" -f -D --kill-agents feat-d');
+    // In the merge queue: nothing to report, the queue cleans it up.
+    const n = fake().sent.length;
+    const l = ledger();
+    l.merges = [{ id: "M1", branch: "feat/d", pr: 3, path: wt, from: "", note: "", requested: "", state: "queued", why: null }];
+    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+    const q = hwt(["done"], { cwd: wt });
+    expect(q.code).toBe(1);
+    expect(json(q)).toMatchObject({ reported: false });
+    expect(json(q).why).toContain("hwt mq drop M1");
+    expect(fake().sent.length).toBe(n);
+  });
+
+  test("done in Korean", () => {
+    config({ mainSession: true, lang: "ko" });
+    terminal("t1", repo);
+    hwt(["claim"], as("t1"));
+    const wt = json(hwt(["new", "feat/k", "--no-space"], as("t1"))).path;
+    hwt(["tell", "[완료] 조사 끝"], { cwd: wt });
+    const sent = fake().sent.at(-1)!.text;
+    expect(sent).toStartWith("[완료] 조사 끝 — feat-k — 남은 것 없음");
+    expect(sent).toContain("사용자에게 feat-k 와 그 세션을 지워도 되는지 묻는다. 그러라고 할 때만: hwt rm -D --kill-agents feat-k");
+  });
+
   test("several mains: each keeps its label, gets only its own worktrees' mail, tasks and merges", () => {
     config({ mainSession: true });
     terminal("t1", repo, 1);

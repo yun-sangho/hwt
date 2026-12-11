@@ -78,6 +78,8 @@ export interface WorktreeRecord {
   hold_talk?: { terminal: string; turn: number; working: boolean; at: string; sent?: number };
   /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
   hold_released?: { at: string; hold: string; person_said?: string; talk?: string }[];
+  /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
+  done?: { at: string; summary: string; inbox: string };
   /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */
   pr_merged?: number;
   state: "active" | "removed";
