@@ -3,7 +3,7 @@ import { existsSync, rmdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "../args.ts";
 import { adapterFor } from "../agents.ts";
-import { checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot } from "../config.ts";
+import { activeLimit, checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot } from "../config.ts";
 import { currentBranch, git, gitOut, isDirty, newBranchStart, realpath, samePath, toplevel, worktreeList } from "../git.ts";
 import { childKey, findChild, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
@@ -13,7 +13,7 @@ import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "..
 import { relatedFacts } from "../facts.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
-const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--over-limit]";
+const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
 
 export function worktreePath(main: string, branchOrName: string): string {
   const base = join(worktreesRoot(), basename(main));
@@ -26,12 +26,37 @@ function setupPrefix(setup: string): string {
   return `echo ${shQuote(`hwt: setup: ${setup}`)}\n{\n${setup}\n} || echo 'hwt: setup failed; carrying on' >&2\n`;
 }
 
+/**
+ * How many checkouts the machine can run side by side is the repo's call (.hwt.json maxActive): refuse one more of
+ * this kind past it. A plain number counts every worktree; { code, light } counts each kind against its own.
+ * <except>: the worktree being made or changed, not counted.
+ */
+function refuseOverLimit(main: string, light: boolean, except: string): void {
+  const lim = activeLimit(mainConfig(main).maxActive, light);
+  if (!lim) return;
+  const open = Object.entries(readLedger(main).worktrees).filter(
+    ([b, w]) => b !== except && w.state === "active" && w.kind !== "folder" && !w.self_main && lim.counts(w) && existsSync(w.path),
+  );
+  if (open.length < lim.max) return;
+  const what = lim.split ? `${light ? "light" : "code"} worktrees` : "worktrees";
+  die(
+    `${open.length} ${what} are open and this repo allows ${lim.max} at once (.hwt.json ${lim.key}): ${open.map(([b]) => b).join(", ")}\n` +
+      (!lim.split
+        ? '  light work (research, docs, marketing) can be counted apart: .hwt.json "maxActive": { "code": N, "light": M } and hwt new … --light\n'
+        : light
+          ? ""
+          : "  work that runs no dev server or tests (research, docs, marketing) doesn't take a place here: hwt new … --light\n") +
+      "  the person said to start it now: pass --over-limit\n" +
+      '  otherwise queue it (hwt task decide <id> later --why "maxActive") until one is merged',
+  );
+}
+
 export function cmdNew(args: string[]): void {
   const a = parse(
     args,
     {
       opts: ["agent", "task", "title", "task-id", "resume-from", "dir", "hold", "verify"],
-      flags: ["fork", "no-space", "no-hooks", "over-limit"],
+      flags: ["fork", "no-space", "no-hooks", "light", "over-limit"],
       // Herdr starts every worktree agent on its own (no parent) and can't name a terminal; these are
       // accepted so old callers keep working. `hc run` is the way to get a child agent.
       ignored: { name: true, detach: false, attach: false },
@@ -41,6 +66,8 @@ export function cmdNew(args: string[]): void {
   const branch = a.pos[0];
   if (!branch || a.pos.length > 1) die(`usage: ${NEW_USAGE}`);
   const nospace = !!a.flag["no-space"];
+  // Research, docs, marketing: no dev server, no tests. It counts against maxActive.light, not .code.
+  const light = !!a.flag.light;
   let task = a.opt.task ?? "";
   const taskId = a.opt["task-id"];
   // What must hold in production after the deploy: kept in the ledger (worktree, task), checked in [post-deploy check].
@@ -77,20 +104,7 @@ export function cmdNew(args: string[]): void {
   } else if (existsSync(wt)) {
     warn(`reusing ${wt}`);
   } else {
-    // How many checkouts the machine can run side by side is the repo's call (.hwt.json maxActive).
-    const max = mainConfig(main).maxActive ?? 0;
-    if (max > 0 && !a.flag["over-limit"]) {
-      const open = Object.entries(readLedger(main).worktrees).filter(
-        ([, w]) => w.state === "active" && w.kind !== "folder" && !w.self_main && existsSync(w.path),
-      );
-      if (open.length >= max) {
-        die(
-          `${open.length} worktrees are open and this repo allows ${max} at once (.hwt.json maxActive): ` +
-            `${open.map(([b]) => b).join(", ")}\n  queue it (hwt task decide <id> later --why "maxActive") until one is merged, ` +
-            "or pass --over-limit if the person asked for it",
-        );
-      }
-    }
+    if (!a.flag["over-limit"]) refuseOverLimit(main, light, branch);
     const exists = git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], main).ok;
     const add = exists ? ["worktree", "add", wt, branch] : ["worktree", "add", "-b", branch, wt, newBranchStart(toplevel() ?? main)];
     if (!run(["git", ...add], { cwd: toplevel() ?? main, passthrough: true }).ok) die("git worktree add failed");
@@ -115,7 +129,7 @@ export function cmdNew(args: string[]): void {
   // What was already done for this branch or task (an earlier worktree of it, outside its branch): don't redo it.
   const facts = relatedFacts(main, lNow, { branches: [branch], tasks: taskId ? [taskId] : [] });
   const base = {
-    path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}),
+    path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}), ...(light ? { light: true } : {}),
     ...(related.length ? { related_notes: related } : {}),
     ...(facts.length ? { related_facts: facts } : {}),
   };
@@ -130,6 +144,7 @@ export function cmdNew(args: string[]): void {
     updateLedger(main, (l) => {
       l.worktrees[branch] = {
         path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), state: "active",
+        ...(light ? { light: true } : {}),
         ...(a.opt.hold ? { hold: a.opt.hold } : {}),
         ...(verify.length ? { verify } : {}),
       };
@@ -190,6 +205,7 @@ export function cmdNew(args: string[]): void {
       path: wt, title: title || prev?.title || "", agent: kind, terminal: null, name: null, session,
       task: task ? task.slice(0, 600) : (prev?.task ?? ""), owner: owner ?? prev?.owner ?? null,
       created: prev?.created ?? stamp(), state: "active",
+      ...(light || prev?.light ? { light: true } : {}),
       ...((a.opt.hold ?? prev?.hold) ? { hold: a.opt.hold ?? prev?.hold } : {}),
       ...((verify.length ? verify : prev?.verify)?.length ? { verify: verify.length ? verify : prev!.verify } : {}),
       ...(folder ? { kind: "folder" as const } : {}),
@@ -636,6 +652,33 @@ export function cmdSend(args: string[]): void {
   }
   countSend(main, dir, to);
   printJson({ worktree: label, title, terminal: to, sent: true });
+}
+
+const LIGHT_USAGE = "hwt light <worktree|branch> [--off [--over-limit]]";
+
+/**
+ * hwt light <worktree>: its work runs no dev server or tests (research, docs, marketing), so it counts against
+ * maxActive.light, not maxActive.code. --off: it does now (refused past maxActive.code unless --over-limit).
+ */
+export function cmdLight(args: string[]): void {
+  const a = parse(args, { flags: ["off", "over-limit"] }, LIGHT_USAGE);
+  const [target] = a.pos;
+  if (!target || a.pos.length > 1) die(`usage: ${LIGHT_USAGE}`);
+  const main = projectRoot();
+  mainOnly(main, "light");
+  const hit = findChild(readLedger(main), target);
+  if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
+  const [key, rec] = hit;
+  const light = !a.flag.off;
+  // A plain-number maxActive counts both kinds alike: changing kind takes no new place.
+  const split = typeof mainConfig(main).maxActive === "object";
+  if (split && !!rec.light !== light && !a.flag["over-limit"]) refuseOverLimit(main, light, key);
+  updateLedger(main, (l) => {
+    const w = l.worktrees[key]!;
+    if (light) w.light = true;
+    else delete w.light;
+  });
+  printJson({ worktree: isGit(main) ? basename(rec.path) : key, branch: key, light });
 }
 
 /** hwt title <worktree|branch|name> TEXT: rename the work (ledger, and the Herdr space of that child). */

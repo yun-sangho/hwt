@@ -76,6 +76,11 @@ export interface MergeQueueConfig {
   batch?: boolean | number;
 }
 
+export interface MaxActive {
+  code?: number;
+  light?: number;
+}
+
 /** .hwt.json at the repo root. */
 export interface RepoConfig {
   version?: number;
@@ -89,9 +94,11 @@ export interface RepoConfig {
   agent?: string;
   /**
    * Most worktrees open at once (what the machine can run side by side: dev servers, tests). hwt new refuses
-   * past it unless --over-limit. 0 or unset: no limit.
+   * past it unless --over-limit. 0 or unset: no limit. A number counts every worktree; { code, light } counts
+   * light ones (hwt new --light: research, docs, marketing — no dev server, no test runs) apart from the rest,
+   * each against its own number (a kind left out, or 0: no limit for it).
    */
-  maxActive?: number;
+  maxActive?: number | MaxActive;
   /** Language of the instructions hwt gives agents and of its message tags. */
   lang?: Lang;
   notes?: NotesConfig;
@@ -158,4 +165,19 @@ export function langFor(main: string | null): Lang {
 
 export function defaultAgent(main: string): string {
   return process.env.HWT_AGENT || mainConfig(main).agent || userConfig().agent || "claude";
+}
+
+/**
+ * The limit a new worktree of this kind is held to: its number, which .hwt.json key set it, and whether an open
+ * worktree counts against it. null: no limit for this kind.
+ */
+export function activeLimit(
+  m: RepoConfig["maxActive"],
+  light: boolean,
+): { max: number; key: string; split: boolean; counts: (w: { light?: boolean }) => boolean } | null {
+  if (typeof m === "number") return m > 0 ? { max: m, key: "maxActive", split: false, counts: () => true } : null;
+  if (!m || typeof m !== "object") return null;
+  const max = (light ? m.light : m.code) ?? 0;
+  if (!(max > 0)) return null;
+  return { max, key: `maxActive.${light ? "light" : "code"}`, split: true, counts: (w) => !!w.light === light };
 }

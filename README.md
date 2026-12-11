@@ -77,7 +77,7 @@ hwt init --main-session     # …and the main-session workflow
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
 | `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `updateBehind` (false: a PR only behind its base merges without `gh pr update-branch` unless GitHub requires it; true updates it first, when its turn comes), `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
-| `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. |
+| `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. A number counts every worktree; `{ "code": 4, "light": 8 }` counts light worktrees (`hwt new --light` or `hwt light <worktree>`: research, docs, no dev server or tests) apart, each against its own number. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
 | `notes` | `hideAfterDays` (14; 0 = never): notes older than this leave `hwt status` (counted in `notes_hidden`), except `--keep` ones and ones holding a live branch's merge. |
@@ -103,10 +103,11 @@ Worktrees
 ```
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                  [--task-id ID] [--hold REASON] [--resume-from ID [--fork]] [--dir D] [--no-space]
-                 [--no-hooks] [--over-limit]
+                 [--no-hooks] [--light] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch> [--person-said-done TEXT]
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
+hwt light <worktree|branch> [--off [--over-limit]]
 hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
 hwt peek <worktree|terminal> --screen [--lines N] [--json]
 ```

@@ -61,6 +61,11 @@ export interface WorktreeRecord {
   verify?: string[];
   /** Its PR, once the working session queued it (hwt mq add --pr): the Herdr space is named "pr-<n> <title>". */
   pr?: number;
+  /**
+   * Its work runs no dev server or tests (research, docs, marketing): hwt new --light, or hwt light. It counts
+   * against .hwt.json maxActive.light, not maxActive.code (a plain-number maxActive counts every worktree).
+   */
+  light?: boolean;
   /** "folder": a child in a plain folder, no checkout of its own. Default: a git worktree. */
   kind?: "worktree" | "folder";
   /** The Herdr space hwt opened for it. */

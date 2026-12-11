@@ -373,7 +373,7 @@ export function readsMessage(l: Ledger, me: string, m: InboxMessage): boolean {
  * ack, wait) and its notes: a working session must not mark its main's mail handled, nor write the main's notes
  * (it reports a decision with hwt tell "[decision] …" and the main notes it).
  */
-export function mainOnly(main: string, cmd: "new" | "rm" | "adopt" | "inbox" | "ack" | "wait" | "note" | "hold"): void {
+export function mainOnly(main: string, cmd: "new" | "rm" | "adopt" | "inbox" | "ack" | "wait" | "note" | "hold" | "light"): void {
   if (process.env.HWT_ANYWHERE) return;
   // A folder child is always a child, config or not: it shares the folder, so nothing else keeps it in its lane.
   if (!isMainSessionRepo(main) && !(process.env.HWT_CHILD && !isGit(main))) return;
