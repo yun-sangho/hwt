@@ -17,6 +17,7 @@ import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp } from "../util.ts";
 import { factLine, myFacts } from "../facts.ts";
 import { anyChild } from "./fact.ts";
+import { cmdDone, doneSummary } from "./done.ts";
 
 /**
  * hwt claim: this session is a main session. In the main checkout that is the default (the session-start hook
@@ -71,7 +72,7 @@ export function cmdMain(): void {
  * wake: false (hwt's own notes, like a merge request the runner reads from the queue anyway) it is a log entry:
  * it reaches the main marked as needing nothing (no decision, no ack), so the main knows without being asked.
  */
-export function tell(text: string, o: { wake?: boolean; logOnly?: boolean } = {}): { id: string; main: string | null; owner: string | null; delivered: boolean; inbox: true } {
+export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after?: string } = {}): { id: string; main: string | null; owner: string | null; delivered: boolean; inbox: true } {
   const wake = o.wake ?? true;
   if (!text) die("usage: hwt tell <text>");
   const main = projectRoot();
@@ -87,7 +88,9 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean } = {}
     name = t?.name || t?.labels?.["hwt.worktree"] || "";
   }
   const session = sessionFromEnv();
-  appendInbox(main, { id, at: stamp(), from: me, name, branch, path: here, session, text, ...(wake ? {} : { wake: false }) });
+  // after: what follows the sender's name (a [done] report's state and what the main does about it).
+  const full = o.after ? `${text} — ${o.after}` : text;
+  appendInbox(main, { id, at: stamp(), from: me, name, branch, path: here, session, text: full, ...(wake ? {} : { wake: false }) });
   // The sender's own session id fills a gap in the ledger (Codex's id is only known from inside).
   if (session) {
     updateLedger(main, (l) => {
@@ -103,6 +106,7 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean } = {}
   const who = w ? (w.kind === "folder" ? branch : basename(w.path)) : samePath(here, main) ? "" : basename(here);
   let shown = text;
   if (who) shown += ` — ${who}${title ? `: ${title}` : ""}`;
+  if (o.after) shown += ` — ${o.after}`;
   let delivered = false;
   // A log entry (wake false) reaches the main too, marked as needing nothing, so the main always knows.
   const tail = wake ? `(hwt inbox ${id})` : messages(langFor(main)).fyi(id);
@@ -111,7 +115,11 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean } = {}
 }
 
 export function cmdTell(args: string[]): void {
-  printJson(tell(args.join(" ")));
+  const text = args.join(" ");
+  // A working session's "[done] …" is the end of its work without a PR: hwt done carries its state with it.
+  const done = doneSummary(text);
+  if (done !== null) return cmdDone(done ? [done] : []);
+  printJson(tell(text));
 }
 
 /** This main's messages: addressed to it, from worktrees it owns, or from worktrees nobody owns. */
@@ -381,7 +389,7 @@ export function cmdStatus(args: string[]): void {
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold } : {}), ...(r.done ? { done: r.done } : {}) }
               : null,
             // A folder child shares its folder: only its own terminal is its.
             terminals: live

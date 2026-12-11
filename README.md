@@ -125,6 +125,7 @@ hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
 hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
+hwt done [TEXT]
 hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id>
@@ -230,6 +231,13 @@ every main's; `--worktree`, `--grep`, `--limit`, default the newest 50). `hwt st
 `facts_recent` (the briefing 5, each cut at 160 characters, and they give way like the other lists), and
 `hwt new`, `hwt task decide`, `hwt mq approve` and `[merge approval]` requests bring the facts about their branch,
 task or PR (`related_facts`). A main checks `hwt fact ls --grep WORD` before saying something isn't done.
+
+A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) says so
+with `hwt done "what came of it"` (or `hwt tell "[done] …"`): nothing else would ever clean up its worktree. It
+wakes the main with what is still only in the worktree (uncommitted files, commits not pushed, commits not in the
+base) and the `hwt rm` that would remove it, `-f`/`-D` only for what is there to lose; the main asks the person
+first, and a held worktree keeps its hold rule. The worktree records it (`done` in `hwt status`). A branch in the
+merge queue can't report done: the queue cleans it up after the merge.
 
 A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
 keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
