@@ -23,6 +23,7 @@ import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge } from "./aftermerge.ts";
 import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
+import { talkSinceQueued } from "./talk.ts";
 import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -167,16 +168,15 @@ export function checkNameMatcher(globs: string[]): (name: string) => boolean {
   return (name) => res.some((re) => re.test(name));
 }
 
-export function prInfo(main: string, pr: number): PrInfo | null {
-  if (!has("gh")) return null;
-  const v = readGhJson(main, ["pr", "view", String(pr), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup,baseRefName,headRefOid,id,url"]);
-  if (!v || typeof v.state !== "string" || typeof v.mergeable !== "string") return null;
-  const rollup: unknown = v.statusCheckRollup ?? [];
-  if (!Array.isArray(rollup) || !rollup.every(isObject)) return null;
+/**
+ * Where a PR's CI stands, from gh's statusCheckRollup: null with no checks (ignoreChecks aside), else fail (with
+ * the failing checks' names), pass, or pending. A check re-run on the same head repeats in the rollup; only its
+ * latest run counts.
+ */
+export function ciOf(rollup: Record<string, unknown>[], ignoreChecks: string[]): Pick<PrInfo, "ci" | "failing"> {
   const word = (x: Record<string, unknown>) => nonemptyString(x.conclusion) ?? nonemptyString(x.state) ?? "";
   const label = (x: Record<string, unknown>) => nonemptyString(x.name) ?? nonemptyString(x.context) ?? "?";
-  const ignored = checkNameMatcher(queueConfig(main).ignoreChecks ?? []);
-  // A check re-run on the same head repeats in the rollup; only its latest run says where it stands.
+  const ignored = checkNameMatcher(ignoreChecks);
   const latest = new Map<string, Record<string, unknown>>();
   for (const x of rollup) {
     const key = nonemptyString(x.context) ?? `${nonemptyString(x.workflowName) ?? ""}\0${label(x)}`;
@@ -199,6 +199,16 @@ export function prInfo(main: string, pr: number): PrInfo | null {
       : checks.every((x) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(word(x)))
         ? "pass"
         : "pending";
+  return { ci, failing };
+}
+
+export function prInfo(main: string, pr: number): PrInfo | null {
+  if (!has("gh")) return null;
+  const v = readGhJson(main, ["pr", "view", String(pr), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup,baseRefName,headRefOid,id,url"]);
+  if (!v || typeof v.state !== "string" || typeof v.mergeable !== "string") return null;
+  const rollup: unknown = v.statusCheckRollup ?? [];
+  if (!Array.isArray(rollup) || !rollup.every(isObject)) return null;
+  const { ci, failing } = ciOf(rollup, queueConfig(main).ignoreChecks ?? []);
   return {
     state: v.state,
     mergeable: v.mergeable,
@@ -915,28 +925,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     return false;
   };
 
-  /**
-   * Someone is talking with the item's working session after it queued (or released) it: its agent terminal
-   * finished more turns than the one it queued in, or works now past that turn. How, or null: nothing says so,
-   * or it can't be told (no hc, Herdr off, no live agent, no turn recorded), and cleanup goes on as before.
-   */
-  const stillTalking = (x: Merge): string | null => {
-    const mark = x.talk;
-    if (!mark) return null;
-    const t = herdr.agentIn(x.path);
-    if (!t) return null;
-    const working = herdr.statusWord(t) === "working";
-    // Another terminal (the session was restarted): its turns don't compare; working is all there is to go by.
-    if (t.address !== mark.terminal) return working ? `working in ${t.address}` : null;
-    if (typeof t.turn !== "number") return null;
-    // Each hwt send from the main since is a turn that isn't the person's.
-    const sent = mark.sent ?? 0;
-    const via = sent ? `, ${sent} from hwt send` : "";
-    if (t.turn > mark.turn + sent) return `turn ${mark.turn}→${t.turn}${via}`;
-    // Working on the turn it queued in is that turn ending, not a talk; nor is working on a send not yet answered.
-    if (working && t.turn === mark.turn + sent) return `working, turn ${t.turn}${via}`;
-    return null;
-  };
+  const stillTalking = (x: Merge): string | null => (x.talk ? talkSinceQueued(x.talk, herdr.agentIn(x.path)) : null);
 
   const cleanUp = (x: Merge): void => {
     const { id } = x;
