@@ -219,58 +219,20 @@ describe("merge queue runner", () => {
     expect(existsSync(second)).toBe(false);
   });
 
-  test("handles approvals and CI failures during a GitHub wait while keeping current dependencies", () => {
-    work("feat/root", 1);
-    expect(run().merged).toEqual(["feat/root"]);
-    work("feat/root", 2, "root-next");
-    const dependent = work("feat/dependent", 3);
-    expect(hwt(["mq", "add", "--pr", "3", "--after", "feat/root"], { cwd: dependent }).code).toBe(0);
-    work("feat/approval", 4);
-    hwt(["note", "--branch", "feat/approval", "--ask-merge", "review first"], t1);
-    const failing = work("feat/failing", 5);
-    setFake((s) => { s.nativeQueues = { main: 5 }; });
-    checks(5, "fail");
-
-    const result = run();
-    expect(result.merged).toEqual([]);
-    expect(result.waiting.find((x: { branch: string }) => x.branch === "feat/dependent"))
-      .toMatchObject({ state: "queued", step: { act: "blocked", why: "after feat/root" } });
-    expect(item("feat/root").state).toBe("merging");
-    expect(item("feat/approval")).toMatchObject({ state: "waiting_user", why: "note: review first" });
-    expect(hwt(["inbox"], t1).out).toContain("[merge approval]");
-    expect(item("feat/failing")).toMatchObject({ state: "returned", why: "CI failed: ci" });
-    expect(existsSync(failing)).toBe(true);
-    expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toEqual([]);
-  });
-
-  test("holds back additional queue admissions when hooks, uncertain status, or changed heads require a wait", () => {
+  test("holds back another queue admission when GitHub's answer can't be read or the PR's head changed (the rules: test/unit/schedule.test.ts)", () => {
     work("feat/first", 1);
     work("feat/second", 2);
     setFake((s) => { s.nativeQueues = { main: 2 }; });
-    const configPath = join(repo, ".hwt.json");
-    const original = readFileSync(configPath, "utf8");
     const expectSecondWaits = () => {
       expect(run().waiting.find((x: { branch: string }) => x.branch === "feat/second"))
         .toMatchObject({ state: "queued", step: { act: "wait" } });
       expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toEqual([]);
     };
 
-    writeFileSync(configPath, JSON.stringify({ mainSession: true, mergeQueue: { verify: "true" } }));
-    expectSecondWaits();
-    writeFileSync(configPath, JSON.stringify({ mainSession: true, mergeQueue: { gc: "true" } }));
-    expectSecondWaits();
-    writeFileSync(configPath, original);
     setFake((s) => { s.prs![1]!.queueReadError = true; });
     expectSecondWaits();
     setFake((s) => {
-      delete s.prs![1]!.mergeQueue;
       delete s.prs![1]!.queueReadError;
-      s.prs![1]!.autoMerge = true;
-    });
-    expectSecondWaits();
-    setFake((s) => {
-      delete s.prs![1]!.autoMerge;
-      s.prs![1]!.mergeQueue = "queued";
       s.prs![2]!.head = "feat/first";
     });
     expectSecondWaits();
@@ -507,17 +469,10 @@ describe("merge queue runner", () => {
     expect(log.out).toContain("[base updated]");
     expect(hwt(["inbox", "--log"], { cwd: wc }).out).not.toContain("[base updated]");
     expect(hwt(["inbox"], { cwd: wb }).code).toBe(1);
-    // Still waiting for b's CI: c is not updated meanwhile.
-    run();
-    expect(item("feat/c").updates ?? 0).toBe(0);
+    // b merges after its CI; then c's turn: updated (turns across passes: test/unit/schedule.test.ts).
     checks(2, "pass");
-    r = run();
-    // b merges; now c's turn: one update, then it merges after its CI.
-    expect(r.merged).toEqual(["feat/b"]);
+    expect(run().merged).toEqual(["feat/b"]);
     expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
-    checks(3, "pass");
-    expect(run().merged).toEqual(["feat/c"]);
-    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch")).toHaveLength(2);
   });
 
   test("a change that needs approval is asked about before it is updated; an item waiting for the person doesn't hold the turn", () => {
@@ -550,19 +505,5 @@ describe("merge queue runner", () => {
     expect(ledger().merges.find((m: { branch: string }) => m.branch === "feat/db").history.filter((h: { to: string }) => h.to === "waiting_user")).toHaveLength(1);
   });
 
-  test("with a GitHub merge queue, as many behind PRs are updated as it builds at once", () => {
-    work("feat/a", 1);
-    work("feat/b", 2);
-    work("feat/c", 3);
-    // The base moves on outside the queue: all three are behind, nothing is in flight.
-    writeFileSync(join(repo, "other"), "o\n");
-    sh(["git", "add", "other"]);
-    sh(["git", "commit", "-qm", "other"]);
-    sh(["git", "push", "-q", "origin", "main"]);
-    setFake((s) => { s.nativeQueues = { main: 2 }; });
-    const r = run();
-    expect([item("feat/a").updates, item("feat/b").updates, item("feat/c").updates]).toEqual([1, 1, 0]);
-    expect(r.waiting.at(-1)).toMatchObject({ branch: "feat/c", step: { act: "wait", why: "behind; updated when its turn comes" } });
-  });
 
 });

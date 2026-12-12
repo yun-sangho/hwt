@@ -226,7 +226,7 @@ export function prInfo(main: string, pr: number): PrInfo | null {
   };
 }
 
-type MergeStatus =
+export type MergeStatus =
   | { kind: "merged"; sha: string; head: string | null }
   | { kind: "queued"; queue: string }
   | { kind: "closed" | "open" | "pending" | "unknown" };
@@ -259,7 +259,7 @@ function readGhJson(main: string, args: string[]): Record<string, unknown> | nul
   }
 }
 
-function mergeState(pr: Record<string, unknown> | null): MergeStatus {
+export function mergeState(pr: Record<string, unknown> | null): MergeStatus {
   if (pr?.state === "CLOSED") return { kind: "closed" };
   if (pr?.state === "OPEN") return { kind: "open" };
   if (pr?.state === "MERGED" && isObject(pr.mergeCommit) && typeof pr.mergeCommit.oid === "string" && pr.mergeCommit.oid) {
@@ -283,11 +283,16 @@ function mergeStatus(main: string, number: number | null): MergeStatus {
     "-f", "query=query($id:ID!){node(id:$id){...on PullRequest{state headRefOid mergeCommit{oid} mergeQueueEntry{id mergeQueue{id}} autoMergeRequest{enabledAt}}}}",
     "--jq", ".data.node",
   ]);
+  return liveMergeStatus(current, ref.host);
+}
+
+/** What GitHub's PR node (state, merge commit, merge queue entry, auto-merge) says about a merge on its way. */
+export function liveMergeStatus(current: Record<string, unknown> | null, host: string): MergeStatus {
   const observed = mergeState(current);
   if (observed.kind !== "open" || !current) return observed;
   if (current.mergeQueueEntry === null && current.autoMergeRequest === null) return observed;
   if (isObject(current.mergeQueueEntry) && nonemptyString(current.mergeQueueEntry.id)) {
-    const queue = queueKey(ref.host, current.mergeQueueEntry.mergeQueue);
+    const queue = queueKey(host, current.mergeQueueEntry.mergeQueue);
     return queue ? { kind: "queued", queue } : { kind: "pending" };
   }
   if (isObject(current.autoMergeRequest) && typeof current.autoMergeRequest.enabledAt === "string") return { kind: "pending" };
@@ -554,21 +559,21 @@ export interface RunReport {
   dry_run?: boolean;
 }
 
-type PendingMerge =
+export type PendingMerge =
   | { kind: "native"; queue: string; why: string }
   | { kind: "serial"; why: string; confirming?: true };
 
-type PendingMerges = Map<string, PendingMerge>;
+export type PendingMerges = Map<string, PendingMerge>;
 type Progress = "next" | "restart" | PendingMerge;
 
-interface NativeAdmission {
+export interface NativeAdmission {
   ref: PullRequestRef;
   head: string;
   queue: string;
   capacity: number;
 }
 
-type ScheduledStep = QueueStep | { act: "enqueue"; admission: NativeAdmission };
+export type ScheduledStep = QueueStep | { act: "enqueue"; admission: NativeAdmission };
 
 export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks" | "dirtyGrace" | "cleanupAsk">> & MergeQueueConfig => ({
   method: "squash",
@@ -617,33 +622,44 @@ function nativeAdmission(main: string, c: Checks): NativeAdmission | null {
  * items already updated (state updating) not yet looked at: they keep their turn even behind an item that moved
  * up in line meanwhile (an approval, a priority), so their update isn't wasted.
  */
-interface Turns {
+/** What schedule reads of the line's config. */
+export type ScheduleConfig = Pick<ReturnType<typeof queueConfig>, "maxUpdates" | "requireChecks" | "dirtyGrace"> &
+  Pick<MergeQueueConfig, "batch" | "updateBehind" | "verify" | "deploy" | "gc">;
+/** Whether the PR can go into a GitHub merge queue now: nativeAdmission, read when schedule needs it. */
+export type Admit = () => NativeAdmission | null;
+
+export interface Turns {
   held: number;
   capacity?: number;
   reserved: Set<string>;
 }
 
-const newTurns = (items: Merge[]): Turns => ({ held: 0, reserved: new Set(items.filter((x) => x.state === "updating").map((x) => x.id)) });
+export const newTurns = (items: Merge[]): Turns => ({ held: 0, reserved: new Set(items.filter((x) => x.state === "updating").map((x) => x.id)) });
 
 /**
  * Whether the head of the line has room for one more: one at a time, or with a GitHub merge queue (and no deploy
  * check or gc, which take merges one by one) as many as it builds at once.
  */
-function turnFree(main: string, c: Checks, cfg: ReturnType<typeof queueConfig>, turns: Turns): boolean {
+function turnFree(cfg: ScheduleConfig, turns: Turns, admit: Admit): boolean {
   const taken = turns.held + turns.reserved.size;
   if (taken === 0) return true;
-  turns.capacity ??= cfg.verify || cfg.deploy || cfg.gc ? 1 : (nativeAdmission(main, c)?.capacity ?? 1);
+  turns.capacity ??= cfg.verify || cfg.deploy || cfg.gc ? 1 : (admit()?.capacity ?? 1);
   return taken < turns.capacity;
 }
 
-function schedule(
-  main: string, x: Merge, c: Checks, l: Ledger, cfg: ReturnType<typeof queueConfig>, pending: PendingMerges, turns: Turns,
+/**
+ * The step for an item in line, given what is already on its way to merge (pending) and the turns taken this pass.
+ * Pure but for admit: whether (and into which GitHub merge queue, of what build capacity) the PR can be enqueued,
+ * which the runner reads from GitHub (nativeAdmission) when it is asked.
+ */
+export function schedule(
+  x: Merge, c: Checks, l: Ledger, cfg: ScheduleConfig, pending: PendingMerges, turns: Turns, admit: Admit,
 ): ScheduledStep {
   turns.reserved.delete(x.id);
   const o = { ...cfg, blockedBy: blockedBy(l, x), settling: settling(x, c, cfg.dirtyGrace) };
   let next = plan(x, c, o);
   // Only behind: updated when its turn comes, not while another item ahead of it is on its way to merge.
-  if (next.act === "update" && !turnFree(main, c, cfg, turns)) next = plan(x, c, { ...o, turn: false });
+  if (next.act === "update" && !turnFree(cfg, turns, admit)) next = plan(x, c, { ...o, turn: false });
   if (holdsTurn(next)) turns.held++;
   if (!pending.size) return next;
   const wait: QueueStep = { act: "wait", why: "waiting for in-flight merges" };
@@ -651,14 +667,14 @@ function schedule(
   if (next.act !== "merge") return next;
   const waits = [...pending.values()];
   if (cfg.verify || cfg.deploy || cfg.gc || waits.some((entry) => entry.kind === "serial")) return wait;
-  const admission = nativeAdmission(main, c);
+  const admission = admit();
   if (!admission) return wait;
   const used = waits.filter((entry) => entry.kind === "native" && entry.queue === admission.queue).length;
   if (used >= admission.capacity) return { act: "wait", why: "GitHub merge queue is at its build capacity" };
   return { act: "enqueue", admission };
 }
 
-function pendingMerge(status: MergeStatus, mayOverlap: boolean): PendingMerge {
+export function pendingMerge(status: MergeStatus, mayOverlap: boolean): PendingMerge {
   if (status.kind === "queued" && mayOverlap) return { kind: "native", queue: status.queue, why: "waiting for the GitHub merge queue" };
   if (status.kind === "queued" || status.kind === "pending") return { kind: "serial", why: "waiting for the GitHub merge queue or auto-merge" };
   return { kind: "serial", why: "can't confirm PR merge status (gh)" };
@@ -708,7 +724,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges)
       continue;
     }
     const checks = mqChecks(main, x, l);
-    const step = schedule(main, x, checks, l, cfg, pending, turns);
+    const step = schedule(x, checks, l, cfg, pending, turns, () => nativeAdmission(main, checks));
     yield { ...row, step: step.act === "enqueue" ? { act: "enqueue" } : step, checks };
     if (step.act !== "enqueue" && step.act !== "merge") continue;
     const admission = step.act === "enqueue" ? step.admission : nativeAdmission(main, checks);
@@ -1263,7 +1279,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           else delete y.dirty_since;
         });
       }
-      let s = schedule(main, x, c, readLedger(main), cfg, pending, turns);
+      let s = schedule(x, c, readLedger(main), cfg, pending, turns, () => nativeAdmission(main, c));
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "wait" && s.computing) computing = true;
       if (s.act === "merge") merges++;
