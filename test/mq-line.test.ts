@@ -337,6 +337,7 @@ describe("merge queue runner", () => {
     const r = run();
     expect(r.merged).toEqual(["feat/v"]);
     expect(item("feat/v")).toMatchObject({ state: "failed", why: "deploy check failed (exit 3)" });
+    expect(item("feat/v").deploy_check).toBeUndefined();
     expect(existsSync(wt)).toBe(true);
     // The main's log has one line; the full log is for the working session.
     const log = hwt(["inbox", "--log"], t1).out;

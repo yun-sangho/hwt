@@ -35,6 +35,16 @@ export interface Run {
 const pollMs = () => Number(process.env.HWT_DEPLOY_POLL_MS) || 15_000;
 const appearMs = () => Number(process.env.HWT_DEPLOY_APPEAR_MS) || 5 * 60_000;
 
+/** The newest run per workflow (of <workflow> when given: one at most). */
+export function newestRuns(runs: Run[], workflow?: string): Run[] {
+  const newest = new Map<string, Run>();
+  for (const x of [...runs].sort((a, b) => b.databaseId - a.databaseId)) {
+    const key = workflow ?? x.workflowName ?? String(x.databaseId);
+    if (!newest.has(key)) newest.set(key, x);
+  }
+  return [...newest.values()];
+}
+
 /** The push runs on <sha> (of <workflow>, or of every workflow), the newest per workflow. */
 export function findRuns(main: string, sha: string, workflow?: string): Run[] | "error" {
   const r = run(
@@ -43,20 +53,19 @@ export function findRuns(main: string, sha: string, workflow?: string): Run[] | 
   );
   if (!r.ok) return "error";
   try {
-    const newest = new Map<string, Run>();
-    for (const x of (JSON.parse(r.out) as Run[]).sort((a, b) => b.databaseId - a.databaseId)) {
-      const key = workflow ?? x.workflowName ?? String(x.databaseId);
-      if (!newest.has(key)) newest.set(key, x);
-    }
-    return [...newest.values()];
+    return newestRuns(JSON.parse(r.out) as Run[], workflow);
   } catch {
     return "error";
   }
 }
 
+/** How checkDeploy reads the runs on a commit: findRuns, or runs given by a test. */
+export type FindRuns = (sha: string, workflow?: string) => Run[] | "error";
+
 /** null when every deploy run finished well; else why, and lines for the log. */
 export function checkDeploy(
   main: string, d: DeployConfig, targets: DeployTarget[], timeoutS: number, undeployed?: Set<string>,
+  find: FindRuns = (sha, workflow) => findRuns(main, sha, workflow),
 ): { why: string; log: string } | null {
   const end = Date.now() + timeoutS * 1000;
   const appearBy = Date.now() + appearMs();
@@ -70,7 +79,7 @@ export function checkDeploy(
     let errors = 0;
     for (const p of open) {
       if (finished(p) && p.runs!.length) continue;
-      const r = findRuns(main, p.t.sha, p.w || undefined);
+      const r = find(p.t.sha, p.w || undefined);
       if (r === "error") errors++;
       else if (r.length) p.runs = r;
     }
