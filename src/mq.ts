@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
-import { currentBranch, git, gitOut, isDirty } from "./git.ts";
+import { currentBranch, dirtyOn, git, gitOut } from "./git.ts";
 import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note } from "./ledger.ts";
 import { messages } from "./messages.ts";
@@ -131,6 +131,7 @@ export interface Checks {
   base: string;
   head: string | null;
   conflict: boolean;
+  /** Uncommitted changes in its worktree while it is on the item's branch (dirtyOn); null: no worktree. */
   dirty: boolean | null;
   /** Local commits the PR doesn't have yet (not pushed). */
   unpushed: number;
@@ -377,7 +378,7 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
   const ahead = count(`${base}..${head}`);
   const behind = count(`${head}..${base}`);
   const unpushed = headRef === m.branch ? 0 : count(`${head}..${m.branch}`);
-  const dirty = existsSync(m.path) ? isDirty(m.path) : null;
+  const dirty = dirtyOn(m.path, m.branch);
   const files = (gitOut(["diff", "--name-only", `${base}...${head}`], main) ?? "").split("\n").filter(Boolean);
   const numstat = gitOut(["diff", "--numstat", `${base}...${head}`], main) ?? "";
   const { lines, reasons } = approvalReasons(mainConfig(main).mergeApproval ?? {}, files, numstat, l.notes, m.branch);
@@ -443,7 +444,10 @@ export function plan(
   if (c.pr.state === "CLOSED") return { act: "drop", why: "PR closed" };
   // Uncommitted or unpushed: the working session is most likely still at it. It waits (o.settling: within
   // mergeLine.dirtyGrace), then goes back. Never merged like this: a merge needs a clean, pushed worktree.
-  if (c.dirty || c.unpushed > 0) {
+  // Not once updated (updating): the PR was clean and pushed when the line ran update-branch, and its CI is running
+  // on GitHub's commit. Going back would throw that run away; work started since isn't in the PR, and cleanup after
+  // the merge keeps it (afterMerge: [after merge]).
+  if (m.state !== "updating" && (c.dirty || c.unpushed > 0)) {
     const what = c.dirty ? "uncommitted changes in the worktree" : `${c.unpushed} commit(s) not pushed`;
     if (o.settling) return { act: "wait", why: `${what}; waiting` };
     return { act: "return", why: c.dirty ? `${what}: commit and push them` : `${what}: push them` };

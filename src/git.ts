@@ -83,6 +83,23 @@ export function isDirty(dir: string): boolean {
   return (gitOut(["status", "--porcelain"], dir) ?? "") !== "";
 }
 
+/** How dirtyOn reads a worktree: git unless given (the unit tests give their own). */
+export interface WorktreeRead {
+  exists(path: string): boolean;
+  branch(path: string): string;
+  dirty(path: string): boolean;
+}
+const gitWorktree: WorktreeRead = { exists: existsSync, branch: currentBranch, dirty: isDirty };
+
+/**
+ * Whether <branch>'s worktree has uncommitted changes, counted only while it is on the branch: a session that moved
+ * to another branch (git switch -c) works on something else there. Null when the worktree is gone.
+ */
+export function dirtyOn(path: string, branch: string, wt: WorktreeRead = gitWorktree): boolean | null {
+  if (!wt.exists(path)) return null;
+  return wt.branch(path) === branch && wt.dirty(path);
+}
+
 /** Paths a worktree touches: committed since it left the main branch, plus uncommitted ones. */
 export function touchedPaths(wt: string, main: string): string[] {
   const set = new Set<string>();
