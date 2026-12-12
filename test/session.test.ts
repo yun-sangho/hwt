@@ -98,17 +98,6 @@ describe("main-session workflow", () => {
     expect(fake().sent.length).toBe(n);
   });
 
-  test("done in Korean", () => {
-    config({ mainSession: true, lang: "ko" });
-    terminal("t1", repo);
-    hwt(["claim"], as("t1"));
-    const wt = json(hwt(["new", "feat/k", "--no-space"], as("t1"))).path;
-    hwt(["tell", "[완료] 조사 끝"], { cwd: wt });
-    const sent = fake().sent.at(-1)!.text;
-    expect(sent).toStartWith("[완료] 조사 끝 — feat-k — 남은 것 없음");
-    expect(sent).toContain("사용자에게 feat-k 와 그 세션을 지워도 되는지 묻는다. 그러라고 할 때만: hwt rm -D --kill-agents feat-k");
-  });
-
   test("several mains: each keeps its label, gets only its own worktrees' mail, tasks and merges", () => {
     config({ mainSession: true });
     terminal("t1", repo, 1);
@@ -288,22 +277,6 @@ describe("main-session workflow", () => {
       expect(r.err).not.toContain("gh pr view");
     }
     expect(hwt(["inbox"]).code).toBe(0);
-  });
-
-  test("worker instructions say to end the turn, not wait for the merge", () => {
-    config({ mainSession: true });
-    hwt(["new", "feat/i", "--task", "go", "--verify", "signup works"]);
-    const task = (fake().calls[0]!.arg.argv as string[]).at(-1)!;
-    expect(task).toContain("these must hold in production");
-    expect(task).toContain("- signup works");
-    expect(task).toContain("--post-deploy");
-    expect(task).toContain("end your turn");
-    expect(task).toContain("don't wait for CI");
-    expect(task).not.toContain("--json state");
-    expect(task).toContain("[rebase request]");
-    // A commit after mq add: in the PR only if pushed before the merge.
-    expect(task).toContain("in the PR only if it was pushed before the merge");
-    expect(task).toContain("[after merge]");
   });
 
   test("--help prints usage and adds nothing", () => {

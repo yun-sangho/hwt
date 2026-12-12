@@ -141,15 +141,6 @@ describe("the merge line's cleanup asks a live session first", () => {
     expect(item("feat/n").state).toBe("done");
     expect(sentTo("tn")).toEqual([]);
   });
-
-  test("lang ko: [정리 확인]", () => {
-    lineConfig({}, { lang: "ko" });
-    session("feat/ko", 1, "tko");
-    lineRun();
-    const ask = sentTo("tko").find((t) => t.startsWith("[정리 확인]"))!;
-    expect(ask).toContain("PR #1 가 main 에 머지됐다");
-    expect(ask).toContain("hwt cleanup --ok");
-  });
 });
 
 describe("hwt rm asks a live session first", () => {

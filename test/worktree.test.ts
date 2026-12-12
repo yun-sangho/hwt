@@ -80,7 +80,7 @@ describe("new / rm", () => {
 
   test("with Herdr: one space.new, setup before the agent, task last, worktree label", () => {
     config({ setup: "pnpm install", mainSession: true, lang: "ko" });
-    const r = hwt(["new", "feat/y", "--title", "Y 작업", "--task", "do 'it'", "--name", "old", "--detach"]);
+    const r = hwt(["new", "feat/y", "--title", "Y 작업", "--task", "do 'it'", "--verify", "signup works", "--name", "old", "--detach"]);
     expect(r.code).toBe(0);
     const o = json(r);
     expect(o).toMatchObject({ terminal: "t100", name: "feat-y", parent: null, setup: "in-space" });
@@ -93,7 +93,11 @@ describe("new / rm", () => {
     expect(argv[4]).toBe("claude");
     expect(argv[5]).toBe("--session-id");
     expect(argv[6]).toBe(o.session);
-    expect(argv.at(-1)).toStartWith("do 'it'\n\n[hwt] 메인 세션에 진행 상황");
+    // The task, then the main's criteria and the working session's instructions in .hwt.json's lang (the texts: test/unit/messages.test.ts).
+    expect(argv.at(-1)).toStartWith("do 'it'\n\n");
+    expect(argv.at(-1)).toContain("배포 뒤 운영에서 성립해야 할 것");
+    expect(argv.at(-1)).toContain("- signup works");
+    expect(argv.at(-1)).toContain("[hwt] 메인 세션에 진행 상황");
     expect(fake().terminals[0]!.labels["hwt.worktree"]).toBe("feat-y");
     expect(ledger().worktrees["feat/y"]).toMatchObject({ terminal: "t100", name: "feat-y", agent: "claude", title: "Y 작업" });
   });
