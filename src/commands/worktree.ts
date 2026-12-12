@@ -288,6 +288,16 @@ export function talkSinceHold(w: WorktreeRecord): string | null {
  * Returns the release to record, or null when nothing is held.
  */
 function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions, cmd = "rm"): HoldRelease | null {
+  return holdReleaseOf(name, w, o, cmd, () => talkSinceHold(w!));
+}
+
+/**
+ * refuseHeld's rules, with the talk check passed in (talkSinceHold, which reads the terminals): the release to
+ * record, null when nothing is held; dies with what to do when the hold can't go yet.
+ */
+export function holdReleaseOf(
+  name: string, w: WorktreeRecord | undefined, o: Pick<RmOptions, "releaseHold" | "personSaid">, cmd: string, talkSince: () => string | null,
+): HoldRelease | null {
   if (!w?.hold) return null;
   if (!o.releaseHold && !o.personSaid) {
     die(`${name} is on hold: ${w.hold}\n  remove it only once the person says so (hwt hold --release ${name}, or rm --release-hold)`);
@@ -307,7 +317,7 @@ function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions, c
   if (!isTalkHold(w)) return { ...base, ...(o.personSaid ? { person_said: o.personSaid } : {}) };
   if (o.personSaid !== undefined && !o.personSaid.trim()) die("--person-said-done needs the person's words");
   if (o.personSaid) return { ...base, person_said: o.personSaid };
-  const why = talkSinceHold(w);
+  const why = talkSince();
   if (why) die(talkRefusal(name, w.hold, why, cmd));
   return { ...base, talk: "no talk since the hold" };
 }

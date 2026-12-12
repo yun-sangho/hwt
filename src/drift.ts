@@ -129,7 +129,7 @@ function afterMergeDrift(branch: string, pr: number | null, path: string, a: Aft
 export const AFTER_MERGE_DAYS = 30;
 
 /** The worktree on a merge item's branch is the one it was queued from (see afterMergeCandidates). */
-function sameWorktree(x: Merge, w: Ledger["worktrees"][string]): boolean {
+export function sameWorktree(x: Merge, w: Ledger["worktrees"][string]): boolean {
   if (x.wt_uid) return w.uid === x.wt_uid;
   if (x.wt_created) return w.created === x.wt_created;
   return Date.parse(w.created) <= Date.parse(x.requested);
@@ -143,7 +143,7 @@ const doneAt = (x: Merge) => Date.parse(x.history?.at(-1)?.at ?? x.requested);
  * branch, and no later request from the same worktree: a new PR from there carries the follow-up), and open
  * worktrees hwt sync found merged outside the line.
  */
-function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: number | null; path: string; head: string; active: boolean; item?: string }[] {
+export function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: number | null; path: string; head: string; active: boolean; item?: string }[] {
   const merges = l.merges ?? [];
   const out: ReturnType<typeof afterMergeCandidates> = [];
   merges.forEach((x, i) => {

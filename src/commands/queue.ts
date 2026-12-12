@@ -13,7 +13,7 @@ import { tell } from "./session.ts";
 import { followBranch } from "../session.ts";
 import { removeWorktree } from "./worktree.ts";
 import {
-  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, pidAlive, prHeadBranch, previewQueue, runQueue, STATES, WAITING, type PreviewEntry,
+  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, pidAlive, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, mainOnly, noteAsksMerge, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
@@ -223,7 +223,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
           if (w && inLine.pr) w.pr = inLine.pr;
           return;
         }
-        for (let suffix = 2; merges.some((m) => m.id === id); suffix++) id = `${initialId}-${suffix}`;
+        id = uniqueId(initialId, merges.map((m) => m.id));
         // A branch queued again (after a return or failure) keeps its place in line, and replaces the old request.
         const old = merges.filter((m) => m.branch === b && [...WAITING, "returned", "failed"].includes(m.state));
         kept = old.map((m) => m.seq).find((x) => x !== undefined);
