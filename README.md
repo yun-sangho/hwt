@@ -364,7 +364,7 @@ hwt uninstall claude
 ## Development
 
 ```sh
-bun run test       # every test file in its own bun test, HWT_TEST_JOBS at a time (bun test: one process)
+bun run test       # every test file in its own bun test, HWT_TEST_JOBS at a time, default 2 (bun test: one process)
 bun run typecheck
 bun run build      # or: bun scripts/build.ts --all
 ```
