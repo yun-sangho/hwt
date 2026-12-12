@@ -282,13 +282,13 @@ describe("new / rm", () => {
 
   test("send retries a failed hc send; a send that never went through says to check before resending", () => {
     const o = json(hwt(["new", "feat/snd"]));
-    const ok = hwt(["send", "feat/snd", "hello"], { env: { HWT_FAKE_SEND_FAILS: "2" } });
+    const ok = hwt(["send", "feat/snd", "hello"], { env: { HWT_FAKE_SEND_FAILS: "2", HWT_SEND_RETRY_MS: "1" } });
     expect(ok.code).toBe(0);
     expect(fake().sent.map((x) => x.text)).toEqual(["hello"]);
     const st = fake();
     st.sendFailures = 0;
     writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify(st));
-    const bad = hwt(["send", "feat/snd", "again"], { env: { HWT_FAKE_SEND_FAILS: "5" } });
+    const bad = hwt(["send", "feat/snd", "again"], { env: { HWT_FAKE_SEND_FAILS: "5", HWT_SEND_RETRY_MS: "1" } });
     expect(bad.code).toBe(1);
     expect(bad.err).toContain(`hwt peek ${o.terminal}`);
   });
@@ -1186,13 +1186,13 @@ describe("merge queue runner", () => {
 
   test("verifyTimeout ends the deploy check's own children too, not only its shell", () => {
     writeFileSync(join(repo, ".gitignore"), "child\nlate\n");
-    config({ mainSession: true, mergeQueue: { verifyTimeout: 1, verify: '(sleep 3; touch "$HOME/late") & echo $! > child; wait' } });
+    config({ mainSession: true, mergeQueue: { verifyTimeout: 1, verify: '(sleep 1.5; touch "$HOME/late") & echo $! > child; wait' } });
     sh(["git", "push", "-q", "origin", "main"]);
     work("feat/t", 1);
     run();
     expect(item("feat/t")).toMatchObject({ state: "failed", why: "deploy check didn't finish in 1s (mergeQueue.verifyTimeout)" });
     expect(item("feat/t").deploy_check).toBeUndefined();
-    Bun.sleepSync(3500);
+    Bun.sleepSync(2000);
     expect(existsSync(join(dir, "late"))).toBe(false);
   });
 

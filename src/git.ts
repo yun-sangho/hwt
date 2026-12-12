@@ -1,5 +1,5 @@
 // Git queries. Every hwt command runs from inside a checkout of the repo (main or linked).
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { die, run, runOut, warn } from "./util.ts";
 
 export function git(args: string[], cwd?: string) {
@@ -10,21 +10,36 @@ export function gitOut(args: string[], cwd?: string): string | null {
   return runOut(["git", ...args], { cwd });
 }
 
+/**
+ * A path git reports for <cwd> (its common git dir, its top level): one hwt command asks for it many times, and it
+ * doesn't change while the command runs, so git is asked once. A path that is gone (a worktree removed meanwhile)
+ * is asked again.
+ */
+const paths = new Map<string, string>();
+function gitPath(args: string[], cwd: string): string | null {
+  const key = `${cwd}\0${args.join(" ")}`;
+  const hit = paths.get(key);
+  if (hit && existsSync(hit)) return hit;
+  const v = gitOut(args, cwd);
+  if (v) paths.set(key, v);
+  else paths.delete(key);
+  return v;
+}
+
+/** The common git dir (<main checkout>/.git) of the checkout <cwd> is in, or null outside a repo. */
+export function gitCommonDir(cwd = process.cwd()): string | null {
+  return gitPath(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd);
+}
+
 /** Absolute path of the main checkout (the common git dir's parent). */
 export function repoMain(cwd = process.cwd()): string {
-  const common = gitOut(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd);
+  const common = gitCommonDir(cwd);
   if (!common) die("not in a git repository");
   return common.replace(/\/\.git\/?$/, "");
 }
 
-export function commonGitDir(main: string): string {
-  const d = gitOut(["rev-parse", "--path-format=absolute", "--git-common-dir"], main);
-  if (!d) die(`not a git repository: ${main}`);
-  return d;
-}
-
 export function toplevel(cwd = process.cwd()): string | null {
-  return gitOut(["rev-parse", "--show-toplevel"], cwd);
+  return gitPath(["rev-parse", "--show-toplevel"], cwd);
 }
 
 export function currentBranch(cwd = process.cwd()): string {

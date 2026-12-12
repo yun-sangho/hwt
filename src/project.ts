@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { currentBranch, gitOut, realpath, repoMain, samePath, toplevel } from "./git.ts";
+import { currentBranch, gitCommonDir, realpath, repoMain, samePath, toplevel } from "./git.ts";
 import * as herdr from "./herdr.ts";
 import type { Ledger, WorktreeRecord } from "./ledger.ts";
 import { sessionFromEnv } from "./agents.ts";
@@ -17,7 +17,7 @@ const gitCache = new Map<string, boolean>();
 export function isGit(dir: string): boolean {
   let v = gitCache.get(dir);
   if (v === undefined) {
-    v = !!gitOut(["rev-parse", "--git-common-dir"], dir);
+    v = !!gitCommonDir(dir);
     gitCache.set(dir, v);
   }
   return v;
@@ -46,7 +46,7 @@ export function projectRoot(cwd = process.cwd()): string {
 export function stateDirFor(root: string, create = true): string {
   let d: string;
   if (isGit(root)) {
-    const common = gitOut(["rev-parse", "--path-format=absolute", "--git-common-dir"], root);
+    const common = gitCommonDir(root);
     if (!common) die(`not a git repository: ${root}`);
     d = join(common, "hwt");
   } else {
