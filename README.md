@@ -220,7 +220,9 @@ asks for their words (`--person-said-done`).
 
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeLine.dirtyGrace` seconds (300) from the first pass
-that saw it, and goes back only if it is still so. It never merges that way.
+that saw it, and goes back only if it is still so. It never merges that way. Uncommitted changes count only while
+the worktree is on the PR's branch (a session that started its next branch there works on something else), and a
+PR already updated (`gh pr update-branch`, CI running) isn't held or sent back for its worktree.
 
 While a PR waits in the GitHub merge queue, the runner checks the other PRs and sends approval requests.
 It can also submit eligible PRs up to each GitHub merge queue's reported build limit. The runner waits for

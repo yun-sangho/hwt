@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLedger, stateDir, updateLedger, type Merge, type MergeState } from "../../src/ledger.ts";
+import { dirtyOn, type WorktreeRead } from "../../src/git.ts";
 import { BEHIND_WAIT, COMPUTING_WAIT, move, runQueue, type Checks, type LineIO, type RunReport } from "../../src/mq.ts";
 import { stamp } from "../../src/util.ts";
 
@@ -23,6 +24,8 @@ interface Pr {
   queued?: boolean;
   /** Touches db/**: asks the person (mergeApproval). */
   db?: boolean;
+  /** Local commits on the branch not pushed. */
+  unpushed?: number;
 }
 
 /** GitHub as test/fake/gh plays it, in memory. */
@@ -36,6 +39,13 @@ class GitHub {
   unknownAfterMerge = 0;
   /** The base's GitHub merge queue builds this many at once; null: no merge queue. */
   capacity: number | null = null;
+  /** Worktrees by path: the branch each is on, and whether it has uncommitted changes. */
+  worktrees = new Map<string, { branch: string; dirty: boolean }>();
+  private wt: WorktreeRead = {
+    exists: (path) => this.worktrees.has(path),
+    branch: (path) => this.worktrees.get(path)!.branch,
+    dirty: (path) => this.worktrees.get(path)!.dirty,
+  };
 
   open(n: number, branch: string, x: Partial<Pr> = {}) {
     this.prs.set(n, { branch, state: "OPEN", ci: "pass", at: this.version, head: `${branch}@0`, ...x });
@@ -58,7 +68,8 @@ class GitHub {
         if (unknown) p.unknownViews!--;
         const why = p.db ? ["db/**: db/s.sql"] : [];
         return {
-          base: "origin/main", head: p.head, conflict: false, dirty: false, unpushed: 0, ahead: 1, behind, lines: 1,
+          base: "origin/main", head: p.head, conflict: false, dirty: dirtyOn(m.path, m.branch, this.wt), unpushed: p.unpushed ?? 0,
+          ahead: 1, behind, lines: 1,
           pr: {
             state: p.state, mergeable: unknown ? "UNKNOWN" : "MERGEABLE",
             mergeStateStatus: unknown ? "UNKNOWN" : behind && !this.behindAllowed ? "BEHIND" : p.ci === "pending" ? "BLOCKED" : "CLEAN",
@@ -163,6 +174,7 @@ afterEach(() => {
 const queue = (branch: string, n: number, x: Partial<Pr> = {}) => {
   gh.open(n, branch, x);
   const path = join(main, "wts", branch.replace("/", "-"));
+  gh.worktrees.set(path, { branch, dirty: false });
   updateLedger(main, (l) => {
     l.worktrees[branch] = { path, terminal: null, name: null, session: null, owner: "t1", state: "active", created: stamp() } as (typeof l.worktrees)[string];
     l.mq ??= { seq: 0 } as NonNullable<typeof l.mq>;
@@ -275,5 +287,34 @@ describe("the line over runs", () => {
       { cmd: "enqueue", n: 3, head: "feat/third@0" },
     ]);
     expect(removed).toEqual([]);
+  });
+
+  test("a worktree that moved to another branch (git switch -c) doesn't hold its merged-ready PR back; on the branch it does", () => {
+    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0, dirtyGrace: 0 } }));
+    const wa = queue("feat/a", 1);
+    const wb = queue("feat/b", 2);
+    // a's session started its next branch in the same worktree and works there; b's has uncommitted changes on b.
+    gh.worktrees.set(wa, { branch: "feat/next", dirty: true });
+    gh.worktrees.set(wb, { branch: "feat/b", dirty: true });
+    const r = line();
+    expect(r.merged).toEqual(["feat/a"]);
+    expect(item("feat/b")).toMatchObject({ state: "returned", why: "uncommitted changes in the worktree: commit and push them" });
+  });
+
+  test("an updated item (updating) isn't sent back for its worktree: it merges once its CI passes", () => {
+    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0, dirtyGrace: 0 } }));
+    queue("feat/a", 1);
+    const wb = queue("feat/b", 2);
+    queue("feat/c", 3);
+    line();
+    expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
+    // While its CI runs on GitHub's update, the session goes on in the worktree: uncommitted changes, a local commit.
+    gh.worktrees.set(wb, { branch: "feat/b", dirty: true });
+    gh.prs.get(2)!.unpushed = 1;
+    expect(line().waiting.find((x) => x.branch === "feat/b")!.step).toMatchObject({ act: "wait", why: "CI running" });
+    expect(item("feat/b").state).toBe("updating");
+    ci(2, "pass");
+    expect(line().merged).toEqual(["feat/b"]);
+    expect(item("feat/b").history!.some((h) => h.to === "returned")).toBe(false);
   });
 });

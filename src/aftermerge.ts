@@ -1,8 +1,7 @@
 // Work on a branch after its PR merged: commits past the head GitHub merged (pushed or not), and uncommitted
 // changes in its worktree. Neither is in the merge, and neither reaches the base by itself: a squash merge takes
 // the PR's head at that moment, and a push to the branch afterwards only lands on a merged PR.
-import { existsSync } from "node:fs";
-import { currentBranch, git, gitOut, isDirty } from "./git.ts";
+import { dirtyOn, git, gitOut } from "./git.ts";
 
 export interface AfterMerge {
   /** The PR head that was merged. */
@@ -44,7 +43,7 @@ export function afterMerge(main: string, o: { branch: string; path: string | nul
   };
   const commits = count([local, remote]);
   const pushed = commits > 0 && count([remote]) > 0;
-  const dirty = !!o.path && existsSync(o.path) && currentBranch(o.path) === o.branch && isDirty(o.path);
+  const dirty = !!o.path && dirtyOn(o.path, o.branch) === true;
   return { merged_head: o.head, commits, pushed, dirty };
 }
 
