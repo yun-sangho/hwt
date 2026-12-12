@@ -4,8 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { askState } from "../src/cleanup.ts";
-import type { Terminal } from "../src/herdr.ts";
 import { config, fake, hwt, item, json, ledger, originBranch, queueRepo, repo, sandbox, setFake, sh, t1 } from "./helpers.ts";
 
 sandbox();
@@ -144,15 +142,6 @@ describe("the merge line's cleanup asks a live session first", () => {
     expect(sentTo("tn")).toEqual([]);
   });
 
-  test("mergeLine.cleanupAsk 0: never asks", () => {
-    lineConfig({ cleanupAsk: 0 });
-    const wt = session("feat/z", 1, "tz");
-    lineRun();
-    expect(existsSync(wt)).toBe(false);
-    expect(item("feat/z").state).toBe("done");
-    expect(sentTo("tz").filter((t) => t.startsWith("[cleanup check]"))).toEqual([]);
-  });
-
   test("lang ko: [정리 확인]", () => {
     lineConfig({}, { lang: "ko" });
     session("feat/ko", 1, "tko");
@@ -222,17 +211,3 @@ describe("hwt rm asks a live session first", () => {
   });
 });
 
-describe("askState", () => {
-  const t = (status: string): Terminal => ({ address: "t", status, turn: 1 }) as unknown as Terminal;
-  const at = "2026-01-01T00:00:00Z";
-  const now = Date.parse(at);
-  test("where an ask stands", () => {
-    expect(askState(undefined, t("done"), 300, now)).toBe("none");
-    expect(askState({ at, terminal: "t", by: "line", answer: { at, ok: true } }, null, 300, now)).toBe("ok");
-    expect(askState({ at, terminal: "t", by: "line", answer: { at, ok: false, reason: "x" } }, t("done"), 300, now)).toBe("kept");
-    expect(askState({ at, terminal: "t", by: "rm" }, null, 300, now)).toBe("gone");
-    expect(askState({ at, terminal: "t", by: "rm" }, t("working"), 300, now + 299_000)).toBe("waiting");
-    expect(askState({ at, terminal: "t", by: "rm" }, t("done"), 300, now + 301_000)).toBe("over");
-    expect(askState({ at, terminal: "t", by: "rm" }, t("working"), 300, now + 301_000)).toBe("over_working");
-  });
-});

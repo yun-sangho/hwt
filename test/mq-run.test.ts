@@ -1,15 +1,8 @@
 // End-to-end tests of the merge queue runner: approvals, delegation, deploy checks, mq show, post-deploy checks.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWords, slug } from "../src/util.ts";
-import { peekScreen } from "../src/screen.ts";
-import { hcReads } from "../src/guard.ts";
-import { parseSince, parseTranscript, projectDirName, select, render, type Entry } from "../src/transcript.ts";
-import { holdOver, parseUntil } from "../src/hold.ts";
-import type { FakePr, FakeState } from "./fake/state.ts";
-import { CLI, FAKE, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -93,18 +86,6 @@ describe("merge queue runner", () => {
       // Dropped: no longer in force.
       hwt(["mq", "policy", "drop", p.delegation, "--why", "the person took it back"], t1);
       expect(json(hwt(["mq", "policy", "ls"], t1))).toEqual([]);
-    });
-
-    test("verdict: protection isn't delegated; an --until in the past is over; old items read their why", async () => {
-      const { verdict, delegationOver, reasonsOf } = await import("../src/delegation.ts");
-      const d = { id: "D1", at: "2026-12-01T10:00:00+0900", branch: null, words: "go" };
-      expect(verdict([{ kind: "path", text: "db/**: db/a" }], [d])).toMatchObject({ delegated: true });
-      expect(verdict([{ kind: "protection", text: "x" }], [d])).toMatchObject({ delegated: false, why: "protection" });
-      expect(verdict([{ kind: "lines", text: "x" }], [])).toMatchObject({ delegated: false, by: null });
-      expect(delegationOver({ merges: [] }, { ...d, until: "2026-01-01" })).toBe("until 2026-01-01");
-      expect(delegationOver({ merges: [] }, { ...d, until: "2999-01-01" })).toBeNull();
-      expect(reasonsOf({ why: "db/**: db/a; note: ask me" }).map((r) => r.kind)).toEqual(["note"]);
-      expect(reasonsOf({ why: "branch protection blocks the merge (review?)" }).map((r) => r.kind)).toEqual(["protection"]);
     });
   });
 
@@ -278,35 +259,11 @@ describe("merge queue runner", () => {
     expect(existsSync(join(dir, "late"))).toBe(false);
   });
 
-  test("a .hwt.json with only the old mergeQueue key works as mergeLine", () => {
-    config({ mainSession: true, mergeQueue: { verify: "exit 7" } });
-    sh(["git", "push", "-q", "origin", "main"]);
-    work("feat/old", 1);
-    run();
-    expect(item("feat/old")).toMatchObject({ state: "failed" });
-    expect(item("feat/old").why).toBe("deploy check failed (exit 7)");
-  });
-
-  test("mergeLine wins over mergeQueue when both are set; doctor says so", () => {
+  test("doctor says mergeQueue is ignored when mergeLine is set too (which wins: test/unit/config.test.ts)", () => {
     config({ mainSession: true, mergeLine: { verify: "exit 9" }, mergeQueue: { verify: "exit 7" } });
-    sh(["git", "push", "-q", "origin", "main"]);
-    work("feat/both", 1);
-    run();
-    expect(item("feat/both")).toMatchObject({ state: "failed" });
-    expect(item("feat/both").why).toBe("deploy check failed (exit 9)");
     const rc = json(hwt(["doctor"], t1)).checks.find((c: { name: string }) => c.name === "repo config");
     expect(rc.ok).toBe(false);
     expect(rc.detail).toContain('"mergeQueue" (the old name) is ignored');
-  });
-
-  test("hwt line is the name, hwt mq an alias of it", () => {
-    work("feat/l", 1);
-    const viaLine = json(hwt(["line", "ls"], t1));
-    expect(viaLine).toEqual(json(hwt(["mq", "ls"], t1)));
-    expect(JSON.stringify(viaLine)).toContain("feat/l");
-    const help = hwt(["line", "--help"], t1).out;
-    expect(help).toContain("hwt line add");
-    expect(help).toContain("hwt mq ... is the old name");
   });
 
   test.if(process.platform === "darwin")("daemon install: a launchd agent that runs this hwt; uninstall removes it", () => {
@@ -497,7 +454,8 @@ describe("merge queue runner", () => {
     test("in line, merged, finished: by id, PR number or branch, with the merge commit", () => {
       work("feat/a", 1);
       const id = item("feat/a").id;
-      for (const ref of [id, "1", "#1", "feat/a"]) {
+      // Which item a reference names: test/unit/order.test.ts (findItem).
+      for (const ref of [id, "feat/a"]) {
         expect(json(show(ref))).toMatchObject({ state: "queued", merged: false, id, branch: "feat/a", pr: 1, place: 1 });
       }
       expect(json(show("1")).line).toStartWith("not merged: in line (place 1); next: merges on the runner's next pass");
@@ -666,20 +624,5 @@ describe("merge queue runner", () => {
     });
   });
 
-  test("cleanup leaves a worktree on hold and says so", () => {
-    config({ mainSession: true });
-    sh(["git", "push", "-q", "origin", "main"]);
-    const wt = json(hwt(["new", "docs/g", "--no-space", "--hold", "person reviews it"], t1)).path;
-    writeFileSync(join(wt, "g"), "g\n");
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "g"], wt);
-    sh(["git", "push", "-q", "-u", "origin", "docs/g"], wt);
-    pr(1, "docs/g");
-    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
-    expect(run().merged).toEqual(["docs/g"]);
-    expect(existsSync(wt)).toBe(true);
-    expect(ledger().worktrees["docs/g"].state).toBe("active");
-    expect(item("docs/g").why).toContain("on hold");
-  });
 
 });

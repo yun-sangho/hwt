@@ -84,6 +84,10 @@ describe("plan: a PR that is only behind", () => {
     expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), o)).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
   });
 
+  test("batching: GitHub requiring it up to date still updates it", () => {
+    expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), { ...o, batch: true })).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
+  });
+
   test("mergeLine.updateBehind: updated; not when batching", () => {
     expect(plan(merge(), behind, { ...o, updateBehind: true })).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
     expect(plan(merge(), behind, { ...o, updateBehind: true, batch: true })).toEqual({ act: "merge" });

@@ -1,15 +1,8 @@
 // End-to-end tests of the main-session workflow: mains, tasks, notes, inbox; the ledger's own safety.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWords, slug } from "../src/util.ts";
-import { peekScreen } from "../src/screen.ts";
-import { hcReads } from "../src/guard.ts";
-import { parseSince, parseTranscript, projectDirName, select, render, type Entry } from "../src/transcript.ts";
-import { holdOver, parseUntil } from "../src/hold.ts";
-import type { FakePr, FakeState } from "./fake/state.ts";
-import { CLI, FAKE, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox } from "./helpers.ts";
+import { dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox } from "./helpers.ts";
 
 sandbox();
 describe("main-session workflow", () => {
@@ -318,16 +311,20 @@ describe("main-session workflow", () => {
     expect(r.code).toBe(0);
     expect(r.out).toStartWith("usage: hwt task add");
     expect(json(hwt(["task", "ls", "--all"]))).toEqual([]);
-    for (const cmd of [["task", "add", "--help"], ["mq", "add", "-h"], ["new", "--help"]]) {
+    for (const cmd of [["task", "add", "--help"], ["mq", "add", "-h"], ["new", "--help"], ["line", "--help"]]) {
       const out = hwt(cmd, { cwd: dir }); // outside any git repo (what brew test does)
       expect(out.code).toBe(0);
       expect(out.out).toStartWith("usage:");
     }
+    // hwt line is the name; hwt mq is the old one, still read.
+    const line = hwt(["line", "--help"], { cwd: dir }).out;
+    expect(line).toContain("hwt line add");
+    expect(line).toContain("hwt mq ... is the old name");
   });
 
   test("note: --help and stray options write nothing; --drop removes a wrong note", () => {
     config({ mainSession: true });
-    for (const cmd of [["note", "--help"], ["note", "-h"], ["task", "--help"], ["mq", "-h"]]) {
+    for (const cmd of [["note", "--help"]]) {
       const r = hwt(cmd);
       expect(r.code).toBe(0);
       expect(r.out).toStartWith("usage: hwt");

@@ -123,11 +123,13 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     expect(ledger().worktrees["feat/t"].hold_talk).toMatchObject({ terminal: "tt", turn: 5, notified: 1 });
   });
 
-  test("kept, but no live session: nothing sent", () => {
+  test("kept on hold, no live session: the worktree stays, says so, and nothing is sent", () => {
     const wt = work("docs/n", 1, "tn", "person reviews it");
     setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tn")!, { state: "exited" }));
     expect(json(hwt(["line", "run"], t1)).merged).toEqual(["docs/n"]);
     expect(existsSync(wt)).toBe(true);
+    expect(ledger().worktrees["docs/n"].state).toBe("active");
+    expect(ledger().merges.find((m: { branch: string }) => m.branch === "docs/n").why).toContain("on hold");
     expect(sentTo("tn")).toEqual([]);
     expect(inbox().filter((m) => m.worktree && m.text.startsWith("[merged]"))).toEqual([]);
   });

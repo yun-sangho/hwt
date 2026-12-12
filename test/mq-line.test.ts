@@ -1,15 +1,8 @@
 // End-to-end tests of the merge queue runner: behind PRs, CI, dirty worktrees, approvals by change, after:.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWords, slug } from "../src/util.ts";
-import { peekScreen } from "../src/screen.ts";
-import { hcReads } from "../src/guard.ts";
-import { parseSince, parseTranscript, projectDirName, select, render, type Entry } from "../src/transcript.ts";
-import { holdOver, parseUntil } from "../src/hold.ts";
-import type { FakePr, FakeState } from "./fake/state.ts";
-import { CLI, FAKE, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, run, item, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
