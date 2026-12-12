@@ -56,6 +56,7 @@ export interface Messages {
     postDeployProblem: string;
     checkOverdue: string;
     cleanupHeld: string;
+    cleanupCheck: string;
     done: string;
     afterMerge: string;
   };
@@ -75,6 +76,24 @@ export interface Messages {
   stillTalking(how: string): string;
   /** To the owning main: the worktree stayed for that talk; ask the person, then remove it. */
   cleanupHeld(wt: string, why: string): string;
+  /** [cleanup check] to a live working session before its worktree goes: what happened (what), how to answer. */
+  cleanupAsk(what: string, secs: number): string;
+  /** What [cleanup check] says happened: its PR merged (the line's cleanup). */
+  cleanupMerged(pr: number | null, sha: string | null, branch: string, base: string): string;
+  /** What [cleanup check] says happened: the main removes the worktree (hwt rm). */
+  cleanupRemoving(wt: string): string;
+  /** In [merged] to the main: the worktree waits for its session's answer. */
+  cleanupAskNote(secs: number): string;
+  /** To the main ([cleanup held]): its session answered --keep. Not the person's word. */
+  cleanupKept(wt: string, reason: string): string;
+  /** The hold reason a --keep answer sets. */
+  cleanupKeptHold(reason: string): string;
+  /** The hold reason when the time ran out while its session works. */
+  cleanupNoAnswer(secs: number): string;
+  /** To the main ([cleanup check]), after hwt rm asked: its session answered --ok; run hwt rm again. */
+  cleanupOkRm(wt: string): string;
+  /** hwt rm's output once it asked, or while it waits: run it again after the answer. */
+  cleanupRmWait(wt: string, since: string, secs: number, working: boolean, first: boolean): string;
   /** To the working session of a worktree cleanup kept (on hold, still talking): its PR merged; how to go on. */
   mergedKept(pr: number | null, sha: string | null, branch: string, base: string): string;
   /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
@@ -120,6 +139,7 @@ const en: Messages = {
     postDeployProblem: "[post-deploy problem]",
     checkOverdue: "[check overdue]",
     cleanupHeld: "[cleanup held]",
+    cleanupCheck: "[cleanup check]",
     done: "[done]",
     afterMerge: "[after merge]",
   },
@@ -203,6 +223,27 @@ const en: Messages = {
     `(don't guess from its screen or its turns: a turn that isn't from your own hwt send is theirs). Only once they say so, pass their words: ` +
     `hwt hold --release ${wt} --person-said-done "<what they said>", then hwt rm -D --kill-agents ${wt} ` +
     `(or hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). Without their words hwt refuses while the session has talked since`,
+  cleanupAsk: (what, secs) =>
+    `${what}. Before this worktree and session go: is anything of this work kept outside the worktree (a patch or notes in a scratchpad, ` +
+    `a plan not done yet, a measurement or a background job still running)? If so: hwt cleanup --keep "<what, and why>" (the worktree stays; ` +
+    `your main asks the person). If not: hwt cleanup --ok. Then end your turn. No answer in ${secs} s: it goes after the usual checks ` +
+    `(uncommitted changes, unpushed commits), or stays if you are working then`,
+  cleanupMerged: (pr, sha, branch, base) => `${pr ? `PR #${pr}` : branch} is merged into ${base}${sha ? ` as ${sha.slice(0, 12)}` : ""}`,
+  cleanupRemoving: (wt) => `your main is removing this worktree (${wt}) with hwt rm`,
+  cleanupAskNote: (secs) => `worktree: its session was asked first ([cleanup check]); it goes once it answers hwt cleanup --ok, or after ${secs} s`,
+  cleanupKept: (wt, reason) =>
+    `its session answered the cleanup check with --keep: ${reason}. The worktree ${wt} and its session stay, on hold. ` +
+    `That answer is the session's, not the person's: tell the person what it keeps and ask whether it can go. Only on their words: ` +
+    `hwt hold --release ${wt} --person-said-done "<what they said>", then hwt rm -D --kill-agents ${wt}`,
+  cleanupKeptHold: (reason) => `kept by its session at cleanup: ${reason}`,
+  cleanupNoAnswer: (secs) => `no answer to the cleanup check in ${secs} s, and its session is working`,
+  cleanupOkRm: (wt) =>
+    `its session answered the cleanup check with --ok: nothing of its work is left outside ${wt}. Run your hwt rm of ${wt} again`,
+  cleanupRmWait: (wt, since, secs, working, first) =>
+    (first ? `asked its session first ([cleanup check]); nothing removed. ` : `its session was asked at ${since} and hasn't answered${working ? " (it is working)" : ""}; nothing removed. `) +
+    `Run this hwt rm again once it answers hwt cleanup --ok (hwt tells you), or after ${secs} s` +
+    `${working ? " if it is no longer working" : ""}. An answer --keep holds it: ask the person. ` +
+    `hwt rm --no-ask … ${wt} removes it without asking, only when the person said so`,
   mergedKept: (pr, sha, branch, base) =>
     `${pr ? `PR #${pr}` : branch} is merged into ${base}${sha ? ` as ${sha.slice(0, 12)}` : ""}; this worktree and session stay. ` +
     `You may go on: get the new ${base} (git fetch origin, then git switch -c <new branch> origin/${base}, or git pull on ${base}) and work in a new branch. ` +
@@ -249,6 +290,7 @@ const ko: Messages = {
     postDeployProblem: "[배포 후 이상]",
     checkOverdue: "[점검 미완료]",
     cleanupHeld: "[정리 보류]",
+    cleanupCheck: "[정리 확인]",
     done: "[완료]",
     afterMerge: "[머지 뒤 변경]",
   },
@@ -329,6 +371,24 @@ const ko: Messages = {
     `(화면이나 턴으로 짐작하지 않는다: 내 hwt send 가 아닌 턴은 사용자의 대화다). 사용자가 끝났다고 했을 때만 그 말을 넘긴다: ` +
     `hwt hold --release ${wt} --person-said-done "<사용자의 말>" 후 hwt rm -D --kill-agents ${wt} ` +
     `(또는 hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). 그 말 없이는 그 뒤로 대화가 있었으면 hwt 가 거부한다`,
+  cleanupAsk: (what, secs) =>
+    `${what}. 이 워크트리와 세션을 지우기 전에 묻는다: 이 작업의 것이 워크트리 밖에 남아 있는가(scratchpad 의 패치·메모, 아직 남은 계획, ` +
+    `돌고 있는 측정·백그라운드 작업)? 있으면 hwt cleanup --keep "<무엇을, 왜>"(워크트리가 남고 메인이 사용자에게 묻는다). ` +
+    `없으면 hwt cleanup --ok. 그리고 턴을 끝낸다. ${secs}초 안에 답이 없으면 평소 검사(커밋 안 한 변경, push 안 한 커밋)대로 지운다. 그때 작업 중이면 남긴다`,
+  cleanupMerged: (pr, sha, branch, base) => `${pr ? `PR #${pr}` : branch} 가 ${base} 에 머지됐다${sha ? `(${sha.slice(0, 12)})` : ""}`,
+  cleanupRemoving: (wt) => `메인이 이 워크트리(${wt})를 hwt rm 으로 지우려 한다`,
+  cleanupAskNote: (secs) => `워크트리: 먼저 그 세션에 물었다([정리 확인]). hwt cleanup --ok 답이 오거나 ${secs}초가 지나면 지운다`,
+  cleanupKept: (wt, reason) =>
+    `그 세션이 정리 확인에 --keep 으로 답했다: ${reason}. 워크트리 ${wt} 와 그 세션은 hold 로 남는다. ` +
+    `그 답은 세션의 말이지 사용자의 말이 아니다: 무엇을 남기는지 사용자에게 알리고 지워도 되는지 묻는다. 사용자가 말했을 때만: ` +
+    `hwt hold --release ${wt} --person-said-done "<사용자의 말>" 후 hwt rm -D --kill-agents ${wt}`,
+  cleanupKeptHold: (reason) => `정리 때 세션이 남김: ${reason}`,
+  cleanupNoAnswer: (secs) => `정리 확인에 ${secs}초 동안 답이 없고 세션이 작업 중`,
+  cleanupOkRm: (wt) => `그 세션이 정리 확인에 --ok 로 답했다: 워크트리 밖에 남은 것이 없다. ${wt} 의 hwt rm 을 다시 실행한다`,
+  cleanupRmWait: (wt, since, secs, working, first) =>
+    (first ? `먼저 그 세션에 물었다([정리 확인]). 아무것도 지우지 않았다. ` : `${since} 에 물었고 아직 답이 없다${working ? "(작업 중)" : ""}. 아무것도 지우지 않았다. `) +
+    `hwt cleanup --ok 답이 오면(hwt 가 알린다) 또는 ${secs}초 뒤${working ? " 작업이 끝났으면" : ""} 이 hwt rm 을 다시 실행한다. ` +
+    `--keep 답이면 hold 로 남는다: 사용자에게 묻는다. hwt rm --no-ask … ${wt} 는 묻지 않고 지운다(사용자가 그렇게 하라고 했을 때만)`,
   mergedKept: (pr, sha, branch, base) =>
     `${pr ? `PR #${pr}` : branch} 가 ${base} 에 머지됐다${sha ? `(${sha.slice(0, 12)})` : ""}. 이 워크트리와 세션은 남는다. ` +
     `이어서 해도 된다: 새 ${base} 를 받아(git fetch origin 후 git switch -c <새 브랜치> origin/${base}, 또는 ${base} 에서 git pull) 새 브랜치에서 한다. ` +

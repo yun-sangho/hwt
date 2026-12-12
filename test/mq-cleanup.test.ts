@@ -16,6 +16,11 @@ describe("merge queue runner", () => {
   queueRepo();
 
   describe("cleanup and a session the person still talks with (the turn rules themselves: test/talk.test.ts)", () => {
+    // These are about the checks hwt makes itself: the session isn't asked first (test/cleanup-ask.test.ts).
+    beforeEach(() => {
+      config({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeLine: { cleanupAsk: 0 } });
+      sh(["git", "push", "-q", "origin", "main"]);
+    });
     /** A worktree with its agent terminal tw (status, turn) that queues its PR from that terminal. */
     const talking = (branch: string, n: number, status: string, turn?: number) => {
       const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
@@ -340,6 +345,11 @@ describe("merge queue runner", () => {
   });
 
   describe("work on a branch after its merge", () => {
+    // These are about the checks hwt makes itself: the session isn't asked first (test/cleanup-ask.test.ts).
+    beforeEach(() => {
+      config({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeLine: { cleanupAsk: 0 } });
+      sh(["git", "push", "-q", "origin", "main"]);
+    });
     /** A PR in a GitHub merge queue, merged there at its head; its session's agent terminal is tw. */
     const mergedThere = (branch: string, n: number) => {
       const wt = work(branch, n);

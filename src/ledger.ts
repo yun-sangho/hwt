@@ -97,6 +97,13 @@ export interface WorktreeRecord {
    * the turns the person had with it since (talk_since_hold). Information only: it holds nothing back.
    */
   hold_mark?: HoldTalk;
+  /** Who set the hold: "session" when its working session kept it (hwt cleanup --keep); else the main or cleanup. */
+  hold_by?: "session";
+  /**
+   * The [cleanup check] sent to its live working session before its worktree goes (the merge line's cleanup, or
+   * hwt rm), and its answer (hwt cleanup --ok | --keep). A --keep answer also holds the worktree (hold_by).
+   */
+  cleanup_ask?: CleanupAsk;
   /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
   hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
   /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
@@ -134,6 +141,15 @@ export interface Task {
   pr_closed?: number;
 }
 
+/** A [cleanup check]: when, to which terminal, from where (the line's cleanup of merge <merge>, or hwt rm), the answer. */
+export interface CleanupAsk {
+  at: string;
+  terminal: string;
+  by: "line" | "rm";
+  merge?: string;
+  answer?: { at: string; ok: boolean; reason?: string };
+}
+
 /** A held session's agent terminal, its finished hc turn, whether it was working, the main's hwt sends since. */
 export interface HoldTalk {
   terminal: string;
@@ -158,6 +174,7 @@ export type MergeState =
   | "verifying" // merged; the repo's deploy check runs
   | "checking" // deployed; the working session checks the live site (verify, post_deploy), then releases it
   | "cleaning" // verified; worktree, agent and branches go
+  | "cleanup_asked" // merged and finished but for its worktree: its live session was asked ([cleanup check]), answers within mergeLine.cleanupAsk
   | "done"
   | "returned" // back to the working session to fix; it mq adds again
   | "failed" // the deploy check failed after the merge

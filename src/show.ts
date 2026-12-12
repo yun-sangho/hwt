@@ -1,6 +1,6 @@
 // hwt line show <id|pr|branch>: where one merge stands, in one word and one line, for answering the person.
 //
-// The word is the ledger's state (queued, updating, waiting_user, merging, verifying, checking, cleaning, done,
+// The word is the ledger's state (queued, updating, waiting_user, merging, verifying, checking, cleaning, cleanup_asked, done,
 // returned, failed, dropped), corrected by GitHub where the ledger can lag: a PR GitHub reports merged is
 // "merged" whatever the ledger still says (the line records it on its next pass). A PR the ledger never saw is
 // "merged", "open" or "closed" as GitHub has it. `merged` answers "is it merged?" on its own: everything from
@@ -37,7 +37,7 @@ interface GhPr {
 }
 
 /** After the merge: the line has a merge commit for these. */
-const PAST_MERGE: MergeState[] = ["verifying", "checking", "cleaning", "done", "failed"];
+const PAST_MERGE: MergeState[] = ["verifying", "checking", "cleaning", "cleanup_asked", "done", "failed"];
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "?");
 
@@ -175,6 +175,13 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
     }
     case "cleaning":
       return shown(`merged (${short(sha)}) and deployed; cleaning up the worktree`);
+    case "cleanup_asked": {
+      const ask = l.worktrees[item.branch]?.cleanup_ask;
+      const secs = queueConfig(main).cleanupAsk;
+      const answer = ask?.answer?.ok ? "it answered hwt cleanup --ok; removed on the line's next pass"
+        : `waits for its answer (hwt cleanup --ok | --keep) since ${ask?.at ?? since ?? "?"}, at most ${secs} s`;
+      return shown(`merged (${short(sha)}) and finished but for its worktree: its session was asked whether anything is kept outside it ([cleanup check]); ${answer}`);
+    }
     case "done": {
       const deploy = sha ? deployOf(main, sha) : undefined;
       return shown(`merged (${short(sha)}) and finished${deploy ? `; ${deployWords(deploy)}` : ""}${item.check_result ? `; post-deploy check: ${item.check_result}` : ""}`, deploy ? { deploy } : {});

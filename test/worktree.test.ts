@@ -150,7 +150,10 @@ describe("new / rm", () => {
     const r = hwt(["rm", "feat/live"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("agent terminals are live");
-    const ok = hwt(["rm", "feat/live", "--kill-agents"]);
+    // --kill-agents asks the live session first ([cleanup check]) and stops; --no-ask removes it now.
+    expect(json(hwt(["rm", "feat/live", "--kill-agents"]))).toMatchObject({ removed: null, asked: true });
+    expect(existsSync(o.path)).toBe(true);
+    const ok = hwt(["rm", "feat/live", "--kill-agents", "--no-ask"]);
     expect(json(ok)).toMatchObject({ spaces_closed: 1, terminals_killed: 1 });
     expect(existsSync(o.path)).toBe(false);
   });
