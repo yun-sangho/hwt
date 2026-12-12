@@ -1600,7 +1600,7 @@ describe("merge queue runner", () => {
     expect(item("docs/g").why).toContain("on hold");
   });
 
-  describe("cleanup and a session the person still talks with", () => {
+  describe("cleanup and a session the person still talks with (the turn rules themselves: test/talk.test.ts)", () => {
     /** A worktree with its agent terminal tw (status, turn) that queues its PR from that terminal. */
     const talking = (branch: string, n: number, status: string, turn?: number) => {
       const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
@@ -1648,21 +1648,6 @@ describe("merge queue runner", () => {
       expect(h[0].text).toContain("hwt hold --release feat-t --person-said-done");
       // Once the person says the talk is over: released and removed as usual.
       expect(hwt(["rm", "feat/t", "-D", "--kill-agents", "--release-hold"], t1).code).toBe(0);
-      expect(existsSync(wt)).toBe(false);
-    });
-
-    test("working past the turn it queued in: kept", () => {
-      const wt = talking("feat/w", 1, "done", 4);
-      expect(item("feat/w").talk).toEqual({ terminal: "tw", turn: 4 });
-      tw("working", 4);
-      expect(run().merged).toEqual(["feat/w"]);
-      expect(existsSync(wt)).toBe(true);
-      expect(ledger().worktrees["feat/w"].hold).toContain("working, turn 4");
-    });
-
-    test("still ending the turn it queued in: not a talk, cleaned up", () => {
-      const wt = talking("feat/x", 1, "working", 7);
-      expect(run().merged).toEqual(["feat/x"]);
       expect(existsSync(wt)).toBe(false);
     });
 
@@ -1716,20 +1701,6 @@ describe("merge queue runner", () => {
       expect(w.hold_released).toEqual([expect.objectContaining({ hold: "something else", person_said: "다 끝났어, 지워도 돼" })]);
     });
 
-    test("working now: hold --release refuses; with the person's words it releases and records them", () => {
-      heldTalking("feat/k");
-      tw("working", 6);
-      const r = hwt(["hold", "--release", "feat-k"], t1);
-      expect(r.code).not.toBe(0);
-      expect(r.err).toContain("working now");
-      const ok = json(hwt(["hold", "--release", "feat-k", "--person-said-done", "그 세션은 이제 됐어"], t1));
-      expect(ok.released.person_said).toBe("그 세션은 이제 됐어");
-      const w = ledger().worktrees["feat/k"];
-      expect(w.hold).toBeUndefined();
-      expect(w.hold_talk).toBeUndefined();
-      expect(w.hold_released[0]).toMatchObject({ hold: "still talking after the merge (turn 4→6)", person_said: "그 세션은 이제 됐어" });
-    });
-
     test("only the main's own hwt sends since the hold: released without the person's words", () => {
       const wt = heldTalking("feat/m");
       expect(hwt(["send", "feat-m", "wrap up"], t1).code).toBe(0);
@@ -1739,15 +1710,6 @@ describe("merge queue runner", () => {
       expect(ledger().worktrees["feat/m"].hold_released[0].talk).toBe("no talk since the hold");
       expect(hwt(["rm", "feat/m", "-D", "--kill-agents"], t1).code).toBe(0);
       expect(existsSync(wt)).toBe(false);
-    });
-
-    test("a turn past the main's sends is the person's", () => {
-      heldTalking("feat/p");
-      hwt(["send", "feat-p", "wrap up"], t1);
-      tw("done", 8);
-      const r = hwt(["hold", "--release", "feat-p"], t1);
-      expect(r.code).not.toBe(0);
-      expect(r.err).toContain("turn 6→8, 1 from hwt send");
     });
 
     test("terminals can't be read, or the session was restarted: refused without the person's words", () => {
@@ -1769,7 +1731,10 @@ describe("merge queue runner", () => {
       l.worktrees["feat/o"].hold = "머지 뒤에도 대화 중이라 남김 (turn 4→6)";
       writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
       expect(hwt(["hold", "--release", "feat-o"], t1).err).toContain("held before hwt recorded");
-      expect(hwt(["hold", "--release", "feat-o", "--person-said-done", "ok"], t1).code).toBe(0);
+      const ok = json(hwt(["hold", "--release", "feat-o", "--person-said-done", "그 세션은 이제 됐어"], t1));
+      expect(ok.released.person_said).toBe("그 세션은 이제 됐어");
+      expect(ledger().worktrees["feat/o"]).toMatchObject({ hold_released: [expect.objectContaining({ person_said: "그 세션은 이제 됐어" })] });
+      expect(ledger().worktrees["feat/o"].hold).toBeUndefined();
     });
   });
 
@@ -2339,7 +2304,7 @@ describe("merge queue runner", () => {
     expect(item("feat/tool-qa")).toMatchObject({ pr: 69, state: "queued" });
   });
 
-  describe("check runs repeated on one commit", () => {
+  describe("check runs repeated on one commit (the rollup itself: test/mq.test.ts)", () => {
     const run1 = (name: string, conclusion: string, startedAt: string, extra: object = {}) =>
       ({ __typename: "CheckRun", workflowName: "lint", name, conclusion, status: "COMPLETED", startedAt, ...extra });
     const rollup = (...entries: object[]) => setFake((s) => void (s.prs![1]!.rollup = entries as Record<string, unknown>[]));
@@ -2350,12 +2315,6 @@ describe("merge queue runner", () => {
       expect(run().merged).toEqual(["feat/rerun"]);
     });
 
-    test("a later passing run wins whichever order GitHub lists them in", () => {
-      work("feat/order", 1);
-      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("Lint", "FAILURE", "2026-12-01T08:31:16Z"));
-      expect(run().merged).toEqual(["feat/order"]);
-    });
-
     test("a later failing run fails the PR even though an earlier one passed", () => {
       work("feat/regress", 1);
       rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:16Z"), run1("Lint", "FAILURE", "2026-12-01T08:31:36Z"));
@@ -2363,48 +2322,11 @@ describe("merge queue runner", () => {
       expect(item("feat/regress")).toMatchObject({ state: "returned", why: "CI failed: Lint" });
     });
 
-    test("same job name in another workflow is a different check", () => {
-      work("feat/two", 1);
-      rollup(run1("Lint", "FAILURE", "2026-12-01T08:31:36Z"), run1("Lint", "SUCCESS", "2026-12-01T08:31:16Z", { workflowName: "other" }));
-      expect(run().merged).toEqual([]);
-      expect(item("feat/two")).toMatchObject({ state: "returned" });
-    });
-
-    test("a re-run still queued waits instead of returning on the old failure", () => {
-      work("feat/queued", 1);
-      rollup(run1("Lint", "FAILURE", "2026-12-01T08:31:16Z"), run1("Lint", "", "0001-01-01T00:00:00Z", { status: "QUEUED" }));
-      expect(run().merged).toEqual([]);
-      expect(item("feat/queued")).toMatchObject({ state: "queued" });
-    });
-
-    test("a status context counts by its latest report", () => {
-      work("feat/ctx", 1);
-      rollup(
-        { __typename: "StatusContext", context: "ci/legacy", state: "ERROR", createdAt: "2026-12-01T08:00:00Z" },
-        { __typename: "StatusContext", context: "ci/legacy", state: "SUCCESS", createdAt: "2026-12-01T09:00:00Z" },
-      );
-      expect(run().merged).toEqual(["feat/ctx"]);
-    });
-
     test("mergeQueue.ignoreChecks drops a bot check that never finishes", () => {
       config({ mainSession: true, mergeQueue: { ignoreChecks: ["CodeRabbit*"] } });
       work("feat/bot", 1);
       rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
       expect(run().merged).toEqual(["feat/bot"]);
-    });
-
-    test("without ignoreChecks the pending bot check holds the PR", () => {
-      work("feat/botwait", 1);
-      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
-      expect(run().merged).toEqual([]);
-      expect(item("feat/botwait").state).toBe("queued");
-    });
-
-    test("ignoreChecks matches names that contain a slash", () => {
-      config({ mainSession: true, mergeQueue: { ignoreChecks: ["chart-lint / *"] } });
-      work("feat/slash", 1);
-      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("chart-lint / chart Lint", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
-      expect(run().merged).toEqual(["feat/slash"]);
     });
 
     test("when every check is ignored, a repo that requires checks keeps waiting", () => {

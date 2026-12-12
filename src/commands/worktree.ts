@@ -12,6 +12,7 @@ import { messages, selfCommand } from "../messages.ts";
 import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
 import { holdAskDays, isTalkHold, parseUntil, UNTIL_USAGE } from "../hold.ts";
+import { talkSinceHeld } from "../talk.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
@@ -260,20 +261,7 @@ export interface RmOptions {
 export function talkSinceHold(w: WorktreeRecord): string | null {
   const all = herdr.allTerminals();
   if (!all) return "its terminal can't be read (no hc, or Herdr is off)";
-  const t = all.find((x) => herdr.isLive(x) && herdr.isAgent(x) && herdr.inDir(x, w.path));
-  if (!t) return null;
-  const working = herdr.statusWord(t) === "working";
-  const h = w.hold_talk;
-  if (!h) return `held before hwt recorded where the talk stood, and its session is live in ${t.address}${working ? " (working)" : ""}`;
-  if (t.address !== h.terminal) return `its session was restarted (${h.terminal} → ${t.address})`;
-  if (typeof t.turn !== "number" || h.turn < 0) return `its turn can't be read (${t.address})`;
-  const sent = h.sent ?? 0;
-  // Turns past the hold that aren't the main's sends; a turn running when it was held is the person's too.
-  const theirs = t.turn - h.turn + (h.working ? 1 : 0) - sent;
-  const how = `turn ${h.turn}→${t.turn}${h.working ? ", working when held" : ""}${sent ? `, ${sent} from hwt send` : ""}`;
-  if (theirs > 0) return how;
-  if (working && theirs >= 0) return `working now (${how})`;
-  return null;
+  return talkSinceHeld(w.hold_talk, all.find((x) => herdr.isLive(x) && herdr.isAgent(x) && herdr.inDir(x, w.path)) ?? null);
 }
 
 /**
