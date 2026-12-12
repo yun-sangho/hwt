@@ -89,24 +89,16 @@ describe("plain folder (no git)", () => {
 });
 
 describe("tools", () => {
-  test("init guesses setup from the lockfile", () => {
+  test("init guesses setup from the repo's lockfiles and shows the guess; --setup wins (which lockfiles: test/unit/limits.test.ts)", () => {
     writeFileSync(join(repo, "package.json"), "{}");
     writeFileSync(join(repo, "pnpm-lock.yaml"), "");
-    const r = json(hwt(["init", "--main-session", "--lang", "ko"]));
-    expect(r.config).toMatchObject({ version: 1, setup: "pnpm install", mainSession: true, lang: "ko" });
+    const r = hwt(["init", "--main-session", "--lang", "ko"]);
+    expect(json(r).config).toMatchObject({ version: 1, setup: "pnpm install", mainSession: true, lang: "ko" });
+    expect(r.err).toContain("setup: pnpm install (from pnpm-lock.yaml)");
     expect(hwt(["init"]).code).toBe(1);
-  });
-
-  test("init: a JS lockfile without package.json doesn't count; each ecosystem gets its setup; the guess is shown", () => {
-    writeFileSync(join(repo, "package-lock.json"), '{"packages": {}}');
-    writeFileSync(join(repo, "go.sum"), "");
-    let r = hwt(["init"]);
-    expect(json(r).config.setup).toBe("go mod download");
-    expect(r.err).toContain("setup: go mod download (from go.sum)");
-    writeFileSync(join(repo, "package.json"), "{}");
-    r = hwt(["init", "--force"]);
-    expect(json(r).config.setup).toBe("npm ci && go mod download");
-    expect(hwt(["init", "--force", "--setup", "make"]).err).not.toContain("from");
+    const own = hwt(["init", "--force", "--setup", "make"]);
+    expect(json(own).config.setup).toBe("make");
+    expect(own.err).not.toContain("from");
   });
 
   test("doctor reports required tools and a leftover teardown", () => {

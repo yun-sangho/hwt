@@ -3,7 +3,7 @@ import { existsSync, rmdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "../args.ts";
 import { adapterFor } from "../agents.ts";
-import { activeLimit, checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot } from "../config.ts";
+import { activeLimit, checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot, type RepoConfig } from "../config.ts";
 import { currentBranch, git, gitOut, isDirty, newBranchStart, realpath, samePath, toplevel, worktreeList } from "../git.ts";
 import { childKey, findChild, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
@@ -35,14 +35,22 @@ function setupPrefix(setup: string): string {
  * <except>: the worktree being made or changed, not counted.
  */
 function refuseOverLimit(main: string, light: boolean, except: string): void {
-  const lim = activeLimit(mainConfig(main).maxActive, light);
-  if (!lim) return;
-  const open = Object.entries(readLedger(main).worktrees).filter(
-    ([b, w]) => b !== except && w.state === "active" && w.kind !== "folder" && !w.self_main && lim.counts(w) && existsSync(w.path),
+  const why = overLimit(mainConfig(main).maxActive, readLedger(main).worktrees, light, except);
+  if (why) die(why);
+}
+
+/** Why one more worktree of this kind is refused under maxActive, or null when it fits. */
+export function overLimit(
+  m: RepoConfig["maxActive"], worktrees: Ledger["worktrees"], light: boolean, except: string, exists: (path: string) => boolean = existsSync,
+): string | null {
+  const lim = activeLimit(m, light);
+  if (!lim) return null;
+  const open = Object.entries(worktrees).filter(
+    ([b, w]) => b !== except && w.state === "active" && w.kind !== "folder" && !w.self_main && lim.counts(w) && exists(w.path),
   );
-  if (open.length < lim.max) return;
+  if (open.length < lim.max) return null;
   const what = lim.split ? `${light ? "light" : "code"} worktrees` : "worktrees";
-  die(
+  return (
     `${open.length} ${what} are open and this repo allows ${lim.max} at once (.hwt.json ${lim.key}): ${open.map(([b]) => b).join(", ")}\n` +
       (!lim.split
         ? '  light work (research, docs, marketing) can be counted apart: .hwt.json "maxActive": { "code": N, "light": M } and hwt new … --light\n'
@@ -50,7 +58,7 @@ function refuseOverLimit(main: string, light: boolean, except: string): void {
           ? ""
           : "  work that runs no dev server or tests (research, docs, marketing) doesn't take a place here: hwt new … --light\n") +
       "  the person said to start it now: pass --over-limit\n" +
-      '  otherwise queue it (hwt task decide <id> later --why "maxActive") until one is merged',
+      '  otherwise queue it (hwt task decide <id> later --why "maxActive") until one is merged'
   );
 }
 
