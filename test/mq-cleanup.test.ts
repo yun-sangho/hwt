@@ -471,6 +471,9 @@ describe("merge queue runner", () => {
     const r = json(hwt(["mq", "run"], settle));
     expect(r.merged).toEqual(["feat/a", "feat/b", "feat/c"]);
     expect(r.waiting).toEqual([]);
+    // b and c were behind once a merged: merged as they were, CI not run again.
+    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch")).toHaveLength(0);
+    expect([originMain("feat-a").code, originMain("feat-b").code, originMain("feat-c").code]).toEqual([0, 0, 0]);
     // Computing without a merge in the run: the wait says so, and the run doesn't linger on it.
     work("feat/d", 4);
     setFake((s) => void (s.prs![4]!.unknownViews = 50));

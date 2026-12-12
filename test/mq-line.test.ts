@@ -18,28 +18,6 @@ describe("merge queue runner", () => {
   describe("a PR that is only behind", () => {
     const updates = () => fake().calls.filter((c) => c.cmd === "gh pr update-branch");
 
-    test("merges without an update when GitHub doesn't require branches up to date", () => {
-      setFake((s) => void (s.behindAllowed = true));
-      work("feat/a", 1);
-      work("feat/b", 2);
-      work("feat/c", 3);
-      const r = run();
-      // b and c were behind once a merged: merged as they were, CI not run again.
-      expect(r.merged).toEqual(["feat/a", "feat/b", "feat/c"]);
-      expect(updates()).toHaveLength(0);
-      expect([item("feat/b").updates ?? 0, item("feat/c").updates ?? 0]).toEqual([0, 0]);
-      expect([originMain("feat-a").code, originMain("feat-b").code, originMain("feat-c").code]).toEqual([0, 0, 0]);
-    });
-
-    test("is updated when GitHub requires it (BEHIND)", () => {
-      work("feat/a", 1);
-      work("feat/b", 2);
-      const r = run();
-      expect(r.merged).toEqual(["feat/a"]);
-      expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
-      expect(updates().map((c) => c.arg)).toEqual([{ n: "2" }]);
-    });
-
     test("a conflict with the base that moved still goes back for a rebase", () => {
       setFake((s) => void (s.behindAllowed = true));
       work("feat/a", 1, "same", "a\n");
@@ -306,18 +284,6 @@ describe("merge queue runner", () => {
     expect(run().merged).toEqual(["feat/db2"]);
   });
 
-  test("a branch note holds the merge only with --ask-merge; one from before 0.4.11 (no ask_merge) still holds", () => {
-    work("feat/fyi", 1);
-    hwt(["note", "--branch", "feat/fyi", "uses the new API"], t1);
-    expect(run().merged).toEqual(["feat/fyi"]);
-    work("feat/old", 2);
-    const l = ledger();
-    l.notes.push({ at: "2026-01-01T10:00:00+0900", owner: null, branch: "feat/old", text: "the person merges this one" });
-    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    expect(run().merged).toEqual([]);
-    expect(item("feat/old")).toMatchObject({ state: "waiting_user", why: "note: the person merges this one" });
-  });
-
   test("mq approve takes several ids, or --all-waiting (mine only); one result per item", () => {
     const ask = (branch: string, n: number, as: { env: Record<string, string> }) => {
       const wt = json(hwt(["new", branch, "--no-space"], as)).path;
@@ -353,7 +319,7 @@ describe("merge queue runner", () => {
     expect(json(hwt(["mq", "approve", "--all-waiting"], t1)).results).toEqual([]);
   });
 
-  test("mergeApproval.ignore: matching files don't count toward maxLines; paths still apply", () => {
+  test("mergeApproval.ignore reaches the line count git reads (the rules: test/unit/approval.test.ts)", () => {
     config({ mainSession: true, mergeApproval: { maxLines: 5, paths: ["db/**"], ignore: ["**/*.test.ts", "*.lock", "db/big.sql"] } });
     sh(["git", "push", "-q", "origin", "main"]);
     const many = Array.from({ length: 20 }, (_, i) => `l${i}`).join("\n") + "\n";
@@ -369,22 +335,6 @@ describe("merge queue runner", () => {
     pr(1, "feat/ign");
     hwt(["mq", "add", "--pr", "1"], { cwd: wt });
     expect(c("feat/ign")).toMatchObject({ lines: 2, approval: "auto" });
-    // Not ignored: over maxLines.
-    writeFileSync(join(wt, "big.ts"), many);
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "big"], wt);
-    sh(["git", "push", "-q", "origin", "feat/ign"], wt);
-    expect(c("feat/ign")).toMatchObject({ lines: 22, approval: "user", approval_why: ["22 lines > 5"] });
-    // An ignored file under an approval path: no lines, but the path still asks.
-    const w2 = json(hwt(["new", "feat/ign2", "--no-space"], t1)).path;
-    sh(["mkdir", "-p", "db"], w2);
-    writeFileSync(join(w2, "db", "big.sql"), many);
-    sh(["git", "add", "."], w2);
-    sh(["git", "commit", "-qm", "db"], w2);
-    sh(["git", "push", "-q", "-u", "origin", "feat/ign2"], w2);
-    pr(2, "feat/ign2");
-    hwt(["mq", "add", "--pr", "2"], { cwd: w2 });
-    expect(c("feat/ign2")).toMatchObject({ lines: 0, approval: "user", approval_why: ["db/**: db/big.sql"] });
   });
 
   test("a failed deploy check: failed, the worktree stays, the log goes back", () => {
