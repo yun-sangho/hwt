@@ -152,10 +152,12 @@ export function label(address: string, kv: string): void {
  * Send text to a terminal. A failed send is tried twice more while the terminal is still live (hc can fail
  * for a moment while a terminal is busy). False: it never went through, as far as hc says.
  */
+const sendRetryMs = () => Number(process.env.HWT_SEND_RETRY_MS) || 700;
+
 export function send(address: string, text: string): boolean {
   for (let i = 0; i < 3; i++) {
     if (i) {
-      sleepMs(700 * i);
+      sleepMs(sendRetryMs() * i);
       const t = terminal(address);
       if (!t || !isLive(t)) return false;
     }
