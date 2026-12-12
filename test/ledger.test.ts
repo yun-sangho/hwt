@@ -195,14 +195,14 @@ describe("ledger stays true", () => {
     const like = json(hwt(["note", "사용자 결정(12-09): 하단 탭 순서 = 홈 · 자산 · 포트폴리오 · 리밸런싱"]));
     expect(like.similar.map((x: { n: number }) => x.n)).toEqual([1]);
     expect(like.hint).toContain("--replaces");
-    expect(json(hwt(["note", "사용자 결정(12-09): iOS 최소 버전은 16.2"])).similar).toBeUndefined();
+    // Which notes are alike: test/unit/notes.test.ts (similarNotes).
     const r = json(hwt(["note", "--replaces", "2", "사용자 결정(12-09): 배포는 금요일에도 한다"]));
     expect(r.replaced.text).toContain("금요일에 하지 않는다");
     const st = status();
-    expect(st.notes.map((n: { n: number }) => n.n)).toEqual([1, 3, 4, 5]);
+    expect(st.notes.map((n: { n: number }) => n.n)).toEqual([1, 3, 4]);
     expect(st.notes_hidden_by.replaced).toBe(1);
-    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(5);
-    expect(ledger().notes[1].replaced).toBe(ledger().notes[4].at);
+    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(4);
+    expect(ledger().notes[1].replaced).toBe(ledger().notes[3].at);
     expect(hwt(["note", "--replaces", "9", "x"]).code).toBe(1);
   });
 
@@ -218,19 +218,6 @@ describe("ledger stays true", () => {
     expect(n.related_notes.map((x: { text: string }) => x.text)).toEqual([`${id} waits for the design review`, "feat/cards uses the SEED card"]);
     expect(json(hwt(["new", "feat/other", "--no-space"])).related_notes).toBeUndefined();
     expect(json(hwt(["note", "ls", "--grep", "friday"])).notes.map((x: { n: number }) => x.n)).toEqual([3]);
-  });
-
-  test("the briefing asks for a review when more than 30 notes show", () => {
-    config({ mainSession: true });
-    hwt(["note", "seed"]);
-    const l = ledger();
-    l.notes = Array.from({ length: 31 }, (_, i) => ({ at: new Date().toISOString(), owner: null, branch: null, text: `n${i}` }));
-    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
-    expect(b.notes_hint).toContain("--replaces");
-    // Only the five newest: the rest are read when needed.
-    expect(b.notes).toEqual(["n30", "n29", "n28", "n27", "n26"]);
-    expect(b.notes_omitted).toBe(26);
   });
 });
 

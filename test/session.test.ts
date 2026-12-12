@@ -395,16 +395,13 @@ describe("main-session workflow", () => {
     expect(st.worktrees[0]).toMatchObject({ worktree: "feat-s", label: "feat-s (S)", branch: "feat/s" });
   });
 
-  test("status hides notes whose PRs and branches are over, and old ones; --keep and a live --ask-merge stay; note ls --all shows all", () => {
+  test("status hides notes whose PRs are over, and old ones, by notes.hideAfterDays; note ls --all shows all (which notes: test/unit/notes.test.ts)", () => {
     config({ mainSession: true, notes: { hideAfterDays: 14 } });
     hwt(["new", "feat/live", "--no-space"]);
     hwt(["note", "old general"]);
     hwt(["note", "--keep", "standing rule"]);
-    hwt(["note", "the person approved PR #7 merge"]);
-    hwt(["note", "feat/gone waits for the API"]);
-    hwt(["note", "#7 and #8 go together"]);
+    hwt(["note", "#7 next"]);
     hwt(["note", "--branch", "feat/live", "--ask-merge", "ask me"]);
-    hwt(["note", "--branch", "feat/live", "fyi"]);
     hwt(["note", "fresh"]);
     const l = ledger();
     // Everything but the last note is a month old; PR #7 (feat/gone) was merged by the queue.
@@ -412,21 +409,22 @@ describe("main-session workflow", () => {
     l.merges = [{ id: "M1", seq: 1, branch: "feat/gone", pr: 7, path: "/x", state: "done", requested: "2026-01-01T10:00:00+0900", history: [] }];
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     const st = json(hwt(["status"]));
-    expect(st.notes.map((n: { n: number; text: string }) => [n.n, n.text])).toEqual([[2, "standing rule"], [6, "ask me"], [8, "fresh"]]);
-    expect(st.notes.find((n: { n: number }) => n.n === 6).asks_merge).toBe(true);
-    expect(st.notes_hidden).toBe(5);
-    expect(st.notes_hidden_by).toEqual({ done: 2, old: 3, replaced: 0 });
+    expect(st.notes.map((n: { n: number; text: string }) => [n.n, n.text])).toEqual([[2, "standing rule"], [4, "ask me"], [5, "fresh"]]);
+    expect(st.notes.find((n: { n: number }) => n.n === 4).asks_merge).toBe(true);
+    expect(st.notes_hidden).toBe(2);
+    expect(st.notes_hidden_by).toEqual({ done: 1, old: 1, replaced: 0 });
     expect(json(hwt(["note", "ls"])).notes).toHaveLength(3);
-    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(8);
-    expect(json(hwt(["status", "--full"])).notes).toHaveLength(8);
+    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(5);
+    expect(json(hwt(["status", "--full"])).notes).toHaveLength(5);
     // Nothing is deleted; 0 days hides nothing for age.
-    expect(ledger().notes).toHaveLength(8);
+    expect(ledger().notes).toHaveLength(5);
     config({ mainSession: true, notes: { hideAfterDays: 0 } });
-    expect(json(hwt(["status"])).notes_hidden_by).toEqual({ done: 2, old: 0, replaced: 0 });
+    expect(json(hwt(["status"])).notes_hidden_by).toEqual({ done: 1, old: 0, replaced: 0 });
   });
 
   test("note: an approval-like text warns toward mq approve; --ask-merge needs --branch; branch notes say whether they hold", () => {
     config({ mainSession: true });
+    // Which texts read as an approval: test/unit/notes.test.ts (looksLikeApproval).
     const w = json(hwt(["note", "사용자 승인 PR #12 머지"]));
     expect(w.warning).toContain("line approve");
     const b = json(hwt(["note", "--branch", "feat/x", "사용자가 머지를 직접 승인한다"]));
