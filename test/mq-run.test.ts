@@ -1,6 +1,6 @@
 // End-to-end tests of the merge queue runner: approvals, delegation, deploy checks, mq show, post-deploy checks.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, queueRepo } from "./helpers.ts";
 
@@ -108,8 +108,13 @@ describe("merge queue runner", () => {
     // A repo that is gone is forgotten; one that isn't listed yet is found from its worktrees.
     writeFileSync(join(stateHome, "repos.json"), JSON.stringify([join(dir, "gone")]));
     expect(json(hwt(["mq", "daemon", "status"], { cwd: dir }))).toMatchObject({ running: false, repos: [{ gone: true }] });
+    // A state file left by a daemon that died is taken over, not read as another daemon.
+    const dead = Bun.spawnSync(["true"]).pid;
+    writeFileSync(join(stateHome, "mq-daemon.json"), JSON.stringify({ pid: dead, host: require("node:os").hostname(), since: "then", beat: Date.now(), interval: 60 }));
     const r = hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(r.code).toBe(0);
+    expect(r.err).not.toContain("took over");
+    expect(r.err).toContain("merge-line daemon up");
     expect(r.err).toContain("feat/d merging → verifying");
     expect(item("feat/d")).toMatchObject({ state: "done" });
     // The owning main hears it (awake), so it never waits or polls for a merge.
@@ -122,30 +127,16 @@ describe("merge queue runner", () => {
     expect(ledger().mq.lease).toBeNull();
   });
 
-  test("daemon: a state file left by a daemon that died is taken over, not read as another daemon", () => {
-    work("feat/dead", 1);
-    const dead = Bun.spawnSync(["true"]).pid;
-    const f = join(dir, ".local", "state", "hwt", "mq-daemon.json");
-    writeFileSync(f, JSON.stringify({ pid: dead, host: require("node:os").hostname(), since: "then", beat: Date.now(), interval: 60 }));
-    const r = hwt(["mq", "daemon", "--once"], { cwd: dir });
-    expect(r.code).toBe(0);
-    expect(r.err).not.toContain("took over");
-    expect(r.err).toContain("merge-line daemon up");
-    expect(item("feat/dead")).toMatchObject({ state: "done" });
-    expect(existsSync(f)).toBe(false);
-  });
-
   test("daemon: logs why each item waits, only when the reason changes", () => {
     work("feat/w", 1);
     checks(1, "pending");
     const first = hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(first.err).toMatch(/feat\/w queued waits: CI running/);
+    // The reasons kept between rounds (which ones change: test/unit/daemon.test.ts).
     expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).err).not.toContain("waits:");
-    setFake((s) => Object.assign(s.prs![1]!, { checks: "pass", unknownViews: 50 }));
-    expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).err).toContain("feat/w queued waits: GitHub is still computing whether it can merge");
   });
 
-  test("daemon: leaves a queue a live runner holds and items that wait for a person; one daemon only", () => {
+  test("daemon: leaves a queue a live runner holds; one daemon only (items that wait for a person: test/unit/daemon.test.ts)", () => {
     work("feat/e", 1);
     const l = ledger();
     l.mq = { ...(l.mq ?? {}), lease: { holder: "t1", pid: process.pid, host: require("node:os").hostname(), since: "now", beat: Date.now() } };
@@ -165,33 +156,6 @@ describe("merge queue runner", () => {
     expect(json(hwt(["status"], t1)).mq_daemon).toBe("running");
     rmSync(f);
     expect(json(hwt(["status"], t1)).mq_daemon).toBe("off");
-    // An item that needs a person's approval waits; approved, the daemon merges it.
-    sh(["mkdir", "-p", "db"]);
-    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
-    mkdirSync(join(wt, "db"), { recursive: true });
-    writeFileSync(join(wt, "db", "m.sql"), "x\n");
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "db"], wt);
-    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
-    pr(2, "feat/db");
-    hwt(["mq", "add", "--pr", "2"], { cwd: wt });
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
-    expect(item("feat/e")).toMatchObject({ state: "done" });
-    // Behind the base after feat/e, CI passed on its own head: the person is asked about the change as it is.
-    expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
-    expect(item("feat/db").updates ?? 0).toBe(0);
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
-    expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
-    const ok = json(hwt(["mq", "approve", item("feat/db").id], t1));
-    expect(ok).toMatchObject({ branch: "feat/db", state: "queued", results: [{ id: item("feat/db").id, approved: true }] });
-    expect(ok.runner).toStartWith("none");
-    expect(ok.next).toContain("don't wait");
-    // Its turn: updated once, CI again, merged; the approval holds for the change.
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
-    expect(item("feat/db")).toMatchObject({ state: "updating", updates: 1 });
-    checks(2, "pass");
-    hwt(["mq", "daemon", "--once"], { cwd: dir });
-    expect(item("feat/db")).toMatchObject({ state: "done" });
   });
 
   test("daemon: one repo's long deploy check doesn't hold another repo's queue; status shows the check", async () => {

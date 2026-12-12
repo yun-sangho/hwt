@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { worktreesRoot } from "./config.ts";
 import { gitOut } from "./git.ts";
 import { isGit } from "./project.ts";
-import { readLedger, stateDir } from "./ledger.ts";
+import { readLedger, stateDir, type Ledger } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
 import { IN_FLIGHT, leaseLive, runQueue, type RunReport } from "./mq.ts";
 import { die, run, shellWords, stamp } from "./util.ts";
@@ -62,8 +62,7 @@ export function liveDaemon(): DaemonInfo | null {
  * Work the daemon would do in this repo now. waiting_user without approval waits for a person; checking waits for
  * the working session, but a release is to clean up and an unreleased one may run out of time.
  */
-function hasWork(main: string): boolean {
-  const l = readLedger(main);
+export function hasWork(l: Ledger): boolean {
   return (l.merges ?? []).some(
     (x) => IN_FLIGHT.includes(x.state) || x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && !!x.approved) ||
       (x.state === "checking" && (!!x.released || !x.check_overdue)) || x.state === "cleanup_asked",
@@ -159,7 +158,7 @@ export function daemonRound(onExit: () => void = () => {}): { repo: string; work
         out.push({ repo: main, skipped: `its worker (pid ${busy.pid}, since ${busy.since}) is still running` });
         continue;
       }
-      if (!hasWork(main)) continue;
+      if (!hasWork(readLedger(main))) continue;
       if (leaseLive(readLedger(main).mq?.lease)) {
         out.push({ repo: main, skipped: "another runner holds the line" });
         continue;
@@ -195,14 +194,22 @@ export function runWorker(main: string, remove: (branch: string) => void): void 
 function logWaits(main: string, waiting: RunReport["waiting"]): void {
   const f = join(stateDir(main), "mq-waits.json");
   const before = readJson<Record<string, string>>(f, {});
+  const { now, lines } = waitChanges(before, waiting);
+  for (const x of lines) log(`${main}: ${x}`);
+  if (JSON.stringify(now) !== JSON.stringify(before)) writeJson(f, now);
+}
+
+/** The wait and blocked reasons of this round (now), and the log lines for those not the same as the round before. */
+export function waitChanges(before: Record<string, string>, waiting: RunReport["waiting"]): { now: Record<string, string>; lines: string[] } {
   const now: Record<string, string> = {};
+  const lines: string[] = [];
   for (const w of waiting) {
     if (w.step.act !== "wait" && w.step.act !== "blocked") continue;
     const why = `${w.step.act === "wait" ? "waits" : "blocked"}: ${w.step.why}`;
     now[w.id] = why;
-    if (before[w.id] !== why) log(`${main}: ${w.id} ${w.branch} ${w.state} ${why}`);
+    if (before[w.id] !== why) lines.push(`${w.id} ${w.branch} ${w.state} ${why}`);
   }
-  if (JSON.stringify(now) !== JSON.stringify(before)) writeJson(f, now);
+  return { now, lines };
 }
 
 /**
