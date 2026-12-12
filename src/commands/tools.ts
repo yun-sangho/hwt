@@ -40,9 +40,9 @@ const SETUP_GROUPS: { manifest?: string; pick: [string, string][] }[] = [
 ];
 
 /** A setup command guessed from the lockfiles in the repo root: every ecosystem's, joined with &&. */
-function guessSetup(dir: string): { setup: string; from: string[] } | undefined {
-  const found = SETUP_GROUPS.filter((g) => !g.manifest || existsSync(join(dir, g.manifest)))
-    .map((g) => g.pick.find(([f]) => existsSync(join(dir, f))))
+export function guessSetup(has: (file: string) => boolean): { setup: string; from: string[] } | undefined {
+  const found = SETUP_GROUPS.filter((g) => !g.manifest || has(g.manifest))
+    .map((g) => g.pick.find(([f]) => has(f)))
     .filter((p): p is [string, string] => !!p);
   if (!found.length) return undefined;
   return { setup: found.map(([, c]) => c).join(" && "), from: found.map(([f]) => f) };
@@ -56,7 +56,7 @@ export function cmdInit(args: string[]): void {
   const f = join(main, ".hwt.json");
   if (existsSync(f) && !a.flag.force) die(`${f} exists (pass --force to rewrite it)`);
   const cfg: RepoConfig = { version: 1 };
-  const guess = a.opt.setup === undefined ? guessSetup(main) : undefined;
+  const guess = a.opt.setup === undefined ? guessSetup((f) => existsSync(join(main, f))) : undefined;
   const setup = a.opt.setup ?? guess?.setup;
   if (setup) cfg.setup = setup;
   if (guess) warn(`setup: ${guess.setup} (from ${guess.from.join(", ")}); change it in .hwt.json if that's wrong`);

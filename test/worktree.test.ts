@@ -153,40 +153,24 @@ describe("new / rm", () => {
     expect(hwt(["new", "feat/m4", "--no-space"]).code).toBe(0);
   });
 
-  test("maxActive { code, light }: light worktrees count apart; a plain number counts them too", () => {
+  test("maxActive { code, light }: --light counts apart; hwt light changes kind, held to the limit (the counting: test/unit/limits.test.ts)", () => {
     config({ maxActive: { code: 1, light: 2 } });
     expect(hwt(["new", "feat/c1", "--no-space"]).code).toBe(0);
     const r = hwt(["new", "feat/c2", "--no-space"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("maxActive.code");
-    expect(r.err).toContain("--light");
-    expect(r.err).toContain("--over-limit");
     const o = json(hwt(["new", "docs/r1", "--no-space", "--light"]));
     expect(o.light).toBe(true);
     expect(ledger().worktrees["docs/r1"].light).toBe(true);
-    expect(hwt(["new", "docs/r2", "--no-space", "--light"]).code).toBe(0);
-    const r3 = hwt(["new", "docs/r3", "--no-space", "--light"]);
-    expect(r3.code).toBe(1);
-    expect(r3.err).toContain("maxActive.light");
-    expect(r3.err).toContain("docs/r1");
-    expect(r3.err).not.toContain("feat/c1");
-    expect(hwt(["new", "docs/r3", "--no-space", "--light", "--over-limit"]).code).toBe(0);
-    // An existing worktree changes kind: back to code is held to maxActive.code; to light frees a code place.
+    // Back to code is held to maxActive.code, unless --over-limit.
     const off = hwt(["light", "docs/r1", "--off"]);
     expect(off.code).toBe(1);
     expect(off.err).toContain("maxActive.code");
-    expect(hwt(["light", "feat/c1"]).err).toContain("maxActive.light");
-    hwt(["rm", "docs/r3"]);
-    hwt(["rm", "docs/r2"]);
-    expect(json(hwt(["light", "feat/c1"]))).toMatchObject({ branch: "feat/c1", light: true });
-    expect(hwt(["new", "feat/c2", "--no-space"]).code).toBe(0);
     expect(json(hwt(["light", "docs/r1", "--off", "--over-limit"])).light).toBe(false);
     expect(ledger().worktrees["docs/r1"].light).toBeUndefined();
-    // A plain number keeps counting every worktree, light ones too.
-    config({ maxActive: 3 });
-    const n = hwt(["new", "docs/r4", "--no-space", "--light"]);
-    expect(n.code).toBe(1);
-    expect(n.err).toContain('"maxActive": { "code": N, "light": M }');
+    // To light frees a code place.
+    expect(json(hwt(["light", "feat/c1"]))).toMatchObject({ branch: "feat/c1", light: true });
+    expect(ledger().worktrees["feat/c1"].light).toBe(true);
   });
 
   test("hold: rm refuses a held worktree until it is released", () => {
