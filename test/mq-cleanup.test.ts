@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI, dir, repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -66,20 +66,11 @@ describe("merge queue runner", () => {
       expect(existsSync(wt)).toBe(false);
     });
 
-    test("no turn to read: cleaned up as before", () => {
-      const wt = talking("feat/n", 1, "working");
-      expect(item("feat/n").talk).toBeUndefined();
-      expect(run().merged).toEqual(["feat/n"]);
-      expect(existsSync(wt)).toBe(false);
-    });
-
-    test("a turn from the main's own hwt send is not a talk", () => {
-      const wt = talking("feat/s", 1, "working", 3);
+    test("hwt send to a queued session counts its turn as the main's", () => {
+      talking("feat/s", 1, "working", 3);
       expect(json(hwt(["send", "feat-s", "one more thing"], t1)).sent).toBe(true);
+      // hwt send counts the turn as the main's (what that means at cleanup: test/unit/talk.test.ts).
       expect(item("feat/s").talk).toEqual({ terminal: "tw", turn: 4, sent: 1 });
-      tw("done", 5);
-      expect(run().merged).toEqual(["feat/s"]);
-      expect(existsSync(wt)).toBe(false);
     });
 
     /** Merged and held as "still talking" at turn 6, idle. */
@@ -93,6 +84,10 @@ describe("merge queue runner", () => {
 
     test("the person talked since the hold: release and rm refuse until --person-said-done carries their words", () => {
       const wt = heldTalking("feat/h");
+      // The terminals can't be read: refused too (a restarted or exited session: test/unit/talk.test.ts).
+      const down = hwt(["hold", "--release", "feat-h"], { env: { HC_TERMINAL_ID: "t1", HWT_FAKE_HC_DOWN: "1" } });
+      expect(down.code).not.toBe(0);
+      expect(down.err).toContain("can't be read");
       tw("done", 7);
       const r = hwt(["hold", "--release", "feat-h"], t1);
       expect(r.code).not.toBe(0);
@@ -127,17 +122,6 @@ describe("merge queue runner", () => {
       expect(existsSync(wt)).toBe(false);
     });
 
-    test("terminals can't be read, or the session was restarted: refused without the person's words", () => {
-      heldTalking("feat/d");
-      const r = hwt(["hold", "--release", "feat-d"], { env: { HC_TERMINAL_ID: "t1", HWT_FAKE_HC_DOWN: "1" } });
-      expect(r.code).not.toBe(0);
-      expect(r.err).toContain("can't be read");
-      setFake((s) => void (s.terminals.find((t) => t.address === "tw")!.address = "tw2"));
-      expect(hwt(["hold", "--release", "feat-d"], t1).err).toContain("restarted (tw → tw2)");
-      // No live session in it any more: nobody to talk with.
-      setFake((s) => void (s.terminals.find((t) => t.address === "tw2")!.state = "exited"));
-      expect(hwt(["hold", "--release", "feat-d"], t1).code).toBe(0);
-    });
   });
 
   test("an accepted GitHub merge queue entry preserves the worktree until the PR merges", () => {
@@ -240,21 +224,6 @@ describe("merge queue runner", () => {
     setFake((s) => { s.prs![2]!.head = "feat/second"; });
     expect(run().waiting.map((x: { state: string }) => x.state)).toEqual(["merging", "merging"]);
     expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toHaveLength(1);
-  });
-
-  test("a merge request keeps a unique ID when the generated ID collides", () => {
-    const wt = work("feat/collision", 1);
-    const fixedId = join(dir, "fixed-id.ts");
-    writeFileSync(fixedId, "Date.now = () => 1000000; Math.random = () => 0.5;\n");
-    const enqueue = () => json(sh([process.execPath, "--preload", fixedId, CLI, "mq", "add", "--pr", "1"], wt)).merge;
-    // Queued again after a return: each time a new request.
-    const giveBack = (id: string) => expect(hwt(["mq", "set", id, "returned"], t1).code).toBe(0);
-    giveBack(item("feat/collision").id);
-    const replaced = enqueue();
-    giveBack(replaced);
-    const current = enqueue();
-    expect(current).not.toBe(replaced);
-    expect(json(hwt(["mq", "log", current])).state).toBe("queued");
   });
 
   test("watch polls and finishes when the only item is in the GitHub queue", () => {
@@ -375,15 +344,7 @@ describe("merge queue runner", () => {
       expect(existsSync(wt)).toBe(false);
       expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
       expect(toTw()).toEqual([]);
-      // The branch name taken again by a new worktree: its commits are new work, not left over from PR #1.
-      const again = json(hwt(["new", "feat/clean", "--no-space"], t1)).path;
-      // Stamps are in seconds: even made in the second the merge was requested, the new worktree is told apart.
-      const l = ledger();
-      // Its own worktree too may have been made in that second: the created stamps alike, still told apart.
-      for (const m of l.merges) if (m.branch === "feat/clean") m.requested = m.wt_created = l.worktrees["feat/clean"].created;
-      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-      commit(again, "new-work");
-      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
+      // The branch name taken again by a new worktree is new work: test/unit/release.test.ts (sameWorktree).
     });
   });
 

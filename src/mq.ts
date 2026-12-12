@@ -87,6 +87,13 @@ export function ordered(l: Ledger, items = l.merges ?? []): Merge[] {
   return [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || seqOf(l, a) - seqOf(l, b));
 }
 
+/** <initial>, or <initial>-2, -3, … : the first that none of <taken> is. */
+export function uniqueId(initial: string, taken: string[]): string {
+  let id = initial;
+  for (let suffix = 2; taken.includes(id); suffix++) id = `${initial}-${suffix}`;
+  return id;
+}
+
 /** The next place in line. Call inside updateLedger. */
 export function nextSeq(l: Ledger): number {
   l.mq ??= { seq: 0, lease: null };
