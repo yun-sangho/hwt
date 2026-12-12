@@ -1,7 +1,7 @@
 // Shared by the end-to-end tests: a throwaway git repo per test, the real CLI, and fake herdr-app/hc/gh on PATH
 // (test/fake). Each test file calls sandbox() once at its top; dir, repo and env are reset before each test.
-import { afterEach, beforeEach, expect, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, expect, setDefaultTimeout } from "bun:test";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FakePr, FakeState } from "./fake/state.ts";
@@ -41,6 +41,24 @@ export const config = (c: object) => {
   sh(["git", "commit", "-qm", "config"]);
 };
 
+// Each test file builds its starting repos once and copies them for every test: a copy is faster than running git.
+let templates: string | undefined;
+let queueTemplate: { repo: string; origin: string } | undefined;
+afterAll(() => {
+  if (templates) rmSync(templates, { recursive: true, force: true });
+});
+const templateDir = () => (templates ??= realpathSync(mkdtempSync(join(tmpdir(), "hwt-template-"))));
+/** A repo with one empty commit on main, made once per test file. */
+let plainTemplate: string | undefined;
+function plainRepo(): string {
+  if (!plainTemplate) {
+    plainTemplate = join(templateDir(), "repo");
+    sh(["git", "init", "-q", "-b", "main", plainTemplate], templateDir());
+    sh(["git", "commit", "-q", "--allow-empty", "-m", "init"], plainTemplate);
+  }
+  return plainTemplate;
+}
+
 /** A fresh repo (and HOME, fake state) for every test in the calling file. */
 export function sandbox(): void {
   setDefaultTimeout(30_000);
@@ -56,10 +74,11 @@ export function sandbox(): void {
       HERDR_APP_HOME: join(dir, "herdr"),
       HWT_SELF: "hwt",
       GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+      // No automatic maintenance or gc after each commit, fetch and push: every test's repos are new and small.
+      GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "maintenance.auto", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "gc.auto", GIT_CONFIG_VALUE_1: "0",
     };
     writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify({ seq: 100, spaces: [], terminals: [], sent: [], calls: [] }));
-    sh(["git", "init", "-q", "-b", "main", repo], dir);
-    sh(["git", "commit", "-q", "--allow-empty", "-m", "init"]);
+    cpSync(plainRepo(), repo, { recursive: true });
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 }
@@ -101,17 +120,34 @@ export const completeNativeMerge = (n: number, branch: string) => {
   return sha;
 };
 
+/** The queue repo and its origin, made once per test file. Only origin's path in .git/config differs between copies. */
+function queueRepos(): { repo: string; origin: string } {
+  if (!queueTemplate) {
+    const t = { repo: join(templateDir(), "queue"), origin: join(templateDir(), "origin.git") };
+    cpSync(plainRepo(), t.repo, { recursive: true });
+    sh(["git", "init", "-q", "--bare", "-b", "main", t.origin], templateDir());
+    sh(["git", "remote", "add", "origin", t.origin], t.repo);
+    writeFileSync(join(t.repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeApproval: { paths: ["db/**"] } }));
+    sh(["git", "add", "-A"], t.repo);
+    sh(["git", "commit", "-qm", "config"], t.repo);
+    sh(["git", "push", "-q", "-u", "origin", "main"], t.repo);
+    sh(["git", "remote", "set-head", "origin", "main"], t.repo);
+    queueTemplate = t;
+  }
+  return queueTemplate;
+}
+
 /** The merge queue runner's repo: origin, a config that asks the person about db/**, and t1 as its main. */
 export function queueRepo(): void {
   beforeEach(() => {
+    const t = queueRepos();
     origin = join(dir, "origin.git");
-    sh(["git", "init", "-q", "--bare", "-b", "main", origin], dir);
-    sh(["git", "remote", "add", "origin", origin]);
-    sh(["git", "push", "-q", "-u", "origin", "main"]);
-    sh(["git", "remote", "set-head", "origin", "main"]);
+    rmSync(repo, { recursive: true, force: true });
+    cpSync(t.repo, repo, { recursive: true });
+    cpSync(t.origin, origin, { recursive: true });
+    const gitConfig = join(repo, ".git", "config");
+    writeFileSync(gitConfig, readFileSync(gitConfig, "utf8").replaceAll(t.origin, origin));
     env.HWT_FAKE_ORIGIN = origin;
-    config({ mainSession: true, mergeApproval: { paths: ["db/**"] } });
-    sh(["git", "push", "-q", "origin", "main"]);
     setFake((s) => s.terminals.push({ address: "t1", name: null, agent: "claude-code", status: "done", state: "live", cwd: repo, labels: {}, parent: null, created_ms: 1 }));
     hwt(["claim"], t1);
   });
