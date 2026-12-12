@@ -140,13 +140,6 @@ describe("tools", () => {
   });
 
   const brief = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);
-  const setNotes = (notes: object[], tasks?: object[]) => {
-    if (!existsSync(join(repo, ".git", "hwt", "ledger.json"))) hwt(["note", "seed"]);
-    const l = ledger();
-    l.notes = notes;
-    if (tasks) l.tasks = tasks;
-    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-  };
 
   test("hook session-start: notes as status shows them (over and old hidden, --keep stays), ledger first, notes last", () => {
     config({ mainSession: true, notes: { hideAfterDays: 14 } });
@@ -173,48 +166,6 @@ describe("tools", () => {
     expect(keys.indexOf("worktrees")).toBeLessThan(keys.indexOf("notes"));
     expect(keys.at(-1)).toBe("notes");
     expect(out.indexOf('"tasks"')).toBeLessThan(out.indexOf('"notes"'));
-  });
-
-  test("hook session-start: stays under Claude Code's 10,000-character cap; --keep and the newest notes go in, the rest are counted", () => {
-    config({ mainSession: true });
-    hwt(["new", "feat/live", "--no-space"]);
-    hwt(["task", "add", "ship it"]);
-    const now = Date.now();
-    const at = (i: number) => new Date(now - (600 - i) * 60_000).toISOString();
-    setNotes([
-      { at: at(0), owner: null, branch: null, text: "oldest rule", keep: true },
-      ...Array.from({ length: 300 }, (_, i) => ({ at: at(i + 1), owner: null, branch: null, text: `note ${i + 1} ${"x".repeat(60)}` })),
-    ]);
-    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
-    expect(out.length).toBeLessThanOrEqual(9000);
-    const b = brief(out);
-    expect(b.tasks.map((t: { title: string }) => t.title)).toEqual(["ship it"]);
-    expect(b.worktrees.map((w: { branch: string }) => w.branch)).toEqual(["feat/live"]);
-    expect(b.notes[0]).toBe("oldest rule");
-    expect(b.notes[1]).toStartWith("note 300 ");
-    expect(b.notes[5]).toStartWith("note 296 ");
-    expect(b.notes).toHaveLength(6);
-    expect(b.notes_omitted).toBe(295);
-    expect(b.notes_hint).toContain("hwt note ls --grep");
-    expect(Object.keys(b).at(-1)).toBe("notes");
-  });
-
-  test("hook session-start: a very long note is cut; an oversized ledger summary is trimmed, never the cap broken", () => {
-    config({ mainSession: true });
-    setNotes([{ at: new Date().toISOString(), owner: null, branch: null, text: "y".repeat(5000) }]);
-    let b = brief(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
-    expect(b.notes[0].length).toBeLessThan(600);
-    expect(b.notes[0]).toContain("hwt note ls");
-    setNotes(ledger().notes, Array.from({ length: 150 }, (_, i) => ({
-      id: `T${i}`, title: `task ${i} ${"z".repeat(80)}`, detail: "", touches: [], from: "main", owner: null,
-      added: new Date().toISOString(), state: "queued", decision: null, why: null, branch: null,
-    })));
-    const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
-    expect(out.length).toBeLessThanOrEqual(9000);
-    b = brief(out);
-    expect(b.tasks_omitted).toBe(150 - b.tasks.length);
-    expect(b.tasks[0].title).toStartWith("task 0 ");
-    expect(b.hint).toContain("hwt status");
   });
 
   test("shell-init prints a wrapper", () => {

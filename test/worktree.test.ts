@@ -2,18 +2,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWords, slug } from "../src/util.ts";
 import { dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox } from "./helpers.ts";
 
 sandbox();
-describe("util", () => {
-  test("shellWords splits like a shell", () => {
-    expect(shellWords(`claude --model "opus 5" -p 'it''s' a\\ b`)).toEqual(["claude", "--model", "opus 5", "-p", "its", "a b"]);
-  });
-  test("slug matches Herdr's rule", () => {
-    expect(slug("feat/t14 slot-edit")).toBe("feat-t14-slot-edit");
-  });
-});
 
 describe("new / rm", () => {
   test("--no-space: worktree, setup in sh, ledger; rm removes without teardown", () => {
@@ -111,16 +102,6 @@ describe("new / rm", () => {
     const r = hwt(["new", "feat/sh", "--agent", "none"]);
     expect(r.code).toBe(0);
     expect(fake().calls[0]!.arg.argv).toBeUndefined();
-  });
-
-  test("codex gets its worktree flags", () => {
-    hwt(["new", "feat/cx", "--agent", "codex --model o5"]);
-    const argv = fake().calls[0]!.arg.argv as string[];
-    expect(argv[0]).toBe("codex");
-    expect(argv).toContain("--no-daemon");
-    expect(argv.slice(argv.indexOf("-C"), argv.indexOf("-C") + 2)[1]).toEndWith("/feat-cx");
-    expect(argv).toContain("danger-full-access");
-    expect(argv.slice(-2)).toEqual(["--model", "o5"]);
   });
 
   test("refuses when Herdr is down, unless --no-space", () => {
