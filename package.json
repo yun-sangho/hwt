@@ -7,7 +7,7 @@
   "bin": { "hwt": "src/cli.ts" },
   "scripts": {
     "hwt": "bun src/cli.ts",
-    "test": "bun test",
+    "test": "bun scripts/test.ts",
     "typecheck": "tsc --noEmit",
     "build": "bun scripts/build.ts"
   },

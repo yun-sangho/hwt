@@ -31,7 +31,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test
+      - run: bun run test
+        env:
+          HWT_TEST_JOBS: "4"
 
   release:
     needs: test-macos
@@ -45,7 +47,9 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun test
+      - run: bun run test
+        env:
+          HWT_TEST_JOBS: "4"
 
       - name: Check the tag matches package.json
         run: |
