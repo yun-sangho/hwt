@@ -2,15 +2,20 @@
 // bun test runs test files one after another in one process, and most of ours start the CLI and git for every test,
 // one process at a time. This runs each file in its own `bun test`, HWT_TEST_JOBS at a time (default 2: running
 // side by side costs more CPU than one process, and other sessions share the machine; CI sets 4), the biggest first, and prints each file's result when it ends.
-// usage: bun scripts/test.ts [bun test args...]    (plain `bun test` still runs everything in one process)
+// test/unit (pure functions, no processes) runs as one more job, first.
+// usage: bun scripts/test.ts [bun test args...]    (plain `bun test` still runs everything in one process;
+// bun test test/unit: the unit tests alone, in well under a second)
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = join(import.meta.dir, "..", "test");
-const files = readdirSync(dir)
-  .filter((f) => f.endsWith(".test.ts"))
-  .map((f) => join("test", f))
-  .sort((a, b) => statSync(b).size - statSync(a).size);
+const files = [
+  "test/unit",
+  ...readdirSync(dir)
+    .filter((f) => f.endsWith(".test.ts"))
+    .map((f) => join("test", f))
+    .sort((a, b) => statSync(join(dir, "..", b)).size - statSync(join(dir, "..", a)).size),
+];
 const jobs = Math.max(1, Number(process.env.HWT_TEST_JOBS) || 2);
 const args = process.argv.slice(2);
 const start = Date.now();

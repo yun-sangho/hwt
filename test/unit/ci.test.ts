@@ -1,6 +1,6 @@
 // Unit tests of the merge queue's pure decisions: what gh's check rollup says about CI.
 import { describe, expect, test } from "bun:test";
-import { ciOf } from "../src/mq.ts";
+import { ciOf } from "../../src/mq.ts";
 
 const run = (name: string, conclusion: string, startedAt: string, extra: object = {}) =>
   ({ __typename: "CheckRun", workflowName: "lint", name, conclusion, status: "COMPLETED", startedAt, ...extra });
