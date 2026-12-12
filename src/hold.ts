@@ -1,10 +1,10 @@
 // When a hold is over. A hold keeps a worktree (and its session) until the person releases it; the main that set
 // it tends to forget why it is still there. Each hold carries when it ends (hwt hold --until):
-//   merged    its branch merged (through the queue, or outside it as hwt sync found)
+//   merged    its branch merged (through the line, or outside it as hwt sync found)
 //   reviewed  its session reported to the main after the hold, and the main handled every such report (acked)
 //   <date>    that day came (YYYY-MM-DD; --until 3d is stored as the date three days on)
 // A hold with no date (none, merged or reviewed) is also over once holds.askAfterDays have passed since it was set,
-// so none stays forgotten. A "still talking" hold (the merge queue's cleanup: the person was talking with its
+// so none stays forgotten. A "still talking" hold (the merge line's cleanup: the person was talking with its
 // session after the merge) ends when the person says the talk is over, so only a date or the default applies to
 // it, and its release still needs their words. An over hold isn't released by hwt: ledger_drift lists it
 // (hold_over) for the main to ask the person in one line.
@@ -44,7 +44,7 @@ export function holdAskDays(main: string): number {
 export const heldSince = (w: WorktreeRecord): string => w.hold_at ?? w.hold_talk?.at ?? w.created;
 
 export interface HoldCheck {
-  /** Where the merge queue and hwt sync record merges. */
+  /** Where the merge line and hwt sync record merges. */
   ledger: Ledger;
   /** Days for a hold with no date (holdAskDays). */
   days: number;

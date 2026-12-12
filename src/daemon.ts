@@ -1,17 +1,17 @@
-// The merge-queue daemon: one process per computer that keeps every repo's merge queue moving.
+// The merge-line daemon: one process per computer that keeps every repo's merge line moving.
 //
 //   repos     every git repo whose ledger hwt wrote is remembered in ~/.local/state/hwt/repos.json; the daemon
 //             looks at those, skips ones that are gone, and forgets them.
 //   workers   each round, a repo with work in its queue (queued, updating, approved, in flight) gets a worker: a
-//             process of its own (`hwt mq daemon worker <repo>`) that makes one runQueue pass with the same plan,
-//             approvals and notifications as `hwt mq run`. Repos don't wait for each other: one repo's long deploy
+//             process of its own (`hwt line daemon worker <repo>`) that makes one runQueue pass with the same plan,
+//             approvals and notifications as `hwt line run`. Repos don't wait for each other: one repo's long deploy
 //             check or verify script holds only its own worker. A repo whose worker still runs gets no second one
 //             (its order, one merge at a time with a deploy check, is runQueue's under the repo's lease), and
-//             one whose lease another live runner holds (a main running `hwt mq run --watch`) is left to it.
+//             one whose lease another live runner holds (a main running `hwt line run --watch`) is left to it.
 //   restart   a worker cut off mid-check (the daemon restarted) leaves its item verifying; the next worker checks
 //             it again from the start.
 //   one only  ~/.local/state/hwt/mq-daemon.json names the live daemon; a second one exits.
-//   service   `hwt mq daemon install` keeps it running with launchd (macOS); anywhere, it runs in a terminal.
+//   service   `hwt line daemon install` keeps it running with launchd (macOS); anywhere, it runs in a terminal.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -148,7 +148,7 @@ export function daemonRound(onExit: () => void = () => {}): { repo: string; work
       continue;
     }
     try {
-      // Every 10 minutes: close tasks whose PR merged outside the queue, mark closed PRs, find work pushed or left
+      // Every 10 minutes: close tasks whose PR merged outside the line, mark closed PRs, find work pushed or left
       // on a branch after its merge (hwt sync).
       const s = syncGitHub(main);
       if (s.tasks_done.length + s.prs_closed.length + s.worktrees_merged.length + s.after_merge.length) {
@@ -161,7 +161,7 @@ export function daemonRound(onExit: () => void = () => {}): { repo: string; work
       }
       if (!hasWork(main)) continue;
       if (leaseLive(readLedger(main).mq?.lease)) {
-        out.push({ repo: main, skipped: "another runner holds the queue" });
+        out.push({ repo: main, skipped: "another runner holds the line" });
         continue;
       }
       out.push({ repo: main, worker: spawnWorker(main, onExit).pid });
@@ -174,13 +174,13 @@ export function daemonRound(onExit: () => void = () => {}): { repo: string; work
 }
 
 /**
- * A worker: one pass over <main>'s queue, logged like the daemon. A runner that holds the queue already (a main's
- * hwt mq run that started meanwhile) keeps it.
+ * A worker: one pass over <main>'s queue, logged like the daemon. A runner that holds the line already (a main's
+ * hwt line run that started meanwhile) keeps it.
  */
 export function runWorker(main: string, remove: (branch: string) => void): void {
   const lease = readLedger(main).mq?.lease;
   if (leaseLive(lease)) {
-    log(`${main}: another runner holds the queue (${lease.holder}, pid ${lease.pid}); left to it`);
+    log(`${main}: another runner holds the line (${lease.holder}, pid ${lease.pid}); left to it`);
     return;
   }
   const r = runQueue(main, { watch: false, interval: 60, timeout: 0, dryRun: false, by: `daemon@${hostname()}`, remove });
@@ -213,7 +213,7 @@ function logWaits(main: string, waiting: RunReport["waiting"]): void {
 export async function runDaemon(o: DaemonOptions): Promise<void> {
   const other = liveDaemon();
   if (other && other.pid !== process.pid) {
-    log(`another merge-queue daemon is running (pid ${other.pid} on ${other.host}, since ${other.since}); exiting`);
+    log(`another merge-line daemon is running (pid ${other.pid} on ${other.host}, since ${other.since}); exiting`);
     return;
   }
   const me: DaemonInfo = { pid: process.pid, host: hostname(), since: stamp(), beat: Date.now(), interval: o.interval };
@@ -229,7 +229,7 @@ export async function runDaemon(o: DaemonOptions): Promise<void> {
   // Past liveDaemon, the file is ours to take: what it names (a daemon that died without clearing it) is gone.
   save(true);
   discoverRepos();
-  log(`merge-queue daemon up (pid ${me.pid}, every ${o.interval}s, ${knownRepos().length} repos)`);
+  log(`merge-line daemon up (pid ${me.pid}, every ${o.interval}s, ${knownRepos().length} repos)`);
   try {
     for (;;) {
       if (!ours()) {
@@ -299,7 +299,7 @@ ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
 const domain = () => `gui/${userInfo().uid}`;
 
 export function installService(interval: number): { plist: string; log: string; loaded: boolean } {
-  if (process.platform !== "darwin") die("hwt mq daemon install uses launchd (macOS). Elsewhere run `hwt mq daemon` in a terminal or a systemd user service");
+  if (process.platform !== "darwin") die("hwt line daemon install uses launchd (macOS). Elsewhere run `hwt line daemon` in a terminal or a systemd user service");
   const f = plistPath();
   mkdirSync(dirname(f), { recursive: true });
   mkdirSync(dirname(daemonLog()), { recursive: true });
@@ -311,7 +311,7 @@ export function installService(interval: number): { plist: string; log: string; 
 }
 
 export function uninstallService(): { plist: string; removed: boolean } {
-  if (process.platform !== "darwin") die("hwt mq daemon uninstall uses launchd (macOS)");
+  if (process.platform !== "darwin") die("hwt line daemon uninstall uses launchd (macOS)");
   const f = plistPath();
   run(["launchctl", "bootout", `${domain()}/${LABEL}`]);
   const had = existsSync(f);

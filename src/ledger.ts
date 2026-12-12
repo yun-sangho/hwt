@@ -61,7 +61,7 @@ export interface WorktreeRecord {
   self_main?: boolean;
   /** What must hold in production once its PR is deployed (hwt new --verify); its merge request carries it. */
   verify?: string[];
-  /** Its PR, once the working session queued it (hwt mq add --pr): the Herdr space is named "pr-<n> <title>". */
+  /** Its PR, once the working session queued it (hwt line add --pr): the Herdr space is named "pr-<n> <title>". */
   pr?: number;
   /**
    * Its work runs no dev server or tests (research, docs, marketing): hwt new --light, or hwt light. It counts
@@ -78,7 +78,7 @@ export interface WorktreeRecord {
    * gets a new one, even in the same second as the last (created is in seconds). Records from before 0.4.21 have none.
    */
   uid?: string;
-  /** Kept until the person releases it (hwt hold): rm and the merge queue's cleanup leave it. The reason. */
+  /** Kept until the person releases it (hwt hold): rm and the merge line's cleanup leave it. The reason. */
   hold?: string | null;
   /** When the hold ends (hwt hold --until): "merged", "reviewed" or a local date YYYY-MM-DD. See hold.ts. */
   hold_until?: string;
@@ -96,7 +96,7 @@ export interface WorktreeRecord {
   hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
   /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
   done?: { at: string; summary: string; inbox: string };
-  /** hwt sync found this branch's PR merged outside the queue while the worktree is still open. */
+  /** hwt sync found this branch's PR merged outside the line while the worktree is still open. */
   pr_merged?: number;
   /** That PR's head when it merged (hwt sync), to tell later work on the branch from the merged one. */
   merged_head?: string;
@@ -133,7 +133,7 @@ export interface Task {
 export type MergeState =
   | "queued" // waiting its turn
   | "updating" // the runner brought the PR up to date with its base; waiting for CI again
-  | "waiting_user" // needs the person's yes (hwt mq approve)
+  | "waiting_user" // needs the person's yes (hwt line approve)
   | "merging"
   | "verifying" // merged; the repo's deploy check runs
   | "checking" // deployed; the working session checks the live site (verify, post_deploy), then releases it
@@ -187,16 +187,16 @@ export interface Merge {
   after_merge?: AfterMergeRecord;
   /** What must hold in production after the deploy: the main's criteria (hwt new --verify), only it changes them. */
   verify?: string[];
-  /** Risks of this implementation to check after the deploy: the working session's (hwt mq add --post-deploy). */
+  /** Risks of this implementation to check after the deploy: the working session's (hwt line add --post-deploy). */
   post_deploy?: string[];
-  /** checking: when it started; released (hwt mq release) with what the check found; overdue: the main was told. */
+  /** checking: when it started; released (hwt line release) with what the check found; overdue: the main was told. */
   checking_since?: string;
   released?: string;
   check_result?: string;
-  /** Checks the working session couldn't make yet (hwt mq release --defer): each went to the owning main as a task. */
+  /** Checks the working session couldn't make yet (hwt line release --defer): each went to the owning main as a task. */
   deferred?: { check: string; task: string }[];
   check_overdue?: string;
-  /** The deploy check running for it now (verifying), by which process: hwt mq daemon status shows it. */
+  /** The deploy check running for it now (verifying), by which process: hwt line daemon status shows it. */
   deploy_check?: DeployCheckRun;
   history?: MergeEvent[];
   approved?: string;
@@ -207,12 +207,12 @@ export interface Merge {
   asked_patch?: string;
   /** Why it was asked about ([merge approval]): mergeApproval paths or lines, a --ask-merge note, branch protection. */
   ask_reasons?: AskReason[];
-  /** The delegation (hwt mq policy) that let the main say yes itself, when the request was sent. */
+  /** The delegation (hwt line policy) that let the main say yes itself, when the request was sent. */
   delegated?: string;
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;
   /**
-   * The working session's agent terminal when it queued (mq add) or released (mq release) this item, and the
+   * The working session's agent terminal when it queued (line add) or released (line release) this item, and the
    * hc turn it may reach without anyone having talked to it: its turn then, plus the one it was in. Past that,
    * cleanup keeps the worktree and its terminal (the person is still talking with it). sent: turns the main's
    * hwt send put into it since (not the person's).
@@ -221,14 +221,14 @@ export interface Merge {
   [stateStamp: string]: unknown;
 }
 
-/** One runner at a time drains the queue, whichever main started it. */
+/** One runner at a time drains the line, whichever main started it. */
 export interface DeployCheckRun {
-  /** "deploy" (mergeQueue.deploy, the push runs) or "script" (mergeQueue.verify). */
+  /** "deploy" (mergeLine.deploy, the push runs) or "script" (mergeLine.verify). */
   kind: "deploy" | "script";
   since: string;
   pid: number;
   host: string;
-  /** mergeQueue.verifyTimeout, seconds. */
+  /** mergeLine.verifyTimeout, seconds. */
   timeout: number;
 }
 
@@ -252,7 +252,7 @@ export interface Ledger {
   mq?: { seq: number; lease: MqLease | null };
   /** When hwt sync last compared the ledger with GitHub. */
   synced?: string;
-  /** Merge approvals the person handed to a main (hwt mq policy): see delegation.ts. */
+  /** Merge approvals the person handed to a main (hwt line policy): see delegation.ts. */
   delegations?: Delegation[];
 }
 
@@ -348,7 +348,7 @@ export function updateLedger(main: string, change: (l: Ledger) => void): Ledger 
     writeFileSync(tmp, JSON.stringify(l, null, 2) + "\n");
     if (existsSync(f)) copyFileSync(f, f + ".bak");
     renameSync(tmp, f);
-    // The merge-queue daemon looks at every git repo whose ledger hwt writes.
+    // The merge-line daemon looks at every git repo whose ledger hwt writes.
     if (isGit(main)) rememberRepo(main);
     return l;
   } finally {

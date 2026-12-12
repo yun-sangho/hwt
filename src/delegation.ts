@@ -1,4 +1,4 @@
-// Merge approvals the person handed to a main (hwt mq policy). The queue still asks as .hwt.json mergeApproval
+// Merge approvals the person handed to a main (hwt line policy). The line still asks as .hwt.json mergeApproval
 // says; a delegation only tells the main, in the [merge approval] request, that it may say yes itself instead of
 // asking the person again. It goes before mergeApproval (paths, lines), never before what only the person or
 // GitHub can settle: a --ask-merge note on the branch (the person said they'd look) or branch protection.
@@ -25,7 +25,7 @@ export interface Delegation {
   drop_why?: string;
 }
 
-/** Why the queue asks: a mergeApproval path or line count, a --ask-merge note, branch protection. */
+/** Why the line asks: a mergeApproval path or line count, a --ask-merge note, branch protection. */
 export interface AskReason {
   kind: "path" | "lines" | "note" | "protection";
   text: string;

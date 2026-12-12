@@ -1,4 +1,4 @@
-// hwt task … (ledger.tasks) and hwt mq … (ledger.merges)
+// hwt task … (ledger.tasks) and hwt line … (ledger.merges)
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { parse } from "../args.ts";
@@ -125,18 +125,19 @@ export function cmdTask(args: string[]): void {
   }
 }
 
-// ---- Merge queue --------------------------------------------------------------------------
-// The queue itself (order, states, checks, plan, runner) is in mq.ts. Working sessions ask (`hwt mq add`) and
-// stay up for fixes; a main runs `hwt mq run`, which merges one item at a time for the repo, whichever main
+// ---- Merge line --------------------------------------------------------------------------
+// The line itself (order, states, checks, plan, runner) is in mq.ts. Working sessions ask (`hwt line add`) and
+// stay up for fixes; a main runs `hwt line run`, which merges one item at a time for the repo, whichever main
 // owns it, and takes each through the deploy check and cleanup before the next.
 
-const MQ_USAGE = `hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT]
-       mq ls [--all] | next | log <id> | show <id|pr|branch>
-       mq run [--watch] [--interval S] [--timeout S] [--dry-run]
-       mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-       mq approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
-       mq release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])
-       mq policy add --branch B | --pr N | --all [--until DATE|3d] "the person's words" | policy ls [--all] | policy drop <id> [--why T]`;
+const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
+       line ls [--all] | next | log <id> | show <id|pr|branch>
+       line run [--watch] [--interval S] [--timeout S] [--dry-run]
+       line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
+       line approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
+       line release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])
+       line policy add --branch B | --pr N | --all [--until DATE|3d] "the person's words" | policy ls [--all] | policy drop <id> [--why T]
+       (hwt mq ... is the old name, an alias)`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
 /** A post-deploy check deferred at release: a task of the item's owning main, so it outlives the worktree. */
@@ -146,7 +147,7 @@ function deferTask(l: Ledger, m: Merge, check: string): string {
   const pr = m.pr ? ` PR #${m.pr}` : "";
   (l.tasks ??= []).push({
     id, title: `post-deploy check (${m.branch}${pr}): ${check}`,
-    detail: `Deferred at hwt mq release ${m.id} (${m.branch}${pr}, merged and deployed): it couldn't be checked yet. ` +
+    detail: `Deferred at hwt line release ${m.id} (${m.branch}${pr}, merged and deployed): it couldn't be checked yet. ` +
       `Check it in production once it can be (read-only, test accounts), then hwt task done ${id} --why "…"; ` +
       `if it fails, a fix is new work (hwt task add).`,
     touches: [], from: l.worktrees[m.branch] ? basename(l.worktrees[m.branch]!.path) : m.branch,
@@ -168,13 +169,13 @@ export function cmdMq(args: string[]): void | Promise<void> {
   const [sub = "ls", ...rest] = args;
   const help = [sub, ...rest].some((x) => x === "--help" || x === "-h");
   if (sub === "daemon" && !help) return cmdDaemon(rest);
-  if (!help) requireGit(projectRoot(), "the merge queue");
+  if (!help) requireGit(projectRoot(), "the merge line");
   switch (sub) {
     case "--help":
     case "-h":
       return void process.stdout.write(`usage: ${MQ_USAGE}\n`);
     case "add": {
-      const a = parse(rest, { opts: ["pr", "after", "priority", "post-deploy"] }, "hwt mq add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT]");
+      const a = parse(rest, { opts: ["pr", "after", "priority", "post-deploy"] }, "hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT]");
       const main = projectRoot();
       const text = a.pos.join(" ");
       const given = a.opt.pr ? Number(a.opt.pr) : null;
@@ -182,13 +183,13 @@ export function cmdMq(args: string[]): void | Promise<void> {
       const priority = a.opt.priority !== undefined ? Number(a.opt.priority) : undefined;
       if (priority !== undefined && !Number.isInteger(priority)) die(`--priority needs a whole number: ${a.opt.priority}`);
       const here = toplevel();
-      if (!here || samePath(here, main)) die("mq add runs in the working worktree (it queues that branch)");
+      if (!here || samePath(here, main)) die("line add runs in the working worktree (it lines up that branch)");
       followBranch(main);
       const b = currentBranch();
       const pr = given ?? (b ? openPrFor(main, b) : null);
       const prBranch = given === null ? null : prHeadBranch(main, given);
       if (prBranch && prBranch !== b) {
-        die(`PR #${pr} is from ${prBranch}, but this worktree is on ${b}: mq add queues this worktree's own PR. Run it in ${prBranch}'s worktree`);
+        die(`PR #${pr} is from ${prBranch}, but this worktree is on ${b}: line add queues this worktree's own PR. Run it in ${prBranch}'s worktree`);
       }
       // Where this session's talk stands: cleanup after the merge leaves it if the person talks on with it.
       const talk = herdr.talkMark(here);
@@ -202,7 +203,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         const flying = merges.find((m) => m.branch === b && IN_FLIGHT.includes(m.state));
         if (flying) die(`${b} is ${flying.state} (${flying.id}); wait for it`);
         const checking = merges.find((m) => m.branch === b && m.state === "checking");
-        if (checking) die(`${b} is deployed and waits for its post-deploy check (${checking.id}): hwt mq release ${checking.id} --result "…" or hwt mq problem ${checking.id} "…" first`);
+        if (checking) die(`${b} is deployed and waits for its post-deploy check (${checking.id}): hwt line release ${checking.id} --result "…" or hwt line problem ${checking.id} "…" first`);
         // Still in line: the runner reads the PR's head every pass, so pushed commits need no new request. The
         // item stays as it is (place, approval, history); only what this call names changes.
         const inLine = merges.find((m) => m.branch === b && WAITING.includes(m.state));
@@ -263,11 +264,11 @@ export function cmdMq(args: string[]): void | Promise<void> {
         return printJson({
           merge: id, branch: b, state: already, already_in_line: true,
           ...(queued && checkList(queued) ? { after_deploy: checkList(queued) } : {}),
-          note: "already in line: the queue reads the PR's latest pushed commits on every pass; to change it, commit and push (no mq add, no mq drop)",
-          next: "end your turn: don't wait for or poll CI, the merge or the deploy; the queue messages you if there is something to fix",
+          note: "already in line: the line reads the PR's latest pushed commits on every pass; to change it, commit and push (no line add, no line drop)",
+          next: "end your turn: don't wait for or poll CI, the merge or the deploy; the line messages you if there is something to fix",
         });
       }
-      // A log entry: the runner takes it from the queue. The main hears of it, marked as needing nothing, only when
+      // A log entry: the runner takes it from the line. The main hears of it, marked as needing nothing, only when
       // the branch first joins the line; queuing it again (after a return, a failure, or while it still waits)
       // stays in hwt inbox --log. A branch queued after its earlier merge is done joins the line anew.
       tell(`${messages(langFor(main)).tags.mergeRequest} ${id} ${b}${pr ? ` PR #${pr}` : ""}${text ? ` — ${text}` : ""}`, { wake: false, logOnly: again });
@@ -275,8 +276,8 @@ export function cmdMq(args: string[]): void | Promise<void> {
       return printJson({
         merge: id, branch: b, state: "queued", place_kept: kept !== undefined,
         ...(queued && checkList(queued) ? { after_deploy: checkList(queued) } : {}),
-        runner: liveDaemon() ? "daemon" : "main (hwt mq run)",
-        next: "end your turn: don't wait for or poll CI, the merge or the deploy; the queue messages you if there is something to fix",
+        runner: liveDaemon() ? "daemon" : "main (hwt line run)",
+        next: "end your turn: don't wait for or poll CI, the merge or the deploy; the line messages you if there is something to fix",
       });
     }
     case "ls": {
@@ -299,7 +300,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
       return printJson(items, true);
     }
     case "next": {
-      // What `mq run` would do next for this main, without doing it.
+      // What `line run` would do next for this main, without doing it.
       const main = projectRoot();
       const l = readLedger(main);
       const me = selfId(l);
@@ -331,12 +332,12 @@ export function cmdMq(args: string[]): void | Promise<void> {
       );
     }
     case "run": {
-      const a = parse(rest, { opts: ["interval", "timeout"], flags: ["watch", "dry-run"] }, "hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]");
+      const a = parse(rest, { opts: ["interval", "timeout"], flags: ["watch", "dry-run"] }, "hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]");
       const main = projectRoot();
-      if (!a.flag["dry-run"] && !actsAsMain(main)) die("mq run is a main session's (a working session asks with hwt mq add)");
+      if (!a.flag["dry-run"] && !actsAsMain(main)) die("line run is a main session's (a working session asks with hwt line add)");
       const by = selfId(readLedger(main)) || "runner";
       const d = liveDaemon();
-      if (d && !a.flag["dry-run"]) process.stderr.write(`hwt: note: the merge-queue daemon is running (pid ${d.pid}); it drains this queue too\n`);
+      if (d && !a.flag["dry-run"]) process.stderr.write(`hwt: note: the merge-line daemon is running (pid ${d.pid}); it drains this line too\n`);
       const report = runQueue(main, {
         watch: !!a.flag.watch,
         interval: Number(a.opt.interval ?? 30),
@@ -350,17 +351,17 @@ export function cmdMq(args: string[]): void | Promise<void> {
     case "show": {
       // One word for where a merge stands (and one line on what it waits for), checked against GitHub.
       const main = projectRoot();
-      const ref = rest[0] ?? die("usage: hwt mq show <id|pr|branch>");
+      const ref = rest[0] ?? die("usage: hwt line show <id|pr|branch>");
       return printJson(showMerge(main, readLedger(main), ref) ?? die(`no merge request or PR for ${ref}`));
     }
     case "log": {
       const main = projectRoot();
-      const id = rest[0] ?? die("usage: hwt mq log <id>");
+      const id = rest[0] ?? die("usage: hwt line log <id>");
       const m = (readLedger(main).merges ?? []).find((x) => x.id === id) ?? die(`no merge request ${id}`);
       return printJson({ id: m.id, branch: m.branch, pr: m.pr, state: m.state, history: m.history ?? [] }, true);
     }
     case "approve": {
-      const usage = "hwt mq approve <id>... | --all-waiting [--why TEXT]";
+      const usage = "hwt line approve <id>... | --all-waiting [--why TEXT]";
       const a = parse(rest, { opts: ["why"], flags: ["all-waiting"] }, usage);
       const main = projectRoot();
       const l = readLedger(main);
@@ -380,7 +381,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
         const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
         const item = withItem(main, id, (m) => {
-          // Said yes under a delegation (hwt mq policy): the person's words go with the approval.
+          // Said yes under a delegation (hwt line policy): the person's words go with the approval.
           const d = m.delegated ? (l.delegations ?? []).find((x) => x.id === m.delegated) : undefined;
           const why = a.opt.why ?? (d ? `delegated ${d.id}: "${d.words}"` : "");
           Object.assign(m, { approved: stamp(), approved_why: why });
@@ -404,7 +405,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         ...one,
         results,
         approved_count: results.filter((r) => r.approved).length,
-        runner: liveDaemon() ? "daemon" : "none: run hwt mq run --watch in the background",
+        runner: liveDaemon() ? "daemon" : "none: run hwt line run --watch in the background",
         next: "don't wait or poll for the merge; [merged], [deploy failed] or [merge returned] comes to you",
       });
       if (results.some((r) => r.error)) process.exitCode = 1;
@@ -415,7 +416,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
     case "release":
     case "problem": {
       // The working session's answer to [post-deploy check]. The id defaults to this branch's item in checking.
-      const usage = sub === "release" ? "hwt mq release [id] [--result TEXT] [--defer CHECK]..." : "hwt mq problem [id] TEXT";
+      const usage = sub === "release" ? "hwt line release [id] [--result TEXT] [--defer CHECK]..." : "hwt line problem [id] TEXT";
       const a = parse(rest, { opts: sub === "release" ? ["result", "defer"] : [] }, usage);
       const main = projectRoot();
       const l = readLedger(main);
@@ -448,19 +449,19 @@ export function cmdMq(args: string[]): void | Promise<void> {
         const msg = `${messages(langFor(main)).tags.postDeployProblem} ${id} ${item.branch}${item.pr ? ` PR #${item.pr}` : ""}: ${text} ` +
           `(the worktree stays; decide with the person whether to revert; the working session fixes it in a new PR)`;
         if (owner) notifyMain(main, owner, { branch: item.branch, path: item.path, text: msg, wake: true });
-        return printJson({ problem: id, branch: item.branch, state: "failed", next: "the main decides about a revert; fix it here in a new PR (push, PR, mq add), then end your turn" });
+        return printJson({ problem: id, branch: item.branch, state: "failed", next: "the main decides about a revert; fix it here in a new PR (push, PR, line add), then end your turn" });
       }
       return printJson({
         released: id, branch: item.branch, ...(deferred.length ? { deferred } : {}),
-        next: `end your turn: the queue cleans up this worktree and tells the main [merged]${deferred.length ? " with the deferred checks (now its tasks)" : ""}`,
+        next: `end your turn: the line cleans up this worktree and tells the main [merged]${deferred.length ? " with the deferred checks (now its tasks)" : ""}`,
       });
     }
     case "edit": {
       // The main changes what is checked after the deploy (say while approving): the lists are replaced.
-      const a = parse(rest, { opts: ["verify", "post-deploy"] }, "hwt mq edit <id> [--verify CHECK]... [--post-deploy CHECK]...");
+      const a = parse(rest, { opts: ["verify", "post-deploy"] }, "hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...");
       const main = projectRoot();
-      if (!actsAsMain(main)) die("mq edit is a main session's (a working session adds checks with mq add --post-deploy)");
-      const id = a.pos[0] ?? die("usage: hwt mq edit <id> [--verify CHECK]... [--post-deploy CHECK]...");
+      if (!actsAsMain(main)) die("line edit is a main session's (a working session adds checks with line add --post-deploy)");
+      const id = a.pos[0] ?? die("usage: hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...");
       const list = (v: string | undefined) => v?.split("\n").map((s) => s.trim()).filter(Boolean);
       const item = withItem(main, id, (m) => {
         if (a.opt.verify !== undefined) m.verify = list(a.opt.verify);
@@ -469,25 +470,25 @@ export function cmdMq(args: string[]): void | Promise<void> {
       return printJson({ id, branch: item.branch, verify: item.verify ?? [], post_deploy: item.post_deploy ?? [] });
     }
     case "drop": {
-      const a = parse(rest, { opts: ["why"] }, "hwt mq drop <id> [--why TEXT]");
+      const a = parse(rest, { opts: ["why"] }, "hwt line drop <id> [--why TEXT]");
       const main = projectRoot();
-      const id = a.pos[0] ?? die("usage: hwt mq drop <id> [--why TEXT]");
+      const id = a.pos[0] ?? die("usage: hwt line drop <id> [--why TEXT]");
       withItem(main, id, (m) => move(m, "dropped", selfId(readLedger(main)) || "user", a.opt.why ?? null));
       return;
     }
     case "prio": {
       const [id, n] = rest;
-      if (!id || n === undefined || !Number.isInteger(Number(n))) die("usage: hwt mq prio <id> <whole number> (higher goes first)");
+      if (!id || n === undefined || !Number.isInteger(Number(n))) die("usage: hwt line prio <id> <whole number> (higher goes first)");
       withItem(projectRoot(), id, (m) => {
         m.priority = Number(n);
       });
       return;
     }
     case "set": {
-      const a = parse(rest, { opts: ["why"], flags: ["force"] }, "hwt mq set <id> <state> [--why TEXT] [--force]");
+      const a = parse(rest, { opts: ["why"], flags: ["force"] }, "hwt line set <id> <state> [--why TEXT] [--force]");
       const main = projectRoot();
       const [id, st] = a.pos;
-      if (!id || !st) die("usage: hwt mq set <id> <state> [--why TEXT] [--force]");
+      if (!id || !st) die("usage: hwt line set <id> <state> [--why TEXT] [--force]");
       if (!STATES.includes(st as MergeState)) die(`state: ${STATES.join("|")}`);
       const by = selfId(readLedger(main)) || "user";
       withItem(main, id, (m) => move(m, st as MergeState, by, a.opt.why ?? null, !!a.flag.force));
@@ -501,7 +502,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
 // ---- Daemon -------------------------------------------------------------------------------
 // One process per computer for every repo's queue (daemon.ts). Not tied to a main: it starts anywhere.
 
-/** Deploy checks running now (or cut off: they run again from the start on the queue's next pass). */
+/** Deploy checks running now (or cut off: they run again from the start on the line's next pass). */
 function runningChecks(merges: Merge[]) {
   return merges.filter((m) => m.state === "verifying" && m.deploy_check).map((m) => {
     const c = m.deploy_check!;
@@ -515,7 +516,7 @@ function runningChecks(merges: Merge[]) {
   });
 }
 
-const DAEMON_USAGE = "hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall";
+const DAEMON_USAGE = "hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall";
 
 function cmdDaemon(args: string[]): void | Promise<void> {
   const [sub, ...rest] = args[0] && !args[0].startsWith("-") ? args : ["run", ...args];
@@ -532,7 +533,7 @@ function cmdDaemon(args: string[]): void | Promise<void> {
     case "worker": {
       // Started by the daemon, one per repo with work: one pass over that repo's queue.
       const main = rest[0];
-      if (!main) die("usage: hwt mq daemon worker <repo>");
+      if (!main) die("usage: hwt line daemon worker <repo>");
       return runWorker(main, (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }));
     }
     case "status": {
@@ -547,7 +548,7 @@ function cmdDaemon(args: string[]): void | Promise<void> {
           return {
             repo, open: open.length, waiting_user: open.filter((m) => m.state === "waiting_user" && !m.approved).length,
             worker,
-            // A runner other than the daemon's worker (a main's hwt mq run) has this queue.
+            // A runner other than the daemon's worker (a main's hwt line run) has this queue.
             ...(leaseLive(lease) && lease.pid !== worker?.pid ? { runner: `${lease.holder} (pid ${lease.pid})` } : {}),
             deploy_checks: runningChecks(l.merges ?? []),
           };
@@ -574,12 +575,12 @@ function cmdDaemon(args: string[]): void | Promise<void> {
 }
 
 // ---- Delegations ---------------------------------------------------------------------------
-// hwt mq policy: merge approvals the person handed to this main, with their words. The queue still asks as
+// hwt line policy: merge approvals the person handed to this main, with their words. The line still asks as
 // mergeApproval says; [merge approval] then tells the main it may say yes itself (see delegation.ts).
 
-const POLICY_USAGE = `hwt mq policy add --branch B | --pr N | --all [--until DATE|12h|3d|2w] "the person's words"
-       mq policy ls [--all]
-       mq policy drop <id> [--why TEXT]`;
+const POLICY_USAGE = `hwt line policy add --branch B | --pr N | --all [--until DATE|12h|3d|2w] "the person's words"
+       line policy ls [--all]
+       line policy drop <id> [--why TEXT]`;
 
 function cmdPolicy(args: string[]): void {
   const [sub = "ls", ...rest] = args;
@@ -621,9 +622,9 @@ function cmdPolicy(args: string[]): void {
       const covers = coveredWaiting(l, (b) => ownerOf(l, b)).filter((m) => owns(selfId(l), ownerOf(l, m.branch)));
       return printJson({
         delegation: d.id, branch, ...(pr !== undefined ? { pr } : {}), ...(until ? { until } : {}),
-        rule: ".hwt.json mergeApproval still decides what the queue asks; [merge approval] says when this lets you say yes yourself (not past a --ask-merge note or branch protection)",
+        rule: ".hwt.json mergeApproval still decides what the line asks; [merge approval] says when this lets you say yes yourself (not past a --ask-merge note or branch protection)",
         ...(held.length ? { ask_merge_notes: held.map((n) => ({ branch: n.branch, text: n.text })), ask_merge_hint: "these branches still go to the person; drop a note only if the person says so" } : {}),
-        ...(covers.length ? { now_covered: covers.map((m) => ({ id: m.id, branch: m.branch, pr: m.pr })), next: `approve them now: hwt mq approve ${covers.map((m) => m.id).join(" ")}` } : {}),
+        ...(covers.length ? { now_covered: covers.map((m) => ({ id: m.id, branch: m.branch, pr: m.pr })), next: `approve them now: hwt line approve ${covers.map((m) => m.id).join(" ")}` } : {}),
       });
     }
     case "ls": {

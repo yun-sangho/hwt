@@ -496,7 +496,7 @@ describe("main-session workflow", () => {
     const q = hwt(["done"], { cwd: wt });
     expect(q.code).toBe(1);
     expect(json(q)).toMatchObject({ reported: false });
-    expect(json(q).why).toContain("hwt mq drop M1");
+    expect(json(q).why).toContain("hwt line drop M1");
     expect(fake().sent.length).toBe(n);
   });
 
@@ -826,7 +826,7 @@ describe("main-session workflow", () => {
   test("note: an approval-like text warns toward mq approve; --ask-merge needs --branch; branch notes say whether they hold", () => {
     config({ mainSession: true });
     const w = json(hwt(["note", "사용자 승인 PR #12 머지"]));
-    expect(w.warning).toContain("mq approve");
+    expect(w.warning).toContain("line approve");
     const b = json(hwt(["note", "--branch", "feat/x", "사용자가 머지를 직접 승인한다"]));
     expect(b.warning).toContain("--ask-merge");
     expect(b.noted).toMatchObject({ branch: "feat/x", ask_merge: false });
@@ -975,7 +975,7 @@ describe("merge queue runner", () => {
       const big = ask.find((x) => x.includes("feat/big"))!;
       expect(big).toContain("why it asks: mergeApproval.maxLines (3 lines > 2)");
       expect(big).toContain(`delegated: delegation ${p.delegation} (for feat/big: "승인 요청 오면 바로 머지해")`);
-      expect(big).toContain(`hwt mq approve ${item("feat/big").id} now`);
+      expect(big).toContain(`hwt line approve ${item("feat/big").id} now`);
       // The other branch isn't covered: the delegation was for PR #2.
       expect(ask.find((x) => x.includes("feat/other"))).toContain("no delegation: ask the person");
       expect(item("feat/big")).toMatchObject({ state: "waiting_user", delegated: p.delegation, ask_reasons: [{ kind: "lines" }] });
@@ -1067,7 +1067,7 @@ describe("merge queue runner", () => {
     const r = hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(r.code).toBe(0);
     expect(r.err).not.toContain("took over");
-    expect(r.err).toContain("merge-queue daemon up");
+    expect(r.err).toContain("merge-line daemon up");
     expect(item("feat/dead")).toMatchObject({ state: "done" });
     expect(existsSync(f)).toBe(false);
   });
@@ -1096,7 +1096,7 @@ describe("merge queue runner", () => {
     writeFileSync(f, JSON.stringify({ pid: process.pid, host: require("node:os").hostname(), since: "now", beat: Date.now(), interval: 60 }));
     const second = hwt(["mq", "daemon", "--once"], { cwd: dir });
     expect(second.code).toBe(0);
-    expect(second.err).toContain("another merge-queue daemon is running");
+    expect(second.err).toContain("another merge-line daemon is running");
     expect(item("feat/e")).toMatchObject({ state: "queued" });
     expect(json(hwt(["mq", "daemon", "status"]))).toMatchObject({ running: true, pid: process.pid });
     expect(json(hwt(["status"], t1)).mq_daemon).toBe("running");
@@ -1190,10 +1190,41 @@ describe("merge queue runner", () => {
     sh(["git", "push", "-q", "origin", "main"]);
     work("feat/t", 1);
     run();
-    expect(item("feat/t")).toMatchObject({ state: "failed", why: "deploy check didn't finish in 1s (mergeQueue.verifyTimeout)" });
+    expect(item("feat/t")).toMatchObject({ state: "failed", why: "deploy check didn't finish in 1s (mergeLine.verifyTimeout)" });
     expect(item("feat/t").deploy_check).toBeUndefined();
     Bun.sleepSync(2000);
     expect(existsSync(join(dir, "late"))).toBe(false);
+  });
+
+  test("a .hwt.json with only the old mergeQueue key works as mergeLine", () => {
+    config({ mainSession: true, mergeQueue: { verify: "exit 7" } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    work("feat/old", 1);
+    run();
+    expect(item("feat/old")).toMatchObject({ state: "failed" });
+    expect(item("feat/old").why).toBe("deploy check failed (exit 7)");
+  });
+
+  test("mergeLine wins over mergeQueue when both are set; doctor says so", () => {
+    config({ mainSession: true, mergeLine: { verify: "exit 9" }, mergeQueue: { verify: "exit 7" } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    work("feat/both", 1);
+    run();
+    expect(item("feat/both")).toMatchObject({ state: "failed" });
+    expect(item("feat/both").why).toBe("deploy check failed (exit 9)");
+    const rc = json(hwt(["doctor"], t1)).checks.find((c: { name: string }) => c.name === "repo config");
+    expect(rc.ok).toBe(false);
+    expect(rc.detail).toContain('"mergeQueue" (the old name) is ignored');
+  });
+
+  test("hwt line is the name, hwt mq an alias of it", () => {
+    work("feat/l", 1);
+    const viaLine = json(hwt(["line", "ls"], t1));
+    expect(viaLine).toEqual(json(hwt(["mq", "ls"], t1)));
+    expect(JSON.stringify(viaLine)).toContain("feat/l");
+    const help = hwt(["line", "--help"], t1).out;
+    expect(help).toContain("hwt line add");
+    expect(help).toContain("hwt mq ... is the old name");
   });
 
   test.if(process.platform === "darwin")("daemon install: a launchd agent that runs this hwt; uninstall removes it", () => {
@@ -1409,7 +1440,7 @@ describe("merge queue runner", () => {
       json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t1", HWT_DEPLOY_POLL_MS: "50", HWT_DEPLOY_APPEAR_MS: "100" } }));
       const ask = json(show("2"));
       expect(ask).toMatchObject({ state: "waiting_user", merged: false });
-      expect(ask.line).toContain(`waits for the person's approval (hwt mq approve ${item("feat/db").id})`);
+      expect(ask.line).toContain(`waits for the person's approval (hwt line approve ${item("feat/db").id})`);
       // db/x merged; its deploy run is still going (the ledger put back in verifying, as a runner would leave it).
       const sha = item("db/x").sha;
       setFake((s) => void (s.runs = [{ databaseId: 9, workflow: "deploy.yml", sha, status: "in_progress", conclusion: "", completeAfter: 99, then: "success" }]));
@@ -1426,13 +1457,13 @@ describe("merge queue runner", () => {
       completeNativeMerge(1, "feat/a");
       const lag = json(show("1"));
       expect(lag).toMatchObject({ state: "merged", merged: true, ledger_state: "queued", id: item("feat/a").id });
-      expect(lag.line).toContain("the queue records it on its next pass");
+      expect(lag.line).toContain("the line records it on its next pass");
       // A PR the ledger never had.
       setFake((s) => void (s.prs![7] = { head: "feat/out", base: "main", state: "MERGED", checks: "pass", sha: "abcdef1234" }));
       for (const ref of ["7", "feat/out"]) {
         const out = json(show(ref));
         expect(out).toMatchObject({ state: "merged", merged: true, id: null, pr: 7, branch: "feat/out", sha: "abcdef1234" });
-        expect(out.line).toStartWith("merged outside the merge queue (abcdef1)");
+        expect(out.line).toStartWith("merged outside the merge line (abcdef1)");
       }
       setFake((s) => void (s.prs![8] = { head: "feat/open", base: "main", state: "OPEN", checks: "pass" }));
       expect(json(show("8"))).toMatchObject({ state: "open", merged: false });
@@ -3262,7 +3293,7 @@ describe("ledger stays true", () => {
     expect(r.prs_closed).toEqual([{ id: c.id, branch: "feat/closed", pr: 6 }]);
     expect(r.worktrees_merged).toEqual([{ branch: "feat/merged", pr: 5 }]);
     const task = (id: string) => ledger().tasks.find((t: { id: string }) => t.id === id);
-    expect(task(m.id)).toMatchObject({ state: "done", why: "PR #5 merged outside the queue (hwt sync)" });
+    expect(task(m.id)).toMatchObject({ state: "done", why: "PR #5 merged outside the line (hwt sync)" });
     expect(task(o.id).state).toBe("running");
     const kinds = status().ledger_drift.map((d: { kind: string; branch: string }) => [d.kind, d.branch]);
     expect(kinds).toEqual([["task_pr_closed", "feat/closed"], ["worktree_merged", "feat/merged"]]);

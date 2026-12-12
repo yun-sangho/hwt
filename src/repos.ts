@@ -1,5 +1,5 @@
 // Machine-wide hwt state: ~/.local/state/hwt (XDG_STATE_HOME). repos.json lists the main checkouts of the git
-// repos whose ledger hwt has written, for the merge-queue daemon (daemon.ts).
+// repos whose ledger hwt has written, for the merge-line daemon (daemon.ts).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";

@@ -71,7 +71,7 @@ export function cmdMain(): void {
 /**
  * hwt tell TEXT: a working session's message to its main session (the worktree's owner). It always lands in
  * the inbox first, then goes to whichever terminal that main has now. Never addresses a fixed id. With
- * wake: false (hwt's own notes, like a merge request the runner reads from the queue anyway) it is a log entry:
+ * wake: false (hwt's own notes, like a merge request the runner reads from the line anyway) it is a log entry:
  * it reaches the main marked as needing nothing (no decision, no ack), so the main knows without being asked.
  */
 export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after?: string } = {}): { id: string; main: string | null; owner: string | null; delivered: boolean; inbox: true } {
@@ -138,7 +138,7 @@ function myMessages(main: string, list: InboxMessage[], l: Ledger = readLedger(m
 export function cmdInbox(args: string[]): void {
   const main = projectRoot();
   const log = args.includes("--log");
-  // A working session reads its own worktree's log (what the queue did to its branch, like [base updated]).
+  // A working session reads its own worktree's log (what the line did to its branch, like [base updated]).
   if (log && !process.env.HWT_ANYWHERE && !actsAsMain(main)) {
     const branch = childKey(main, readLedger(main));
     if (branch) {
@@ -203,8 +203,8 @@ export function shownNotes(main: string, l: Ledger, o: { all: boolean; prs?: PrS
 
 /**
  * hwt note [--branch B [--ask-merge]] [--keep] TEXT: a user decision or standing permission this main session
- * must not lose. A merge approval is not one: it goes in hwt mq approve <id> --why, and text that reads like
- * one gets a warning. hwt note ls --grep WORD: only notes with WORD (case ignored). --ask-merge: the queue asks the person before merging B. --keep: a standing rule that
+ * must not lose. A merge approval is not one: it goes in hwt line approve <id> --why, and text that reads like
+ * one gets a warning. hwt note ls --grep WORD: only notes with WORD (case ignored). --ask-merge: the line asks the person before merging B. --keep: a standing rule that
  * status shows however old it is. --replaces <n>: the new note takes the place of note n, which is hidden (not
  * deleted). Without it, notes that read alike are listed (similar) so a changed decision doesn't leave the old
  * one standing. hwt note ls [--all]: the notes as status shows them (--all: every one).
@@ -277,8 +277,8 @@ export function cmdNote(args: string[]): void {
     warning = `--keep notes now hold ${keepChars} characters; every one goes into each session-start briefing (about ${KEEP_BUDGET} fit with the rest of the ledger), so tasks and other notes get cut: ask the person which no longer hold (hwt note --drop <n>), or merge some with --replaces`;
   } else if (!ask && looksLikeApproval(text)) {
     warning = branch
-      ? `this note doesn't hold ${branch}'s merge. For the person to approve it in the queue: hwt note --branch ${branch} --ask-merge "…"; for an approval already given: hwt mq approve <id> --why "…" (then hwt note --drop this one)`
-      : `a merge approval goes in hwt mq approve <id> --why "…", not in a note: the queue keeps it with the change it approved. hwt note --drop this one if that is what it was`;
+      ? `this note doesn't hold ${branch}'s merge. For the person to approve it in the line: hwt note --branch ${branch} --ask-merge "…"; for an approval already given: hwt line approve <id> --why "…" (then hwt note --drop this one)`
+      : `a merge approval goes in hwt line approve <id> --why "…", not in a note: the line keeps it with the change it approved. hwt note --drop this one if that is what it was`;
   }
   printJson({
     noted: note,
@@ -361,13 +361,13 @@ export function cmdStatus(args: string[]): void {
       ...(hiddenCount ? { notes_hidden: hiddenCount, notes_hidden_by: shown.hidden } : {}),
       ...(notes.length > 30 ? { notes_hint: `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>)` } : {}),
       tasks: (l.tasks ?? []).filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner)),
-      // Merge approvals the person handed to this main (hwt mq policy): [merge approval] says when they apply.
+      // Merge approvals the person handed to this main (hwt line policy): [merge approval] says when they apply.
       ...activeDelegations(l, me),
       // One queue for the repo (merges go one at a time), each item marked with the main that handles it.
       merges: (l.merges ?? [])
         .filter((m) => !["done", "failed"].includes(m.state))
         .map((m) => ({ ...m, owner: ownerOf(l, m.branch), mine: mine(ownerOf(l, m.branch)) })),
-      // Who drains the queue: the daemon (hwt mq daemon) if one runs on this computer, else a main's hwt mq run.
+      // Who drains the line: the daemon (hwt line daemon) if one runs on this computer, else a main's hwt line run.
       mq_daemon: liveDaemon() ? "running" : "off",
       inbox_unacked: unacked,
       // The latest log entries, one line each (hwt inbox --log has them all).
@@ -506,8 +506,8 @@ export function cmdMains(args: string[]): void {
 }
 
 /**
- * hwt sync: compare the ledger with GitHub now (the mq daemon does it every 10 minutes): running tasks whose PR
- * was merged outside the queue are done; closed PRs and merged open worktrees are marked for ledger_drift.
+ * hwt sync: compare the ledger with GitHub now (the line daemon does it every 10 minutes): running tasks whose PR
+ * was merged outside the line are done; closed PRs and merged open worktrees are marked for ledger_drift.
  */
 export function cmdSync(args: string[]): void {
   parse(args, {}, "hwt sync");
