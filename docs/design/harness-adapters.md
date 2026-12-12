@@ -1,6 +1,6 @@
 # 하네스 어댑터: hwt 를 여러 에이전트 하네스에 붙이기
 
-상태: 설계 초안 (2026-12-12). 코드 변경 없음. 기준 코드: `main` 의 0.4.21(260e3b3).
+상태: 설계 (2026-12-12). 세 번째 하네스는 Pi 로 정함(§6.2). 코드 변경 없음. 기준 코드: `main` 의 0.4.21(260e3b3).
 
 용어: 이 문서에서 hwt 의 merge queue 는 **머지 라인**(merge line), 명령은 `hwt line` 으로 쓴다(T0580695, chore/merge-line 에서 이름을 바꾸는 중). GitHub 의 기능은 항상 **GitHub merge queue** 로 쓴다. 코드 인용의 `mq`·`mergeQueue` 는 지금 이름 그대로다.
 
@@ -22,7 +22,7 @@
 | a1 | 실행·대화·화면·훅 입출력을 `src/harness/` 어댑터로 (Claude, Codex, generic) | 기존 테스트 그대로, 동작 변화 없음 |
 | a2 | 설치·doctor 를 어댑터의 install 과 capabilities 로 | 기존 install 테스트 그대로(action 순서까지) |
 | a3 | 스킬 문서를 원본 하나에서 하네스별로 생성 (처음엔 출력이 지금과 바이트 단위로 같게) | 생성 결과 = 지금 설치본 |
-| b | 세 번째 하네스 하나: **Pi 추천** (§6.2. 매일 쓸 것이 OpenCode 라면 OpenCode) | 새 하네스 테스트 + doctor 표시 |
+| b | 세 번째 하네스 하나: **Pi** (§6.2), 그다음 OpenCode | 새 하네스 테스트 + doctor 표시 |
 | c | 방법론 묶음 연결: `integrations/pstack.md`, 묶음이 있을 때만 설치 | pstack 연결 규칙이 hwt 설치본이 됨 |
 
 순서 제안: a0·a1·a2 는 코드만 건드리므로 머지 라인 이름 바꾸기(T0580695)와 나란히 가도 된다. 스킬 문서를 건드리는 a3·b·c 는 이름 바꾸기 **뒤**에, 그리고 문서 충돌 문제(T0685412)의 해법이 들어간 뒤에 한다(§6.4).
@@ -548,7 +548,7 @@ interface Install {
 
 ### 6.2 (b) 세 번째 하네스
 
-**추천: Pi.** 다음은 OpenCode, Cursor/Grok 은 보류.
+**결정: Pi 를 먼저.** 다음은 OpenCode. Cursor/Grok 은 대상 CLI 가 정해질 때까지 보류(2026-12-12, 사용자가 판단을 맡겼다).
 
 | 기준 | Pi | OpenCode | Cursor/Grok |
 | --- | --- | --- | --- |
@@ -560,7 +560,7 @@ interface Install {
 | 형식이 안정적인가 | 세션 형식에 `version: 3` 이 있다 | V2 로 플러그인 API 가 바뀐 직후(V1 플러그인 안 돎) | 제품 이름과 문서가 이번 달에 바뀜 |
 | 이 컴퓨터에서 바로 써 볼 수 있나 | ❌ 설치 안 됨 | ✅ v2.0.27 | ❌ |
 
-이유: Pi 는 hwt 가 Claude 에서 쓰는 것을 **모두 같은 모양으로** 준다. 그래서 세 번째 하네스가 인터페이스(§2)를 검증하는 데 가장 좋다. Claude 를 위해 만든 메서드가 Claude 모양에만 맞는지, 정말 일반적인지가 드러난다. 그러면서 Claude 와 다른 점(훅이 설정 JSON 이 아니라 TypeScript 확장 파일, 세션 파일 이름에 타임스탬프가 붙음, 승인 단계 없음)이 있어서 `Install`·`Conversation` 이 Claude 의 세부를 새어 내보내는지도 시험한다. OpenCode 는 transcript 를 못 읽고 첫 프롬프트 방식도 달라 `conversation` 없이 반쪽 어댑터가 된다. 그러면 peek 이 화면으로만 돌아가는 Codex 와 같은 처지라 새로 배우는 것이 적다. 단점은 Pi 가 이 컴퓨터에 없다는 것이다. 사용자가 실제로 매일 쓸 하네스가 OpenCode 라면 그것을 먼저 하는 것이 맞다. 이것은 사용자가 정할 일이다.
+이유: Pi 는 hwt 가 Claude 에서 쓰는 것을 **모두 같은 모양으로** 준다. 그래서 세 번째 하네스가 인터페이스(§2)를 검증하는 데 가장 좋다. Claude 를 위해 만든 메서드가 Claude 모양에만 맞는지, 정말 일반적인지가 드러난다. 그러면서 Claude 와 다른 점(훅이 설정 JSON 이 아니라 TypeScript 확장 파일, 세션 파일 이름에 타임스탬프가 붙음, 승인 단계 없음)이 있어서 `Install`·`Conversation` 이 Claude 의 세부를 새어 내보내는지도 시험한다. OpenCode 는 transcript 를 못 읽고 첫 프롬프트 방식도 달라 `conversation` 없이 반쪽 어댑터가 된다. 그러면 peek 이 화면으로만 돌아가는 Codex 와 같은 처지라 새로 배우는 것이 적다. 단점은 Pi 가 이 컴퓨터에 없다는 것이다. b1 을 시작할 때 설치해서 실제 세션과 화면 fixture 를 받는다. OpenCode 는 Pi 다음에 한다. 그때는 `conversation` 없이(peek 은 화면으로) 시작하고, `session export` JSON 형식을 확인한 뒤 대화 읽기를 더한다.
 
 PR 단위 (Pi 기준):
 
