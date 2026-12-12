@@ -24,7 +24,7 @@ import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
-import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge } from "./aftermerge.ts";
+import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type AfterMerge } from "./aftermerge.ts";
 import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
 import { talkSinceQueued } from "./talk.ts";
 import { askCleanup, askState } from "./cleanup.ts";
@@ -483,6 +483,59 @@ export function plan(
   return { act: "merge" };
 }
 
+// ---- What the line asks git and GitHub --------------------------------------------------------
+
+/**
+ * Every git and gh call of runQueue and previewQueue, so that the line's flow can run without them (the unit tests
+ * give an in-memory GitHub). The deploy check (mergeLine.deploy, verify), gc and Herdr are not in it.
+ */
+export interface LineIO {
+  /** git fetch --prune origin, when there is an origin. */
+  fetch(): void;
+  /** The branch PRs merge into (baseBranch). */
+  base(): string;
+  checks(m: Merge, l: Ledger): Checks;
+  status(pr: number | null): MergeStatus;
+  /** Whether (and into which GitHub merge queue, of what build capacity) the PR can be enqueued now. */
+  admission(c: Checks): NativeAdmission | null;
+  merge(pr: number | null, method: string): RunResult;
+  enqueue(a: NativeAdmission): RunResult;
+  updateBranch(pr: number | null): RunResult;
+  /** git merge-base --is-ancestor a b */
+  isAncestor(a: string, b: string): boolean;
+  /** The main checkout fast-forwards to origin's base, if it is on the base with no tracked changes. */
+  fastForward(): void;
+  afterMerge(o: { branch: string; path: string | null; head: string; base: string }): AfterMerge | null;
+  /** Deletes the branch on origin, if origin has it. */
+  deleteRemoteBranch(branch: string): void;
+}
+
+/** The line's git and gh calls in the main checkout. */
+export const gitLine = (main: string): LineIO => ({
+  fetch: () => {
+    if (hasOrigin(main)) run(["git", "fetch", "-q", "--prune", "origin"], { cwd: main });
+  },
+  base: () => baseBranch(main),
+  checks: (m, l) => mqChecks(main, m, l),
+  status: (pr) => mergeStatus(main, pr),
+  admission: (c) => nativeAdmission(main, c),
+  merge: (pr, method) => run(["gh", "pr", "merge", String(pr), `--${method}`], { cwd: main }),
+  enqueue: (a) => enqueue(main, a),
+  updateBranch: (pr) => run(["gh", "pr", "update-branch", String(pr)], { cwd: main }),
+  isAncestor: (a, b) => run(["git", "merge-base", "--is-ancestor", a, b], { cwd: main }).ok,
+  fastForward: () => {
+    const base = baseBranch(main);
+    const tracked = (gitOut(["status", "--porcelain", "--untracked-files=no"], main) ?? "") === "";
+    if (currentBranch(main) === base && tracked && hasRef(main, `refs/remotes/origin/${base}`)) {
+      run(["git", "merge", "-q", "--ff-only", `origin/${base}`], { cwd: main });
+    }
+  },
+  afterMerge: (o) => afterMerge(main, o),
+  deleteRemoteBranch: (branch) => {
+    if (hasOrigin(main) && hasRef(main, `refs/remotes/origin/${branch}`)) run(["git", "push", "-q", "origin", "--delete", branch], { cwd: main });
+  },
+});
+
 // ---- Lease --------------------------------------------------------------------------------
 
 const STALE_MS = 10 * 60_000;
@@ -545,6 +598,8 @@ export interface RunOptions {
   by: string;
   /** Removes a worktree (hwt rm -D --kill-agents); passed in so this module doesn't import the commands. */
   remove: (branch: string) => void;
+  /** What the runner asks git and GitHub: gitLine(main) unless given (the unit tests give their own). */
+  io?: LineIO;
 }
 
 export interface RunEvent {
@@ -696,7 +751,7 @@ function enqueue(main: string, { ref, head }: NativeAdmission): RunResult {
 
 export type PreviewEntry = RunReport["waiting"][number] & { checks?: Checks };
 
-export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges): Generator<PreviewEntry> {
+export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges, io = gitLine(main)): Generator<PreviewEntry> {
   const cfg = queueConfig(main);
   const items = ordered(l);
   const pending = new Map(observed);
@@ -704,7 +759,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges)
   const inFlightSteps = new Map<string, Step>();
   const turns = newTurns(items);
   for (const x of inFlight) {
-    const status = observed ? null : mergeStatus(main, x.pr);
+    const status = observed ? null : io.status(x.pr);
     const entry: PendingMerge = pending.get(x.id) ?? (status
       ? pendingMerge(status, x.state === "merging")
       : { kind: "serial", why: `${x.state}: resumes here` });
@@ -730,11 +785,11 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges)
       yield { ...row, step: { act: "ask", why: x.why ?? "" } };
       continue;
     }
-    const checks = mqChecks(main, x, l);
-    const step = schedule(x, checks, l, cfg, pending, turns, () => nativeAdmission(main, checks));
+    const checks = io.checks(x, l);
+    const step = schedule(x, checks, l, cfg, pending, turns, () => io.admission(checks));
     yield { ...row, step: step.act === "enqueue" ? { act: "enqueue" } : step, checks };
     if (step.act !== "enqueue" && step.act !== "merge") continue;
-    const admission = step.act === "enqueue" ? step.admission : nativeAdmission(main, checks);
+    const admission = step.act === "enqueue" ? step.admission : io.admission(checks);
     if (admission) {
       pending.set(x.id, { kind: "native", queue: admission.queue, why: "scheduled for the GitHub merge queue" });
     }
@@ -784,6 +839,7 @@ const settleMs = () => Number(process.env.HWT_MQ_SETTLE_MS) || 5_000;
 /** Drain the line: see the file comment. Returns what happened and what still waits. */
 export function runQueue(main: string, o: RunOptions): RunReport {
   const cfg = queueConfig(main);
+  const io = o.io ?? gitLine(main);
   const m = messages(langFor(main));
   // Batching only changes anything with a deploy check: without one, each merge is cleaned up as it lands.
   const batchMax = cfg.batch === true ? Infinity : typeof cfg.batch === "number" && cfg.batch > 1 ? cfg.batch : 0;
@@ -819,9 +875,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     return !!agent;
   };
 
-  const fetch = () => {
-    if (hasOrigin(main)) run(["git", "fetch", "-q", "--prune", "origin"], { cwd: main });
-  };
+  const fetch = () => io.fetch();
 
   /** Mark the merges whose deploy check runs now (or none), so hwt line daemon status can show it. */
   const markCheck = (xs: Merge[], kind: DeployCheckRun["kind"] | null) => {
@@ -884,7 +938,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const xs = ordered(readLedger(main)).filter((y) => y.state === "verifying" && y.sha);
     if (!xs.length) return false;
     // Oldest merge first: an earlier merge is an ancestor of a later one.
-    const before = (a: Merge, b: Merge) => run(["git", "merge-base", "--is-ancestor", a.sha!, b.sha!], { cwd: main }).ok;
+    const before = (a: Merge, b: Merge) => io.isAncestor(a.sha!, b.sha!);
     xs.sort((a, b) => (a.sha === b.sha ? 0 : before(a, b) ? -1 : before(b, a) ? 1 : 0));
     const failed = verify(xs);
     if (!failed) {
@@ -926,11 +980,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   /** Keep the main checkout on the merged base, so new worktrees start from it. */
   const fastForward = () => {
     fetch();
-    const base = baseBranch(main);
-    const tracked = (gitOut(["status", "--porcelain", "--untracked-files=no"], main) ?? "") === "";
-    if (currentBranch(main) === base && tracked && hasRef(main, `refs/remotes/origin/${base}`)) {
-      run(["git", "merge", "-q", "--ff-only", `origin/${base}`], { cwd: main });
-    }
+    io.fastForward();
   };
 
   /** The owning main hears it, awake. */
@@ -982,7 +1032,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const t = herdr.agentIn(x.path);
     if (!t) return;
     const sha = readLedger(main).merges?.find((y) => y.id === x.id)?.sha ?? x.sha ?? null;
-    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, baseBranch(main))}`;
+    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, io.base())}`;
     if (!herdr.send(t.address, text)) return;
     appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true, text });
     updateLedger(main, (l) => {
@@ -1014,11 +1064,11 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
     fetch();
     const head = x.merged_head ?? readLedger(main).merges?.find((y) => y.id === id)?.merged_head;
-    const after = head ? afterMerge(main, { branch: x.branch, path: w?.state === "active" ? x.path : null, head, base: baseBranch(main) }) : null;
+    const after = head ? io.afterMerge({ branch: x.branch, path: w?.state === "active" ? x.path : null, head, base: io.base() }) : null;
     const unmerged = afterMergeFound(after);
     if (unmerged) {
       notes.push(`not in the merge: ${describeAfterMerge(after)}`);
-      const told = giveBack(x, `${m.tags.afterMerge} ${id} ${x.branch}: ${m.afterMergeWorker(x.pr, x.branch, after, baseBranch(main))}`, false);
+      const told = giveBack(x, `${m.tags.afterMerge} ${id} ${x.branch}: ${m.afterMergeWorker(x.pr, x.branch, after, io.base())}`, false);
       updateLedger(main, (l2) => {
         const y = (l2.merges ?? []).find((z) => z.id === id);
         if (y) y.after_merge = { ...after, at: stamp(), ...(told ? { told: afterMergeKey(after) } : {}) };
@@ -1054,13 +1104,13 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       const t = cfg.cleanupAsk > 0 ? herdr.agentIn(x.path) : null;
       const sha = readLedger(main).merges?.find((y) => y.id === id)?.sha ?? x.sha ?? null;
       if (t && askState(w.cleanup_ask, t, cfg.cleanupAsk) !== "ok" &&
-        askCleanup(main, x.branch, x.path, t, m.cleanupMerged(x.pr ?? null, sha, x.branch, baseBranch(main)), "line", id)) {
+        askCleanup(main, x.branch, x.path, t, m.cleanupMerged(x.pr ?? null, sha, x.branch, io.base()), "line", id)) {
         asking = true;
         notes.push(m.cleanupAskNote(cfg.cleanupAsk));
       } else removeNow(x, notes);
     }
     if (after?.pushed) notes.push(`origin/${x.branch} kept`);
-    else if (hasOrigin(main) && hasRef(main, `refs/remotes/origin/${x.branch}`)) run(["git", "push", "-q", "origin", "--delete", x.branch], { cwd: main });
+    else io.deleteRemoteBranch(x.branch);
     if (cfg.gc && !asking) gc(notes);
     fastForward();
     const previouslyUnblocked = report.unblocked_tasks.length;
@@ -1140,7 +1190,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   };
 
   const reconcile = (x: Merge, submission?: { result: RunResult; command: string }): Progress => {
-    const status = mergeStatus(main, x.pr);
+    const status = io.status(x.pr);
     switch (status.kind) {
       case "merged":
         if (finish(x, status.sha, null, status.head) === "deferred") {
@@ -1167,15 +1217,15 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     switch (s.act) {
       case "merge": {
         moveItem(x.id, "merging", null);
-        const r = run(["gh", "pr", "merge", String(x.pr), `--${cfg.method}`], { cwd: main });
+        const r = io.merge(x.pr, cfg.method);
         return reconcile(x, { result: r, command: "gh pr merge" });
       }
       case "enqueue": {
         moveItem(x.id, "merging", null);
-        return reconcile(x, { result: enqueue(main, s.admission), command: "GitHub merge queue admission" });
+        return reconcile(x, { result: io.enqueue(s.admission), command: "GitHub merge queue admission" });
       }
       case "merged_elsewhere": {
-        const status = mergeStatus(main, x.pr);
+        const status = io.status(x.pr);
         if (status.kind !== "merged") return { kind: "serial", why: "can't confirm PR merge status (gh)" };
         if (finish(x, status.sha, "merged outside the line", status.head) === "deferred") {
           fetch();
@@ -1184,7 +1234,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         return "restart";
       }
       case "update": {
-        const r = run(["gh", "pr", "update-branch", String(x.pr)], { cwd: main });
+        const r = io.updateBranch(x.pr);
         if (!r.ok) {
           moveItem(x.id, "returned", `gh pr update-branch failed: ${tail(r.err || r.out, 3)}`);
           giveBack(x, `${m.tags.rebaseRequest} ${x.id} ${x.branch}: ${s.why}; couldn't update it here, rebase and push, then hwt line add again`);
@@ -1274,7 +1324,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const turns = newTurns(line);
     for (const x of line) {
       if (x.state === "waiting_user" && !x.approved) continue;
-      const c = mqChecks(main, x, readLedger(main));
+      const c = io.checks(x, readLedger(main));
       // The grace for an unsettled worktree counts from the first pass that saw it; settled, it starts over.
       if (unsettled(c) !== !!x.dirty_since) {
         const since = unsettled(c) ? stamp() : undefined;
@@ -1286,7 +1336,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           else delete y.dirty_since;
         });
       }
-      let s = schedule(x, c, readLedger(main), cfg, pending, turns, () => nativeAdmission(main, c));
+      let s = schedule(x, c, readLedger(main), cfg, pending, turns, () => io.admission(c));
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "wait" && s.computing) computing = true;
       if (s.act === "merge") merges++;
@@ -1301,7 +1351,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
 
   const leftover = (pending?: PendingMerges) => {
     fetch();
-    report.waiting = Array.from(previewQueue(main, readLedger(main), pending),
+    report.waiting = Array.from(previewQueue(main, readLedger(main), pending, io),
       ({ id, branch, state, step }) => ({ id, branch, state, step }));
   };
 

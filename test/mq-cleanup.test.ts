@@ -1,8 +1,8 @@
 // End-to-end tests of the merge queue runner: cleanup and a session the person still talks with, work after a merge.
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -145,33 +145,6 @@ describe("merge queue runner", () => {
     expect(run().merged).toEqual(["feat/native"]);
     expect(item("feat/native")).toMatchObject({ state: "done", sha });
     expect(existsSync(wt)).toBe(false);
-  });
-
-  test("admits independent PRs up to the native GitHub queue's build capacity", () => {
-    const first = work("feat/first", 1);
-    setFake((s) => { s.nativeQueues = { main: 3 }; });
-    expect(run().merged).toEqual([]);
-    const second = work("feat/second", 2);
-    const third = work("feat/third", 3);
-    work("feat/fourth", 4);
-
-    expect(run("--dry-run").waiting.map((x: { branch: string; step: { act: string } }) => [x.branch, x.step.act]))
-      .toEqual([["feat/first", "wait"], ["feat/second", "enqueue"], ["feat/third", "enqueue"], ["feat/fourth", "wait"]]);
-    expect(json(hwt(["mq", "next"], t1))).toMatchObject({
-      busy: { branch: "feat/first" },
-      next: { branch: "feat/second", plan: { act: "enqueue" } },
-    });
-    expect(item("feat/second").state).toBe("queued");
-    expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toEqual([]);
-
-    expect(run().merged).toEqual([]);
-    expect(run().waiting.map((x: { state: string }) => x.state)).toEqual(["merging", "merging", "merging", "queued"]);
-    expect(fake().calls.filter((c) => c.cmd === "gh pr merge")).toHaveLength(1);
-    expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest").map((c) => c.arg)).toEqual([
-      { n: "2", head: originBranch("feat/second").out.trim() },
-      { n: "3", head: originBranch("feat/third").out.trim() },
-    ]);
-    expect([first, second, third].every(existsSync)).toBe(true);
   });
 
   test("dry-run reserves capacity for the initial native queue submission", () => {
@@ -367,27 +340,6 @@ describe("merge queue runner", () => {
     expect(readFileSync(join(repo, "verified-sha"), "utf8")).toBe(sha);
   });
 
-  test("one run merges every ready PR while GitHub recomputes mergeability after each merge", () => {
-    setFake((s) => Object.assign(s, { behindAllowed: true, unknownAfterMerge: 2 }));
-    work("feat/a", 1);
-    work("feat/b", 2);
-    work("feat/c", 3);
-    const settle = { env: { HC_TERMINAL_ID: "t1", HWT_MQ_SETTLE_MS: "20" } };
-    const r = json(hwt(["mq", "run"], settle));
-    expect(r.merged).toEqual(["feat/a", "feat/b", "feat/c"]);
-    expect(r.waiting).toEqual([]);
-    // b and c were behind once a merged: merged as they were, CI not run again.
-    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch")).toHaveLength(0);
-    expect([originMain("feat-a").code, originMain("feat-b").code, originMain("feat-c").code]).toEqual([0, 0, 0]);
-    // Computing without a merge in the run: the wait says so, and the run doesn't linger on it.
-    work("feat/d", 4);
-    setFake((s) => void (s.prs![4]!.unknownViews = 50));
-    const r2 = json(hwt(["mq", "run"], settle));
-    expect(r2.merged).toEqual([]);
-    expect(r2.waiting).toMatchObject([{ branch: "feat/d", step: { act: "wait", why: "GitHub is still computing whether it can merge" } }]);
-    expect(fake().prs![4]!.unknownViews).toBe(48);
-  });
-
   test("a merge GitHub hasn't confirmed yet is looked at again in the same run; the line goes on after it", () => {
     setFake((s) => void (s.behindAllowed = true));
     work("feat/a", 1);
@@ -403,67 +355,9 @@ describe("merge queue runner", () => {
     hwt(["mq", "prio", item("feat/b").id, "5"]);
     const ls = json(hwt(["mq", "ls"]));
     expect(ls.map((m: { branch: string; place: number }) => [m.branch, m.place])).toEqual([["feat/b", 1], ["feat/a", 2]]);
-    // b merges first; a, now behind, is updated (what follows an update: "only the head of the line is updated").
+    // b merges first; a, now behind, is updated (what follows an update: test/unit/line.test.ts).
     expect(run().merged).toEqual(["feat/b"]);
     expect(item("feat/a")).toMatchObject({ state: "updating", updates: 1 });
-  });
-
-  test("only the head of the line is updated; the rest wait for their turn; [base updated] is a record, not a message", () => {
-    work("feat/a", 1);
-    const wb = work("feat/b", 2);
-    const wc = work("feat/c", 3);
-    setFake((s) => s.terminals.push({ address: "t9", name: null, agent: "claude-code", status: "done", state: "live", cwd: wb, labels: {}, parent: null, created_ms: 2 }));
-    let r = run();
-    // a merges; b and c are behind: b, at the head, is updated; c waits for its turn.
-    expect(r.merged).toEqual(["feat/a"]);
-    expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
-    expect(item("feat/c").state).toBe("queued");
-    expect(item("feat/c").updates ?? 0).toBe(0);
-    expect(fake().calls.filter((c) => c.cmd === "gh pr update-branch").map((c) => c.arg)).toEqual([{ n: "2" }]);
-    expect(r.waiting.map((x: { branch: string; step: { why?: string } }) => [x.branch, x.step.why]))
-      .toEqual([["feat/b", "CI running"], ["feat/c", "behind; updated when its turn comes"]]);
-    // b's working session isn't woken; the update is in its own log, not the main's.
-    expect(fake().sent.filter((x) => x.to === "t9")).toEqual([]);
-    expect(hwt(["inbox", "--log"], t1).out).not.toContain("[base updated]");
-    const log = hwt(["inbox", "--log"], { cwd: wb });
-    expect(log.code).toBe(0);
-    expect(log.out).toContain("[base updated]");
-    expect(hwt(["inbox", "--log"], { cwd: wc }).out).not.toContain("[base updated]");
-    expect(hwt(["inbox"], { cwd: wb }).code).toBe(1);
-    // b merges after its CI; then c's turn: updated (turns across passes: test/unit/schedule.test.ts).
-    checks(2, "pass");
-    expect(run().merged).toEqual(["feat/b"]);
-    expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
-  });
-
-  test("a change that needs approval is asked about before it is updated; an item waiting for the person doesn't hold the turn", () => {
-    work("feat/a", 1);
-    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
-    mkdirSync(join(wt, "db"), { recursive: true });
-    writeFileSync(join(wt, "db", "s.sql"), "x\n");
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "db"], wt);
-    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
-    pr(2, "feat/db");
-    hwt(["mq", "add", "--pr", "2"], { cwd: wt });
-    work("feat/c", 3);
-    run();
-    // a merged; db is behind with CI passed: asked now, not updated. c takes the turn instead.
-    expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
-    expect(item("feat/db").updates ?? 0).toBe(0);
-    expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
-    expect(hwt(["inbox"], t1).out).toContain("[merge approval]");
-    hwt(["mq", "approve", item("feat/db").id], t1);
-    // Approved while c holds the turn: db waits; c merges, then db is updated once and merges, not asked again.
-    let r = run();
-    expect(r.waiting.find((x: { branch: string }) => x.branch === "feat/db").step).toMatchObject({ act: "wait", why: "behind; updated when its turn comes" });
-    checks(3, "pass");
-    r = run();
-    expect(r.merged).toEqual(["feat/c"]);
-    expect(item("feat/db")).toMatchObject({ state: "updating", updates: 1 });
-    checks(2, "pass");
-    expect(run().merged).toEqual(["feat/db"]);
-    expect(ledger().merges.find((m: { branch: string }) => m.branch === "feat/db").history.filter((h: { to: string }) => h.to === "waiting_user")).toHaveLength(1);
   });
 
 
