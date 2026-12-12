@@ -22,7 +22,7 @@ const TALK_REASONS = (["en", "ko"] as const).map((x) => messages(x).stillTalking
 export const isTalkHold = (w: WorktreeRecord): boolean => !!w.hold && (!!w.hold_talk || TALK_REASONS.some((r) => w.hold!.startsWith(r)));
 
 /** States a merge request is in once its PR merged. */
-const MERGED = ["verifying", "checking", "cleaning", "done", "failed"];
+const MERGED = ["verifying", "checking", "cleaning", "cleanup_asked", "done", "failed"];
 
 /** The stored form of --until: merged, reviewed, or a local date. Dies on anything else. */
 export function parseUntil(v: string, now = new Date()): string {

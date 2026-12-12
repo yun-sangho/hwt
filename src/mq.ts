@@ -10,6 +10,9 @@
 //             line add --post-deploy) waits after its deploy for the working session to check production and
 //             release it (hwt line release) or report a problem (hwt line problem). It holds only its worktree:
 //             the line goes on. A commit that deployed nothing (every deploy run skipped) skips it.
+//   cleanup_asked  merged and finished but for its worktree: its live working session was asked ([cleanup check],
+//             cleanup.ts) whether anything of its work is kept outside it. Like checking, it holds only its worktree;
+//             each pass looks at the answer (hwt cleanup --ok | --keep) or the time (mergeLine.cleanupAsk).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
@@ -24,6 +27,7 @@ import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge } from "./aftermerge.ts";
 import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
 import { talkSinceQueued } from "./talk.ts";
+import { askCleanup, askState } from "./cleanup.ts";
 import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -35,7 +39,8 @@ export const MOVES: Record<MergeState, MergeState[]> = {
   merging: ["verifying", "queued", "returned"],
   verifying: ["checking", "cleaning", "done", "failed", "returned"],
   checking: ["cleaning", "done", "failed", "dropped"],
-  cleaning: ["verifying", "done", "returned"],
+  cleaning: ["verifying", "cleanup_asked", "done", "returned"],
+  cleanup_asked: ["done", "dropped"],
   returned: ["queued", "dropped"],
   // A person may fix a failed deploy by hand and call it done.
   failed: ["queued", "done", "dropped"],
@@ -48,7 +53,7 @@ export const WAITING: MergeState[] = ["queued", "updating", "waiting_user"];
 /** Requests submitted to GitHub or being finalized locally. */
 export const IN_FLIGHT: MergeState[] = ["merging", "verifying", "cleaning"];
 /** Shown by default (not finished). */
-export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "checking", "returned"];
+export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "checking", "cleanup_asked", "returned"];
 
 /** What the working session checks in production after the deploy, if anything. */
 export const checksAfterDeploy = (m: Pick<Merge, "verify" | "post_deploy">) => (m.verify?.length ?? 0) + (m.post_deploy?.length ?? 0) > 0;
@@ -553,9 +558,10 @@ interface NativeAdmission {
 
 type ScheduledStep = QueueStep | { act: "enqueue"; admission: NativeAdmission };
 
-export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks" | "dirtyGrace">> & MergeQueueConfig => ({
+export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks" | "dirtyGrace" | "cleanupAsk">> & MergeQueueConfig => ({
   method: "squash",
   dirtyGrace: 300,
+  cleanupAsk: 300,
   verifyTimeout: 1800,
   cleanup: true,
   maxUpdates: 3,
@@ -869,6 +875,11 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   /** Done: the owning main hears it (awake), so it never has to wait or poll for a merge. */
   const done = (x: Merge, why: string | null) => {
     moveItem(x.id, "done", why);
+    announce(x, why);
+  };
+
+  /** [merged] to the owning main (awake): at done, or when cleanup asked its session first (the worktree goes later). */
+  const announce = (x: Merge, why: string | null) => {
     const owner = ownerOf(readLedger(main), x.branch);
     const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}` +
       (x.deferred?.length ? `\n${m.deferredChecks(x.deferred)}` : "");
@@ -963,6 +974,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const w = l.worktrees[x.branch];
     const ownMain = !!w?.self_main;
     let talking: string | null = null;
+    let asking = false;
     // Work on the branch past the merged head (a push after the merge, a commit or an edit in its worktree) isn't
     // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
     fetch();
@@ -1002,18 +1014,19 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     } else if (w?.state === "active" && unmerged) {
       notes.push("worktree kept: work after the merge");
     } else if (w?.state === "active") {
-      try {
-        o.remove(x.branch);
-      } catch (e) {
-        notes.push(`hwt rm failed: ${(e as Error).message}`);
-      }
+      // A live working session is asked first ([cleanup check]): what it keeps outside the worktree hwt can't see.
+      // It answered an earlier ask (hwt rm's) with --ok: no need to ask again.
+      const t = cfg.cleanupAsk > 0 ? herdr.agentIn(x.path) : null;
+      const sha = readLedger(main).merges?.find((y) => y.id === id)?.sha ?? x.sha ?? null;
+      if (t && askState(w.cleanup_ask, t, cfg.cleanupAsk) !== "ok" &&
+        askCleanup(main, x.branch, x.path, t, m.cleanupMerged(x.pr ?? null, sha, x.branch, baseBranch(main)), "line", id)) {
+        asking = true;
+        notes.push(m.cleanupAskNote(cfg.cleanupAsk));
+      } else removeNow(x, notes);
     }
     if (after?.pushed) notes.push(`origin/${x.branch} kept`);
     else if (hasOrigin(main) && hasRef(main, `refs/remotes/origin/${x.branch}`)) run(["git", "push", "-q", "origin", "--delete", x.branch], { cwd: main });
-    if (cfg.gc) {
-      const g = run(["sh", "-c", cfg.gc], { cwd: main });
-      if (!g.ok) notes.push(`gc failed: ${tail(g.err || g.out, 3)}`);
-    }
+    if (cfg.gc && !asking) gc(notes);
     fastForward();
     const previouslyUnblocked = report.unblocked_tasks.length;
     updateLedger(main, (l2) => {
@@ -1025,7 +1038,65 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     for (const t of report.unblocked_tasks.slice(previouslyUnblocked).filter((t) => t.owner)) {
       notifyMain(main, t.owner!, { branch: x.branch, path: main, text: `${m.tags.unblocked} ${t.id} ${t.title} (after:${x.branch} merged)`, wake: true });
     }
-    done(x, notes.join("; ") || null);
+    if (asking) {
+      // Everything but the worktree is done; the main hears it now. The worktree waits for the answer (tendAsk).
+      moveItem(id, "cleanup_asked", m.cleanupAskNote(cfg.cleanupAsk));
+      announce(x, notes.join("; ") || null);
+    } else done(x, notes.join("; ") || null);
+  };
+
+  const gc = (notes: string[]) => {
+    const g = run(["sh", "-c", cfg.gc!], { cwd: main });
+    if (!g.ok) notes.push(`gc failed: ${tail(g.err || g.out, 3)}`);
+  };
+
+  const removeNow = (x: Merge, notes: string[]) => {
+    try {
+      o.remove(x.branch);
+    } catch (e) {
+      notes.push(`hwt rm failed: ${(e as Error).message}`);
+    }
+  };
+
+  /**
+   * An item in cleanup_asked: its worktree goes once its session answered --ok, or the time ran out with the
+   * session idle (or gone); --keep (a hold) or the time running out while it works keeps it. False while it waits.
+   * The main heard [merged] when it was asked; here it hears only what needs it ([cleanup held], a failed rm).
+   */
+  const tendAsk = (x: Merge): boolean => {
+    const w = readLedger(main).worktrees[x.branch];
+    if (w?.state !== "active") {
+      moveItem(x.id, "done", "worktree already removed");
+      return true;
+    }
+    if (w.hold) {
+      moveItem(x.id, "done", `worktree kept: on hold (${w.hold})`);
+      return true;
+    }
+    const t = herdr.agentIn(x.path);
+    const st = askState(w.cleanup_ask, t, cfg.cleanupAsk);
+    if (st === "waiting") return false;
+    const notes: string[] = [];
+    if (st === "over_working") {
+      // Like a session still talking after the merge: held until the person says it's over.
+      const why = m.cleanupNoAnswer(cfg.cleanupAsk);
+      updateLedger(main, (l2) => {
+        const y = l2.worktrees[x.branch];
+        if (y?.state !== "active") return;
+        y.hold = why;
+        y.hold_at = stamp();
+        if (t) y.hold_talk = { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: true, at: stamp() };
+      });
+      tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(basename(x.path), why)}`);
+      moveItem(x.id, "done", `worktree kept: ${why}`);
+      return true;
+    }
+    removeNow(x, notes);
+    if (cfg.gc) gc(notes);
+    const how = st === "ok" ? "its session answered hwt cleanup --ok" : st === "gone" ? "its session is gone" : `no answer in ${cfg.cleanupAsk} s`;
+    moveItem(x.id, "done", [`worktree removed: ${how}`, ...notes].join("; "));
+    if (notes.length) tellOwner(x, `${m.tags.merged} ${x.id} ${x.branch}: ${notes.join("; ")}`);
+    return true;
   };
 
   const giveBackMerge = (x: Merge, why: string, rebase = false) => {
@@ -1154,6 +1225,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const pending: PendingMerges = new Map();
     let finalized = false;
     for (const x of ordered(l).filter((y) => y.state === "checking")) if (tendCheck(x)) finalized = true;
+    for (const x of ordered(readLedger(main)).filter((y) => y.state === "cleanup_asked")) if (tendAsk(x)) finalized = true;
     l = readLedger(main);
     for (const x of ordered(l).filter((y) => IN_FLIGHT.includes(y.state))) {
       const progress = reconcile(x);
@@ -1228,7 +1300,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         continue;
       }
       const l = readLedger(main);
-      const inLine = (l.merges ?? []).some((x) => x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && x.approved));
+      const inLine = (l.merges ?? []).some((x) => x.state === "queued" || x.state === "updating" || x.state === "cleanup_asked" || (x.state === "waiting_user" && x.approved));
       if (!o.watch || (!pending.size && !inLine) || Date.now() >= end) break;
       sleepMs(Math.min(o.interval * 1000, Math.max(0, end - Date.now())));
     }

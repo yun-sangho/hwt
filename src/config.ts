@@ -50,6 +50,12 @@ export interface MergeQueueConfig {
    */
   dirtyGrace?: number;
   /**
+   * Seconds cleanup waits for a live working session's answer to [cleanup check] (hwt cleanup --ok | --keep) before
+   * removing its worktree (the merge line's cleanup, and hwt rm --kill-agents). No answer by then: removed after
+   * the usual checks, unless the session is working (then held). 0: never asks. Default 300.
+   */
+  cleanupAsk?: number;
+  /**
    * Patterns of check names ("*" and "?" match any characters, "/" included) (a check's name, or a status's context) the runner leaves out of a PR's CI:
    * a bot check that is not required and never finishes. A check re-run on the same commit counts by its latest run.
    */

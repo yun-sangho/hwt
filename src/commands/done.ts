@@ -10,7 +10,7 @@ import { basename, printJson, stamp } from "../util.ts";
 import { tell } from "./session.ts";
 
 /** Merge items still on their way: the line cleans these up itself, there is nothing to report. */
-const IN_LINE = new Set(["queued", "updating", "waiting_user", "merging", "verifying", "checking", "cleaning"]);
+const IN_LINE = new Set(["queued", "updating", "waiting_user", "merging", "verifying", "checking", "cleaning", "cleanup_asked"]);
 
 /** "[done] …" / "[완료] …" told by a working session: the summary after the tag ("" for none), else null. */
 export function doneSummary(text: string): string | null {

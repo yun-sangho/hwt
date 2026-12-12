@@ -74,7 +74,8 @@ beforeEach(() => {
   sh(["git", "commit", "-q", "--allow-empty", "-m", "init"]);
   sh(["git", "init", "-q", "--bare", "-b", "main", origin], dir);
   sh(["git", "remote", "add", "origin", origin]);
-  writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true }));
+  // A removed worktree's session isn't asked first here (that is test/cleanup-ask.test.ts).
+  writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0 } }));
   sh(["git", "add", "-A"]);
   sh(["git", "commit", "-qm", "config"]);
   sh(["git", "push", "-q", "-u", "origin", "main"]);

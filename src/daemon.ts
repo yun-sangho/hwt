@@ -66,7 +66,7 @@ function hasWork(main: string): boolean {
   const l = readLedger(main);
   return (l.merges ?? []).some(
     (x) => IN_FLIGHT.includes(x.state) || x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && !!x.approved) ||
-      (x.state === "checking" && (!!x.released || !x.check_overdue)),
+      (x.state === "checking" && (!!x.released || !x.check_overdue)) || x.state === "cleanup_asked",
   );
 }
 

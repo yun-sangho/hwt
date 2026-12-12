@@ -13,6 +13,7 @@ import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "..
 import { relatedFacts } from "../facts.ts";
 import { holdAskDays, isTalkHold, parseUntil, UNTIL_USAGE } from "../hold.ts";
 import { talkSinceHeld } from "../talk.ts";
+import { askCleanup, askState, cleanupAskSeconds } from "../cleanup.ts";
 import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
@@ -238,7 +239,7 @@ export function cmdNew(args: string[]): void {
   printJson({ ...base, space, tab, terminal, name, parent: null, setup: setup ? "in-space" : null, session });
 }
 
-const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]";
+const RM_USAGE = "hwt rm [<branch>|<path>] [-f] [-D] [--kill-agents [--no-ask]] [--release-hold [--person-said-done TEXT]] [--task done|drop]";
 
 export interface RmOptions {
   force?: boolean;
@@ -250,6 +251,23 @@ export interface RmOptions {
   personSaid?: string;
   /** Close the running task on this branch: its work landed (done) or was given up (drop). */
   task?: "done" | "drop";
+  /**
+   * With killAgents, ask a live working session first ([cleanup check], cleanup.ts) and stop there until it
+   * answers (hwt rm, unless --no-ask). The merge line's cleanup asks on its own and doesn't pass this.
+   */
+  ask?: boolean;
+}
+
+/** hwt rm stopped to ask its session first, or waits for the answer: nothing was removed. */
+export interface RmAsked {
+  removed: null;
+  worktree: string;
+  branch: string;
+  /** True when this run sent the [cleanup check]; false while an earlier one waits for its answer. */
+  asked: boolean;
+  asked_at: string;
+  working?: true;
+  hint: string;
 }
 
 /**
@@ -275,6 +293,17 @@ function refuseHeld(name: string, w: WorktreeRecord | undefined, o: RmOptions, c
     die(`${name} is on hold: ${w.hold}\n  remove it only once the person says so (hwt hold --release ${name}, or rm --release-hold)`);
   }
   const base = { at: stamp(), hold: w.hold, ...(w.hold_until ? { until: w.hold_until } : {}) };
+  // Its working session kept it (hwt cleanup --keep): that answer isn't the person's, so only their words release it.
+  if (w.hold_by === "session") {
+    if (!o.personSaid?.trim()) {
+      die(
+        `hwt ${cmd} refused: ${name} was kept by its working session at cleanup (${w.hold}). That is the session's answer, not the person's.\n` +
+          `  Tell the person what it keeps and ask whether it can go. Only on their words: hwt hold --release ${name} --person-said-done "<what they said>" ` +
+          `(or hwt rm --release-hold --person-said-done "…" -D --kill-agents ${name}). They are kept in the ledger.`,
+      );
+    }
+    return { ...base, person_said: o.personSaid };
+  }
   if (!isTalkHold(w)) return { ...base, ...(o.personSaid ? { person_said: o.personSaid } : {}) };
   if (o.personSaid !== undefined && !o.personSaid.trim()) die("--person-said-done needs the person's words");
   if (o.personSaid) return { ...base, person_said: o.personSaid };
@@ -297,6 +326,7 @@ function recordRelease(w: WorktreeRecord, r: HoldRelease): void {
   delete w.hold;
   delete w.hold_talk;
   delete w.hold_mark;
+  delete w.hold_by;
   delete w.hold_until;
   delete w.hold_at;
 }
@@ -440,7 +470,7 @@ function removeCheckout(main: string, wt: string, force: boolean, killAgents: bo
 const BY_HAND = "don't delete the folder by hand: fix what is in the way and run hwt rm again, so the ledger follows";
 
 /** hwt rm without the guard and the printing: the merge line runner cleans up through this too. */
-export function removeWorktree(main: string, target: string | undefined, o: RmOptions = {}): RmResult {
+export function removeWorktree(main: string, target: string | undefined, o: RmOptions = {}): RmResult | RmAsked {
   if (!isGit(main)) return removeFolderChild(main, target, o);
   let wt: string;
   let branch: string;
@@ -486,6 +516,12 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
           agents.map((t) => `  ${t.address} ${t.agent} ${herdr.statusWord(t) ?? "?"} ${t.cwd}`).join("\n"),
       );
     }
+  }
+  // A live working session may keep something of this work outside the checkout (a patch in a scratchpad, a plan,
+  // a running job) that the checks above can't see: ask it first and stop; run hwt rm again once it answers.
+  if (o.ask && o.killAgents && !gone) {
+    const asked = askFirst(main, l0, records, wt, branch, inside().find(herdr.isAgent) ?? null);
+    if (asked) return asked;
   }
   // There is no teardown: whatever the checkout leaves behind (databases, ports, dev servers) is the repo's
   // to reclaim with its own gc, run by the main session after rm.
@@ -546,10 +582,31 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
   };
 }
 
+/**
+ * hwt rm's [cleanup check]: null to go on (no live agent, cleanupAsk 0, answered --ok, out of time with the session
+ * idle, or nobody left to answer); else what to print: asked now, or still waiting for the answer.
+ */
+function askFirst(main: string, l: Ledger, records: string[], wt: string, branch: string, t: herdr.Terminal | null): RmAsked | null {
+  const secs = cleanupAskSeconds(main);
+  const key = records[0];
+  if (!t || !secs || !key) return null;
+  const w = l.worktrees[key]!;
+  const m = messages(langFor(main));
+  const name = basename(wt);
+  const st = askState(w.cleanup_ask, t, secs);
+  if (st === "ok" || st === "over" || st === "gone" || st === "kept") return null;
+  if (st === "waiting" || st === "over_working") {
+    const working = st === "over_working";
+    return { removed: null, worktree: name, branch, asked: false, asked_at: w.cleanup_ask!.at, ...(working ? { working: true as const } : {}), hint: m.cleanupRmWait(name, w.cleanup_ask!.at, secs, working, false) };
+  }
+  if (!askCleanup(main, key, wt, t, m.cleanupRemoving(name), "rm")) return null;
+  return { removed: null, worktree: name, branch, asked: true, asked_at: stamp(), hint: m.cleanupRmWait(name, "", secs, false, true) };
+}
+
 export function cmdRm(args: string[]): void {
   const a = parse(
     args,
-    { opts: ["task", "person-said-done"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
+    { opts: ["task", "person-said-done"], flags: ["force", "delete-branch", "kill-agents", "release-hold", "no-ask"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
     RM_USAGE,
   );
   const task = a.opt.task;
@@ -559,6 +616,8 @@ export function cmdRm(args: string[]): void {
   printJson(
     removeWorktree(main, a.pos[0], {
       force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"], personSaid: a.opt["person-said-done"], task,
+      // --no-ask: the person said to remove it now, without asking its session.
+      ask: !a.flag["no-ask"],
     }),
   );
 }
