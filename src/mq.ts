@@ -16,10 +16,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { langFor, mainConfig, type MergeQueueConfig } from "./config.ts";
+import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, git, gitOut, isDirty } from "./git.ts";
 import * as herdr from "./herdr.ts";
-import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease } from "./ledger.ts";
+import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
@@ -318,6 +318,36 @@ export function ignoreMatcher(globs: string[]): (path: string) => boolean {
 }
 
 /**
+ * Why a change needs the person's yes: it touches a mergeApproval path, changes more than mergeApproval.maxLines
+ * lines (files matching mergeApproval.ignore aside), or a note holds its branch. files: git diff --name-only;
+ * numstat: git diff --numstat (added, deleted, path per line).
+ */
+export function approvalReasons(
+  cfg: MergeApproval, files: string[], numstat: string, notes: Pick<Note, "branch" | "text" | "ask_merge">[], branch: string,
+): { lines: number; reasons: AskReason[] } {
+  const ignored = ignoreMatcher(cfg.ignore ?? []);
+  const lines = numstat
+    .split("\n")
+    .reduce((s, x) => {
+      const [a, d, path = ""] = x.split("\t");
+      if (path && ignored(numstatPath(path))) return s;
+      return s + (Number(a) || 0) + (Number(d) || 0);
+    }, 0);
+  const reasons: AskReason[] = [];
+  for (const pat of cfg.paths ?? []) {
+    const g = new Bun.Glob(pat);
+    const hit = files.find((f) => g.match(f));
+    if (hit) reasons.push({ kind: "path", text: `${pat}: ${hit}` });
+  }
+  const maxl = cfg.maxLines ?? 0;
+  if (maxl > 0 && lines > maxl) reasons.push({ kind: "lines", text: `${lines} lines > ${maxl}` });
+  // A note that holds this branch's merge (--ask-merge, or a branch note from before 0.4.11) is the person's
+  // word on it: they say yes before the merge goes ahead. Other branch notes are only notes.
+  for (const n of notes) if (n.branch === branch && noteAsksMerge(n)) reasons.push({ kind: "note", text: `note: ${n.text}` });
+  return { lines, reasons };
+}
+
+/**
  * Checks per item: worktree clean, unpushed commits, commits ahead of the base, behind it, conflicts with it
  * now (git merge-tree), PR state and CI (with gh), and who may merge: "user" when it touches a mergeApproval
  * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note holds
@@ -337,26 +367,8 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
   const unpushed = headRef === m.branch ? 0 : count(`${head}..${m.branch}`);
   const dirty = existsSync(m.path) ? isDirty(m.path) : null;
   const files = (gitOut(["diff", "--name-only", `${base}...${head}`], main) ?? "").split("\n").filter(Boolean);
-  const cfg = mainConfig(main).mergeApproval ?? {};
-  const ignored = ignoreMatcher(cfg.ignore ?? []);
-  const lines = (gitOut(["diff", "--numstat", `${base}...${head}`], main) ?? "")
-    .split("\n")
-    .reduce((s, x) => {
-      const [a, d, path = ""] = x.split("\t");
-      if (path && ignored(numstatPath(path))) return s;
-      return s + (Number(a) || 0) + (Number(d) || 0);
-    }, 0);
-  const reasons: AskReason[] = [];
-  for (const pat of cfg.paths ?? []) {
-    const g = new Bun.Glob(pat);
-    const hit = files.find((f) => g.match(f));
-    if (hit) reasons.push({ kind: "path", text: `${pat}: ${hit}` });
-  }
-  const maxl = cfg.maxLines ?? 0;
-  if (maxl > 0 && lines > maxl) reasons.push({ kind: "lines", text: `${lines} lines > ${maxl}` });
-  // A note that holds this branch's merge (--ask-merge, or a branch note from before 0.4.11) is the person's
-  // word on it: they say yes before the merge goes ahead. Other branch notes are only notes.
-  for (const n of l.notes) if (n.branch === m.branch && noteAsksMerge(n)) reasons.push({ kind: "note", text: `note: ${n.text}` });
+  const numstat = gitOut(["diff", "--numstat", `${base}...${head}`], main) ?? "";
+  const { lines, reasons } = approvalReasons(mainConfig(main).mergeApproval ?? {}, files, numstat, l.notes, m.branch);
   const why = reasons.map((r) => r.text);
   return {
     base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, lines,
