@@ -1,7 +1,7 @@
 // Unit tests of whether the person is talking with a working session (merge-queue cleanup and hold --release).
 import { describe, expect, test } from "bun:test";
-import type { Terminal } from "../src/herdr.ts";
-import { talkSinceHeld, talkSinceQueued } from "../src/talk.ts";
+import type { Terminal } from "../../src/herdr.ts";
+import { talkSinceHeld, talkSinceQueued } from "../../src/talk.ts";
 
 const term = (status: string, turn?: number, address = "tw"): Terminal => ({ address, agent: "claude-code", status, state: "live", ...(turn === undefined ? {} : { turn }) });
 

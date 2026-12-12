@@ -40,19 +40,6 @@ describe("merge queue runner", () => {
       expect(updates().map((c) => c.arg)).toEqual([{ n: "2" }]);
     });
 
-    test("mergeQueue.updateBehind: updated when its turn comes, as before", () => {
-      config({ mainSession: true, mergeQueue: { updateBehind: true } });
-      setFake((s) => void (s.behindAllowed = true));
-      work("feat/a", 1);
-      work("feat/b", 2);
-      work("feat/c", 3);
-      const r = run();
-      expect(r.merged).toEqual(["feat/a"]);
-      expect(item("feat/b")).toMatchObject({ state: "updating", updates: 1 });
-      expect(r.waiting.at(-1)).toMatchObject({ branch: "feat/c", step: { act: "wait", why: "behind; updated when its turn comes" } });
-      expect(updates().map((c) => c.arg)).toEqual([{ n: "2" }]);
-    });
-
     test("a conflict with the base that moved still goes back for a rebase", () => {
       setFake((s) => void (s.behindAllowed = true));
       work("feat/a", 1, "same", "a\n");
@@ -155,37 +142,16 @@ describe("merge queue runner", () => {
     expect(item("feat/tool-qa")).toMatchObject({ pr: 69, state: "queued" });
   });
 
-  describe("check runs repeated on one commit (the rollup itself: test/mq.test.ts)", () => {
+  describe("the check rollup through the runner (the rollup itself: test/unit/ci.test.ts)", () => {
     const run1 = (name: string, conclusion: string, startedAt: string, extra: object = {}) =>
       ({ __typename: "CheckRun", workflowName: "lint", name, conclusion, status: "COMPLETED", startedAt, ...extra });
     const rollup = (...entries: object[]) => setFake((s) => void (s.prs![1]!.rollup = entries as Record<string, unknown>[]));
-
-    test("a later passing run replaces an earlier failed one", () => {
-      work("feat/rerun", 1);
-      rollup(run1("Lint", "CANCELLED", "2026-12-01T08:31:16Z"), run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"));
-      expect(run().merged).toEqual(["feat/rerun"]);
-    });
-
-    test("a later failing run fails the PR even though an earlier one passed", () => {
-      work("feat/regress", 1);
-      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:16Z"), run1("Lint", "FAILURE", "2026-12-01T08:31:36Z"));
-      expect(run().merged).toEqual([]);
-      expect(item("feat/regress")).toMatchObject({ state: "returned", why: "CI failed: Lint" });
-    });
 
     test("mergeQueue.ignoreChecks drops a bot check that never finishes", () => {
       config({ mainSession: true, mergeQueue: { ignoreChecks: ["CodeRabbit*"] } });
       work("feat/bot", 1);
       rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
       expect(run().merged).toEqual(["feat/bot"]);
-    });
-
-    test("when every check is ignored, a repo that requires checks keeps waiting", () => {
-      config({ mainSession: true, mergeQueue: { ignoreChecks: ["*"], requireChecks: true } });
-      work("feat/allign", 1);
-      rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"));
-      expect(run().merged).toEqual([]);
-      expect(item("feat/allign").state).toBe("queued");
     });
   });
 
@@ -221,14 +187,6 @@ describe("merge queue runner", () => {
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     run();
     expect(item("feat/left")).toMatchObject({ state: "returned", why: "uncommitted changes in the worktree: commit and push them" });
-
-    // dirtyGrace 0: back at once.
-    config({ mainSession: true, mergeQueue: { dirtyGrace: 0 } });
-    sh(["git", "push", "-q", "origin", "main"]);
-    const w3 = work("feat/now", 3);
-    writeFileSync(join(w3, "wip3"), "w\n");
-    run();
-    expect(item("feat/now")).toMatchObject({ state: "returned" });
   });
 
   test("mq add again while in line keeps the request: pushed commits are read, note and post-deploy change", () => {
@@ -346,37 +304,6 @@ describe("merge queue runner", () => {
     hwt(["mq", "approve", item("feat/db2").id], t1);
     expect(item("feat/db2").approved_patch).toBe(item("feat/db2").asked_patch);
     expect(run().merged).toEqual(["feat/db2"]);
-
-    // Approved ahead and unchanged: merges once CI passes, without a question.
-    const w3 = json(hwt(["new", "feat/db3", "--no-space"], t1)).path;
-    db(w3, "w\n", "db3");
-    sh(["git", "push", "-q", "-u", "origin", "feat/db3"], w3);
-    pr(3, "feat/db3", "pending");
-    hwt(["mq", "add", "--pr", "3"], { cwd: w3 });
-    hwt(["mq", "approve", item("feat/db3").id], t1);
-    run();
-    checks(3, "pass");
-    expect(run().merged).toEqual(["feat/db3"]);
-    expect(approvals()).toHaveLength(2);
-  });
-
-  test("approval is asked only after CI passes: pending waits, failing returns without asking", () => {
-    const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
-    sh(["mkdir", "-p", "db"], wt);
-    writeFileSync(join(wt, "db", "s.sql"), "x\n");
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "db"], wt);
-    sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
-    pr(1, "feat/db", "pending");
-    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
-    const r = run();
-    expect(item("feat/db")).toMatchObject({ state: "queued" });
-    expect(r.waiting).toMatchObject([{ branch: "feat/db", step: { act: "wait", why: "CI running" } }]);
-    expect(hwt(["inbox"], t1).out).not.toContain("[merge approval]");
-    checks(1, "fail");
-    run();
-    expect(item("feat/db")).toMatchObject({ state: "returned", why: "CI failed: ci" });
-    expect(hwt(["inbox"], t1).out).not.toContain("[merge approval]");
   });
 
   test("a branch note holds the merge only with --ask-merge; one from before 0.4.11 (no ask_merge) still holds", () => {
