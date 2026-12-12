@@ -7,7 +7,7 @@
 // verifying on is past the merge, and a failed item failed after it (the deploy or the post-deploy check).
 import { findRuns, type Run } from "./deploy.ts";
 import type { Ledger, Merge, MergeState } from "./ledger.ts";
-import { blockedBy, checkList, ordered, previewQueue, queueConfig, WAITING } from "./mq.ts";
+import { blockedBy, checkList, ordered, previewQueue, queueConfig, WAITING, type PreviewEntry } from "./mq.ts";
 import { has, run } from "./util.ts";
 
 export type ShowState = MergeState | "merged" | "open" | "closed";
@@ -29,7 +29,7 @@ export interface Shown {
   deploy?: { result: "success" | "failure" | "running" | "none" | "unknown"; runs: { workflow: string; status: string; conclusion: string; url: string }[] };
 }
 
-interface GhPr {
+export interface GhPr {
   number: number;
   state: "OPEN" | "MERGED" | "CLOSED";
   sha: string | null;
@@ -65,6 +65,11 @@ function deployOf(main: string, sha: string): NonNullable<Shown["deploy"]> {
     if (r === "error") return { result: "unknown", runs: [] };
     runs.push(...r.map((x) => ({ ...x, workflowName: x.workflowName ?? w })));
   }
+  return deployResult(runs);
+}
+
+/** What a merge commit's runs add up to: none, failure (one finished badly), success (all finished well), running. */
+export function deployResult(runs: Run[]): NonNullable<Shown["deploy"]> {
   const result = !runs.length
     ? "none"
     : runs.some((x) => x.status === "completed" && !["success", "skipped", "neutral"].includes(x.conclusion))
@@ -75,7 +80,7 @@ function deployOf(main: string, sha: string): NonNullable<Shown["deploy"]> {
   return { result, runs: runs.map((x) => ({ workflow: x.workflowName ?? "?", status: x.status, conclusion: x.conclusion, url: x.url })) };
 }
 
-function deployWords(d: Shown["deploy"]): string {
+export function deployWords(d: Shown["deploy"]): string {
   if (!d) return "";
   const runs = d.runs.map((x) => `${x.workflow} ${x.status === "completed" ? x.conclusion : x.status}`).join(", ");
   switch (d.result) {
@@ -98,16 +103,31 @@ export function findItem(l: Ledger, ref: string): { item: Merge | null; pr: numb
   return { item, pr: n ?? item?.pr ?? null, branch: n === null ? ref : (item?.branch ?? null) };
 }
 
-export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
+/** What showMerge reads besides the ledger: GitHub's PR, a merge commit's deploy runs, the runner's plan, the config. */
+export interface ShowReads {
+  pr: (ref: string) => GhPr | null;
+  deploy: (sha: string) => NonNullable<Shown["deploy"]>;
+  preview: () => Iterable<PreviewEntry>;
+  cleanupAsk: () => number;
+}
+
+export const showReads = (main: string, l: Ledger): ShowReads => ({
+  pr: (ref) => ghPr(main, ref),
+  deploy: (sha) => deployOf(main, sha),
+  preview: () => previewQueue(main, l),
+  cleanupAsk: () => queueConfig(main).cleanupAsk,
+});
+
+export function showMerge(main: string, l: Ledger, ref: string, reads: ShowReads = showReads(main, l)): Shown | null {
   const { item, pr, branch } = findItem(l, ref);
   // GitHub is asked whenever the ledger can't say the PR is merged: before the merge, or a PR it never saw.
-  const gh = !item || !PAST_MERGE.includes(item.state) ? ghPr(main, String(pr ?? branch ?? ref)) : null;
+  const gh = !item || !PAST_MERGE.includes(item.state) ? reads.pr(String(pr ?? branch ?? ref)) : null;
 
   if (!item) {
     if (!gh) return null;
     const base = { id: null, branch: gh.branch, pr: gh.number, sha: gh.sha };
     if (gh.state === "MERGED") {
-      const deploy = gh.sha ? deployOf(main, gh.sha) : undefined;
+      const deploy = gh.sha ? reads.deploy(gh.sha) : undefined;
       return { state: "merged", merged: true, line: `merged outside the merge line (${short(gh.sha)})${deploy ? `; ${deployWords(deploy)}` : ""}`, ...base, ...(deploy ? { deploy } : {}) };
     }
     if (gh.state === "CLOSED") return { state: "closed", merged: false, line: "PR closed without a merge; not in the merge line", ...base };
@@ -119,7 +139,7 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
 
   // GitHub merged it, the ledger hasn't caught up (or it was merged outside the line after a return or drop).
   if (gh?.state === "MERGED") {
-    const deploy = gh.sha ? deployOf(main, gh.sha) : undefined;
+    const deploy = gh.sha ? reads.deploy(gh.sha) : undefined;
     const lag = WAITING.includes(item.state) || item.state === "merging" ? "the line records it on its next pass" : `merged outside the line after it was ${item.state}`;
     return {
       state: "merged", merged: true, sha: gh.sha, ledger_state: item.state,
@@ -148,7 +168,7 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
       const blocked = blockedBy(l, item);
       let next = blocked.length ? `blocked: after ${blocked.join(", ")}` : "";
       if (!next) {
-        for (const e of previewQueue(main, l)) {
+        for (const e of reads.preview()) {
           if (e.id !== item.id) continue;
           const s = e.step;
           next = s.act === "merge" || s.act === "enqueue" ? "merges on the runner's next pass"
@@ -163,11 +183,11 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
       return shown(`not merged: ${approved}${what}${next ? `; next: ${next}` : ""}${prClosed}`, { place });
     }
     case "verifying": {
-      const deploy = sha ? deployOf(main, sha) : undefined;
+      const deploy = sha ? reads.deploy(sha) : undefined;
       return shown(`merged (${short(sha)}); deploy check running${deploy ? `: ${deployWords(deploy)}` : ""}`, deploy ? { deploy } : {});
     }
     case "checking": {
-      const deploy = sha ? deployOf(main, sha) : undefined;
+      const deploy = sha ? reads.deploy(sha) : undefined;
       const wait = item.released
         ? `post-deploy check released (${item.check_result ?? ""}); cleaned up on the line's next pass`
         : `waits for its working session's post-deploy check (hwt line release) since ${item.checking_since ?? since ?? "?"}: ${checkList(item)}`;
@@ -177,17 +197,17 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
       return shown(`merged (${short(sha)}) and deployed; cleaning up the worktree`);
     case "cleanup_asked": {
       const ask = l.worktrees[item.branch]?.cleanup_ask;
-      const secs = queueConfig(main).cleanupAsk;
+      const secs = reads.cleanupAsk();
       const answer = ask?.answer?.ok ? "it answered hwt cleanup --ok; removed on the line's next pass"
         : `waits for its answer (hwt cleanup --ok | --keep) since ${ask?.at ?? since ?? "?"}, at most ${secs} s`;
       return shown(`merged (${short(sha)}) and finished but for its worktree: its session was asked whether anything is kept outside it ([cleanup check]); ${answer}`);
     }
     case "done": {
-      const deploy = sha ? deployOf(main, sha) : undefined;
+      const deploy = sha ? reads.deploy(sha) : undefined;
       return shown(`merged (${short(sha)}) and finished${deploy ? `; ${deployWords(deploy)}` : ""}${item.check_result ? `; post-deploy check: ${item.check_result}` : ""}`, deploy ? { deploy } : {});
     }
     case "failed": {
-      const deploy = sha ? deployOf(main, sha) : undefined;
+      const deploy = sha ? reads.deploy(sha) : undefined;
       const what = item.check_result && item.history?.at(-1)?.why?.startsWith("post-deploy check") ? "the post-deploy check found a problem" : "the deploy check failed";
       return shown(`merged (${short(sha)}), but ${what}${why}; the worktree stays for a fix in a new PR`, deploy ? { deploy } : {});
     }
