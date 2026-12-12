@@ -98,8 +98,8 @@ export function cmdDoctor(): void {
 
   if (has("gh")) {
     const auth = run(["gh", "auth", "status"]).ok;
-    add("gh", auth, false, auth ? "logged in: merge queue checks PRs and CI" : "not logged in: merge queue skips PR and CI checks");
-  } else add("gh", false, false, "not found: merge queue skips PR and CI checks, status --prs is empty");
+    add("gh", auth, false, auth ? "logged in: merge line checks PRs and CI" : "not logged in: merge line skips PR and CI checks");
+  } else add("gh", false, false, "not found: merge line skips PR and CI checks, status --prs is empty");
 
   for (const agent of ["claude", "codex"]) {
     add(agent, has(agent), false, has(agent) ? (version([agent, "--version"]) ?? "found") : "not found");
@@ -120,9 +120,9 @@ export function cmdDoctor(): void {
   {
     const d = liveDaemon();
     const svc = process.platform === "darwin" && serviceInstalled();
-    add("merge-queue daemon", true, false, d
+    add("merge-line daemon", true, false, d
       ? `running (pid ${d.pid}${svc ? ", launchd" : ""})`
-      : svc ? "installed in launchd but not running: see hwt mq daemon status" : "off: a main runs hwt mq run, or start one with hwt mq daemon install");
+      : svc ? "installed in launchd but not running: see hwt line daemon status" : "off: a main runs hwt line run, or start one with hwt line daemon install");
   }
   add("user config", true, false, existsSync(userConfigPath()) ? userConfigPath() : `${userConfigPath()} (none, defaults)`);
 
@@ -138,6 +138,12 @@ export function cmdDoctor(): void {
         if (c.teardown) {
           ok = false;
           detail += `; "teardown" is ignored (hwt rm doesn't run it): reclaim with the repo's gc after rm`;
+        }
+        if (c.mergeQueue !== undefined && c.mergeLine !== undefined) {
+          ok = false;
+          detail += `; both "mergeLine" and "mergeQueue" are set: "mergeQueue" (the old name) is ignored, move what it has into "mergeLine" and remove it`;
+        } else if (c.mergeQueue !== undefined) {
+          detail += `; "mergeQueue" is the old name of "mergeLine" (still read): rename it when convenient`;
         }
       } catch (e) {
         ok = false;
@@ -195,7 +201,7 @@ export const BRIEF_MAX = 9000;
 const NOTE_MAX = 400;
 /**
  * Besides every --keep note, the briefing carries only this many of the newest others: the rest are read when
- * needed (hwt note ls [--grep]), and hwt new, task decide, mq approve and merge approval requests bring the notes
+ * needed (hwt note ls [--grep]), and hwt new, task decide, line approve and merge approval requests bring the notes
  * about what they touch.
  */
 export const BRIEF_NOTES = 5;
@@ -229,7 +235,7 @@ export function fitBrief(
   const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
   const notesHint = (left: number) =>
     [
-      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, mq approve and merge approval requests list the notes about what they touch` : "",
+      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, line approve and merge approval requests list the notes about what they touch` : "",
       review,
     ].filter(Boolean).join("; ");
   // Room for the notes keys and hints below, at their longest (every other note left out).

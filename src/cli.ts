@@ -41,11 +41,12 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
-  hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
-  hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
-  hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-                   (one process per computer that drains every repo's queue; install = launchd, macOS)
-  hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+  hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
+  hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
+  hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
+                   (one process per computer that drains every repo's line; install = launchd, macOS)
+  hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+  hwt mq ...       the old name of hwt line (an alias)
 
 Setup
   hwt init [--main-session] [--setup CMD] [--lang en|ko]
@@ -82,7 +83,8 @@ async function main(argv: string[]): Promise<void> {
     case "sync": return cmdSync(args);
     case "wait": return cmdWait(args);
     case "task": return cmdTask(args);
-    case "mq": return cmdMq(args);
+    case "line":
+    case "mq": return cmdMq(args); // mq: the old name, kept as an alias
     case "init": return cmdInit(args);
     case "doctor": return cmdDoctor();
     case "shell-init": return cmdShellInit(args);

@@ -1,4 +1,4 @@
-// The built-in deploy check (mergeQueue.deploy): after merges, wait for the push runs on every merged commit to
+// The built-in deploy check (mergeLine.deploy): after merges, wait for the push runs on every merged commit to
 // finish. A run that finished is a deploy that finished: there is no separate check of the site.
 //
 //   runs       per merged commit (oldest first): the newest push run of each listed workflow, or with no list, of
@@ -99,7 +99,7 @@ export function checkDeploy(
       if (r.conclusion === "cancelled" && p.t !== newest) {
         if (d.cancelledOk) continue;
         return {
-          why: `the deploy of ${p.t.branch} was cancelled by a later push; its changes may not be deployed (set mergeQueue.deploy.cancelledOk once the workflow deploys everything since the last deploy)`,
+          why: `the deploy of ${p.t.branch} was cancelled by a later push; its changes may not be deployed (set mergeLine.deploy.cancelledOk once the workflow deploys everything since the last deploy)`,
           log: log.join("\n"),
         };
       }

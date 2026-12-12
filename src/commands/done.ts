@@ -9,7 +9,7 @@ import { messages, type DoneState } from "../messages.ts";
 import { basename, printJson, stamp } from "../util.ts";
 import { tell } from "./session.ts";
 
-/** Merge items still on their way: the queue cleans these up itself, there is nothing to report. */
+/** Merge items still on their way: the line cleans these up itself, there is nothing to report. */
 const IN_LINE = new Set(["queued", "updating", "waiting_user", "merging", "verifying", "checking", "cleaning"]);
 
 /** "[done] …" / "[완료] …" told by a working session: the summary after the tag ("" for none), else null. */
@@ -57,8 +57,8 @@ export function cmdDone(args: string[]): void {
   if (item && IN_LINE.has(item.state)) {
     printJson({
       reported: false,
-      why: `this branch is in the merge queue (${item.id}, ${item.state}): the queue removes the worktree once it is merged. ` +
-        `If the work ends without that merge after all, ask the person, then: hwt mq drop ${item.id} and hwt done again`,
+      why: `this branch is in the merge line (${item.id}, ${item.state}): the line removes the worktree once it is merged. ` +
+        `If the work ends without that merge after all, ask the person, then: hwt line drop ${item.id} and hwt done again`,
     });
     process.exitCode = 1;
     return;

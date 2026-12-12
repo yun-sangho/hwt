@@ -202,7 +202,7 @@ export function noteAsksMerge(n: Pick<Note, "branch" | "ask_merge">): boolean {
 /** PR states from GitHub (hwt status --prs), when they were read. */
 export type PrStates = { number: number; state: string }[] | null;
 
-/** A PR is over when GitHub says MERGED/CLOSED, else when the queue merged it or every request for it was dropped. */
+/** A PR is over when GitHub says MERGED/CLOSED, else when the line merged it or every request for it was dropped. */
 function prIsOver(l: Ledger, pr: number, prs: PrStates): boolean {
   const g = prs?.find((p) => p.number === pr);
   if (g) return g.state === "MERGED" || g.state === "CLOSED";
@@ -287,7 +287,7 @@ export interface About {
 /**
  * The notes of main <me> about what an action touches, as status shows them (n as --drop counts it): notes on the
  * branch, or naming it, its task, its PR or its worktree folder. A task brings its branch; a branch its tasks and
- * PRs. hwt hands these over when the main acts (new, task decide, mq approve, a merge approval request), so it
+ * PRs. hwt hands these over when the main acts (new, task decide, line approve, a merge approval request), so it
  * doesn't have to know which notes to look up.
  */
 /** What an action touches, widened: a task brings its branch, a PR its branch, a branch its tasks and PRs. */

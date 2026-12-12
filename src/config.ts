@@ -20,7 +20,7 @@ export interface MergeApproval {
   ignore?: string[];
 }
 
-/** How `hwt mq run` merges, checks the deploy and cleans up. */
+/** How `hwt line run` merges, checks the deploy and cleans up. */
 export interface MergeQueueConfig {
   /** gh pr merge method. Default "squash". */
   method?: "squash" | "merge" | "rebase";
@@ -86,9 +86,11 @@ export interface RepoConfig {
   version?: number;
   /** Runs once in a checkout `hwt new` creates, before the agent starts. */
   setup?: string;
-  /** Main-session workflow: new/rm only from the main checkout, ledger, inbox, merge queue. */
+  /** Main-session workflow: new/rm only from the main checkout, ledger, inbox, merge line. */
   mainSession?: boolean;
   mergeApproval?: MergeApproval;
+  mergeLine?: MergeQueueConfig;
+  /** The old name of mergeLine, still read when mergeLine isn't there (mergeLine wins when both are; hwt doctor says so). */
   mergeQueue?: MergeQueueConfig;
   /** Default agent command for `hwt new` in this repo. */
   agent?: string;
@@ -144,14 +146,22 @@ export function userConfig(): UserConfig {
   return readJson<UserConfig>(userConfigPath()) ?? {};
 }
 
+/** A .hwt.json as hwt uses it: the old mergeQueue key stands in for mergeLine when mergeLine isn't there. */
+export function repoConfig(raw: RepoConfig | null): RepoConfig {
+  if (!raw) return {};
+  if (raw.mergeLine === undefined && raw.mergeQueue !== undefined) return { ...raw, mergeLine: raw.mergeQueue };
+  return raw;
+}
+
 /** The main checkout's .hwt.json. Only this copy decides mainSession and mergeApproval. */
 export function mainConfig(main: string): RepoConfig {
-  return readJson<RepoConfig>(join(main, ".hwt.json")) ?? {};
+  return repoConfig(readJson<RepoConfig>(join(main, ".hwt.json")));
 }
 
 /** A checkout's own .hwt.json if it has one, else the main checkout's (for setup). */
 export function checkoutConfig(wt: string, main: string): RepoConfig {
-  return readJson<RepoConfig>(join(wt, ".hwt.json")) ?? mainConfig(main);
+  const own = readJson<RepoConfig>(join(wt, ".hwt.json"));
+  return own ? repoConfig(own) : mainConfig(main);
 }
 
 /** Herdr's own New worktree destination, so hwt checkouts land next to the ones made in the app. */

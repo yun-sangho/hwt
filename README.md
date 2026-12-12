@@ -13,7 +13,7 @@ and removes the checkout and branch.
 
 Outside git, `hwt new docs --task "…"` opens the child in the same folder (or `--dir sub`) with no checkout:
 children share the files, hwt tells them apart by the `HWT_CHILD`/`HWT_PROJECT` it starts them with, and the
-ledger lives in `~/.local/state/hwt/projects/`. Everything but the merge queue works the same.
+ledger lives in `~/.local/state/hwt/projects/`. Everything but the merge line works the same.
 
 On top of that, hwt has an optional **main-session workflow**: main sessions talk to you, keep the task
 list, hand work to agents in worktrees, and merge their PRs one at a time. There can be several mains, each
@@ -32,7 +32,7 @@ working session.
 
 - git 2.38+
 - Herdr (`herdr-app` and `hc`), running, for `hwt new` (or pass `--no-space` for the checkout only)
-- optional: `gh` (the merge queue checks PRs and CI with it), `claude` / `codex`
+- optional: `gh` (the merge line checks PRs and CI with it), `claude` / `codex`
 
 `hwt doctor` checks all of it.
 
@@ -64,7 +64,7 @@ hwt init --main-session     # …and the main-session workflow
   "setup": "pnpm install",
   "mainSession": true,
   "mergeApproval": { "paths": ["db/migrations/**", ".github/workflows/**"], "maxLines": 400, "ignore": ["**/*.test.ts", "**/__snapshots__/**", "*.lock", "pnpm-lock.yaml"] },
-  "mergeQueue": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc" },
+  "mergeLine": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc" },
   "agent": "claude",
   "lang": "en",
   "notes": { "hideAfterDays": 14 }
@@ -76,7 +76,7 @@ hwt init --main-session     # …and the main-session workflow
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
-| `mergeQueue` | How `hwt mq run` drains the queue: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `updateBehind` (false: a PR only behind its base merges without `gh pr update-branch` unless GitHub requires it; true updates it first, when its turn comes), `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
+| `mergeLine` | How `hwt line run` drains the line: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `updateBehind` (false: a PR only behind its base merges without `gh pr update-branch` unless GitHub requires it; true updates it first, when its turn comes), `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. A number counts every worktree; `{ "code": 4, "light": 8 }` counts light worktrees (`hwt new --light` or `hwt light <worktree>`: research, docs, no dev server or tests) apart, each against its own number. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
@@ -145,25 +145,27 @@ hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | no
 hwt done [TEXT]
 hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
-hwt mq add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
-hwt mq run [--watch] [--interval S] [--timeout S] [--dry-run]
-hwt mq daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-hwt mq approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
-hwt mq policy add --branch B | --pr N | --all [--until DATE|3d] TEXT | policy ls [--all] | policy drop <id>
+hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
+hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
+hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
+hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt line policy add --branch B | --pr N | --all [--until DATE|3d] TEXT | policy ls [--all] | policy drop <id>
 ```
+
+`hwt mq …` is the old name of `hwt line …` and still works as an alias; so does the old `.hwt.json` key `mergeQueue` (when `mergeLine` is there too, `mergeLine` wins and `hwt doctor` says so).
 
 The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
 returns it to its working session without a question, and CI still running waits, so an approval is never
 followed by a return for CI. Being behind the base doesn't hold the question back: the PR is asked about as it
-is, and if it needs an update, updated when its turn comes; the approval holds for its change across the update. `mq approve` before the question (approving ahead) works too. Several at once:
-`hwt mq approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
+is, and if it needs an update, updated when its turn comes; the approval holds for its change across the update. `line approve` before the question (approving ahead) works too. Several at once:
+`hwt line approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
 has one result per item.
 
 Every `[merge approval]` says why it asks (`mergeApproval.paths` or `maxLines`, a `--ask-merge` note, branch
-protection) and whether a delegation lets the main say yes itself. `hwt mq policy add` records approvals the
+protection) and whether a delegation lets the main say yes itself. `hwt line policy add` records approvals the
 person handed to a main, in their words: for one PR (`--pr`/`--branch`, spent once it merges) unless they said
 every PR (`--all`, optionally `--until`). A delegation goes before mergeApproval but never past a `--ask-merge`
-note (the person looks themselves) or branch protection (GitHub's own review); under one, `mq approve` records
+note (the person looks themselves) or branch protection (GitHub's own review); under one, `line approve` records
 the person's words as the reason.
 
 An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
@@ -172,7 +174,7 @@ change, a PR is not asked about again; once its change differs, it is.
 A PR that is only behind the base (no conflict) merges as it is, without an update: `gh pr update-branch` makes a
 new commit and runs its CI from the start. The conflict check (`git merge-tree`) runs against the base as it is right
 before each merge, so a base that moved meanwhile is checked again. It is updated only when GitHub requires branches
-up to date (branch protection says BEHIND), or with `mergeQueue.updateBehind: true`, and then only when its turn comes:
+up to date (branch protection says BEHIND), or with `mergeLine.updateBehind: true`, and then only when its turn comes:
 at the head of the line, the next to merge, or as many as a GitHub merge queue builds at once. The rest wait
 ("behind; updated when its turn comes"), so each PR is usually updated once, right before it merges, instead of
 after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
@@ -180,17 +182,17 @@ The update is a `[base updated]` record in the working session's own log (`hwt i
 not a message: there is nothing to do but `git pull` before committing more.
 
 The runner reads each PR's head on every pass, so a fix pushed while the PR is in line needs nothing else:
-`hwt mq add` again for a branch that is still in line (queued, updating, waiting for the person) keeps the
+`hwt line add` again for a branch that is still in line (queued, updating, waiting for the person) keeps the
 request as it is (`already_in_line: true`; only the note and `--post-deploy`, if given, change). Queuing again
 after a return or failure makes a new request that keeps the place in line, as before.
-`--pr N` must be the PR of the worktree's own branch: `mq add` refuses another branch's PR (it would queue the wrong branch).
+`--pr N` must be the PR of the worktree's own branch: `line add` refuses another branch's PR (it would queue the wrong branch).
 
 A post-deploy check that can't be seen yet (a nightly job, the next app store release) doesn't keep the worktree
-waiting: `hwt mq release --result "…" --defer "<what to check, and when>"` (repeatable) turns each deferred item
+waiting: `hwt line release --result "…" --defer "<what to check, and when>"` (repeatable) turns each deferred item
 into a task of the owning main (`queued`, titled `post-deploy check (<branch> PR #n): …`), and the worktree is
 cleaned up as usual. The main's `[merged]` lists the deferred tasks; it closes each with `hwt task done` once checked.
 
-Cleanup after a merge leaves a working session the person is still talking with. `mq add` (and `mq release`)
+Cleanup after a merge leaves a working session the person is still talking with. `line add` (and `line release`)
 records the agent terminal's hc turn, counting the turn it runs in as its own (hc counts a turn when it ends).
 If at cleanup that terminal has finished more turns, or is working past that turn, the worktree and its
 terminal stay, on hold ("still talking after the merge (turn a→b)"); the merge, deploy check, remote branch
@@ -208,7 +210,7 @@ restarted session, no turn, or a hold written before 0.4.18 (only its reason) wh
 release); a session no longer live is released without it. A new `hwt hold` reason on such a hold keeps it one.
 
 A hold says when it ends: `hwt hold <wt> "<why>" --until merged|reviewed|<date>` (also `hwt new --hold … --until`).
-`merged`: its branch merged (in the queue, or outside it as `hwt sync` found). `reviewed`: its session reported to
+`merged`: its branch merged (in the line, or outside it as `hwt sync` found). `reviewed`: its session reported to
 the main after the hold (`hwt tell`) and the main acked every such report. A date (`YYYY-MM-DD`, or `3d` from now):
 that day came. A hold with no date is also over after `holds.askAfterDays` (7) from when it was set, so none is
 forgotten. hwt never releases a hold by itself: an over one is `hold_over` in `ledger_drift` (status and the
@@ -217,38 +219,38 @@ again with a new `--until`. A still-talking hold ends when the person says so: i
 asks for their words (`--person-said-done`).
 
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
-("uncommitted changes in the worktree; waiting") for `mergeQueue.dirtyGrace` seconds (300) from the first pass
+("uncommitted changes in the worktree; waiting") for `mergeLine.dirtyGrace` seconds (300) from the first pass
 that saw it, and goes back only if it is still so. It never merges that way.
 
-While a PR waits in GitHub's merge queue, the runner checks the other PRs and sends approval requests.
-It can also submit eligible PRs up to each GitHub queue's reported build limit. The runner waits for
-dependencies declared with `--after` and serializes submissions when `mergeQueue.verify` or
-`mergeQueue.gc` is configured. Use `hwt mq next` or `hwt mq run --dry-run` to inspect the plan.
+While a PR waits in the GitHub merge queue, the runner checks the other PRs and sends approval requests.
+It can also submit eligible PRs up to each GitHub merge queue's reported build limit. The runner waits for
+dependencies declared with `--after` and serializes submissions when `mergeLine.verify` or
+`mergeLine.gc` is configured. Use `hwt line next` or `hwt line run --dry-run` to inspect the plan.
 
-`hwt mq show <id|pr|branch>` says where one merge stands: `state` in one word (the ledger's: queued,
+`hwt line show <id|pr|branch>` says where one merge stands: `state` in one word (the ledger's: queued,
 updating, waiting_user, merging, verifying, checking, cleaning, done, returned, failed, dropped; or, from
 GitHub, merged, open, closed), `merged` true or false, and a `line` on what it waits for next, its merge
-commit and its deploy runs. GitHub has the last word on the merge: a PR merged outside the queue, or before
-the queue recorded it, is `merged`. A main answers the person's "is #340 merged?" by quoting it.
+commit and its deploy runs. GitHub has the last word on the merge: a PR merged outside the line, or before
+the line recorded it, is `merged`. A main answers the person's "is #340 merged?" by quoting it.
 
-`hwt mq daemon` is the same runner as one long-lived process for the whole computer: every round
+`hwt line daemon` is the same runner as one long-lived process for the whole computer: every round
 (default 60 s) it takes each repo whose ledger hwt has written (remembered in
 `~/.local/state/hwt/repos.json`) and starts a worker process for each repo with work, skipping a repo
-whose queue a main's `mq run --watch` holds. Repos don't wait for each other: a long deploy check
+whose line a main's `line run --watch` holds. Repos don't wait for each other: a long deploy check
 (`verify`, `deploy`, up to `verifyTimeout`) holds only its own repo's worker, and a repo gets no second
 worker while one runs, so its merges stay in order (one at a time with a deploy check). A check cut
 off by a daemon restart runs again from the start on the next round; `verifyTimeout` ends the verify
-script's whole process group. `hwt mq daemon status` shows each repo's worker and the deploy checks
+script's whole process group. `hwt line daemon status` shows each repo's worker and the deploy checks
 running now (`deploy_checks`: kind, how long, timeout). A worker merges every ready PR in one round: after
 a merge GitHub recomputes the other PRs' mergeability for a few seconds, and the worker looks again every
 few seconds (up to a minute after its last merge) rather than leaving them to the next round. The log
-says why each item waits, once per change of reason. Only one daemon runs at a time. `hwt mq daemon install` keeps it up with
+says why each item waits, once per change of reason. Only one daemon runs at a time. `hwt line daemon install` keeps it up with
 launchd on macOS (log: `~/Library/Logs/hwt/mq-daemon.log`); it records your current `PATH`, so
 `gh`, `hc` and your repos' `verify`/`gc` commands resolve the same as in your shell. Rerun install
 after changing `PATH`.
 
 Notes (`hwt note`) are the person's decisions and permissions a main must not lose. A merge approval is not
-one: it goes in `hwt mq approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note
+one: it goes in `hwt line approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note
 holds that branch's merge for the person's yes only with `--ask-merge`; branch notes written before 0.4.11 (no
 `ask_merge` in the ledger) still hold it, as they did. `hwt status` leaves out notes that are over (their branch,
 or every `#PR` and branch their text names, merged or dropped) and notes older than `notes.hideAfterDays`
@@ -262,7 +264,7 @@ Tasks, merges, unread messages and worktrees come first; notes come last. **Ever
 (up to 1,000 characters each): to make room the summary's lists are cut (`<list>_omitted`). Of the other notes
 only the 5 newest go in; the rest are counted in `notes_omitted` and read when needed (`hwt note ls`,
 `hwt note ls --grep WORD`). The notes about what an action touches come with it: `hwt new`, `hwt task decide`
-and `hwt mq approve` list them in `related_notes`, and a `[merge approval]` request ends with them (notes on the
+and `hwt line approve` list them in `related_notes`, and a `[merge approval]` request ends with them (notes on the
 branch, or naming it, its task, its PR or its worktree folder). `hwt note --keep` warns past 5,000 characters of
 `--keep` notes.
 
@@ -282,7 +284,7 @@ so it outlives the worktree, the merge and the session. A working session writes
 writes with `--worktree W` (removed worktrees too). `hwt fact ls` lists this main's worktrees' facts (`--all`:
 every main's; `--worktree`, `--grep`, `--limit`, default the newest 50). `hwt status` shows the 10 newest in
 `facts_recent` (the briefing 5, each cut at 160 characters, and they give way like the other lists), and
-`hwt new`, `hwt task decide`, `hwt mq approve` and `[merge approval]` requests bring the facts about their branch,
+`hwt new`, `hwt task decide`, `hwt line approve` and `[merge approval]` requests bring the facts about their branch,
 task or PR (`related_facts`). A main checks `hwt fact ls --grep WORD` before saying something isn't done.
 
 A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) says so
@@ -290,7 +292,7 @@ with `hwt done "what came of it"` (or `hwt tell "[done] …"`): nothing else wou
 wakes the main with what is still only in the worktree (uncommitted files, commits not pushed, commits not in the
 base) and the `hwt rm` that would remove it, `-f`/`-D` only for what is there to lose; the main asks the person
 first, and a held worktree keeps its hold rule. The worktree records it (`done` in `hwt status`). A branch in the
-merge queue can't report done: the queue cleans it up after the merge.
+merge line can't report done: the line cleans it up after the merge.
 
 A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
 keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
@@ -301,12 +303,12 @@ no longer match, each with its `fix`. `task_without_worktree`: a running task wh
 on the way (merged by hand, or given up). `worktree_gone`: an active worktree whose folder was deleted.
 `task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub (a held worktree is `hold_over`'s instead).
 `hold_over`: a hold whose `--until` is met, or held past `holds.askAfterDays`. `hwt sync` asks GitHub about every running
-task and open worktree the queue isn't handling: a PR merged outside the queue closes its task (`done`); a closed
+task and open worktree the line isn't handling: a PR merged outside the line closes its task (`done`); a closed
 PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
-or drops a task. The mq daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
-removes the worktree; without it, `rm` says the task is still running (the queue closes it after its own merge).
+or drops a task. The line daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
+removes the worktree; without it, `rm` says the task is still running (the line closes it after its own merge).
 `commits_after_merge` / `dirty_after_merge`: work on a merged branch that isn't in the merge, because a squash
-merge takes the PR's head at that moment. The queue records the head it merged; its cleanup, and `hwt sync`
+merge takes the PR's head at that moment. The line records the head it merged; its cleanup, and `hwt sync`
 after it, compare the branch (local and origin's) and the worktree with it. Commits past it, or uncommitted
 changes, keep the worktree and that branch (no `hwt rm` failure, nothing deleted), the working session hears
 `[after merge]` with how to move them to a new PR (`git switch -c`, `git rebase --onto origin/<base> <head>`),

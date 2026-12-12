@@ -1,8 +1,8 @@
-// hwt mq show <id|pr|branch>: where one merge stands, in one word and one line, for answering the person.
+// hwt line show <id|pr|branch>: where one merge stands, in one word and one line, for answering the person.
 //
 // The word is the ledger's state (queued, updating, waiting_user, merging, verifying, checking, cleaning, done,
 // returned, failed, dropped), corrected by GitHub where the ledger can lag: a PR GitHub reports merged is
-// "merged" whatever the ledger still says (the queue records it on its next pass). A PR the ledger never saw is
+// "merged" whatever the ledger still says (the line records it on its next pass). A PR the ledger never saw is
 // "merged", "open" or "closed" as GitHub has it. `merged` answers "is it merged?" on its own: everything from
 // verifying on is past the merge, and a failed item failed after it (the deploy or the post-deploy check).
 import { findRuns, type Run } from "./deploy.ts";
@@ -21,7 +21,7 @@ export interface Shown {
   branch: string | null;
   pr: number | null;
   sha: string | null;
-  /** The ledger's own state when GitHub says otherwise (merged outside the queue, or before the queue saw it). */
+  /** The ledger's own state when GitHub says otherwise (merged outside the line, or before the line saw it). */
   ledger_state?: MergeState;
   /** When it entered its state (ledger). */
   since?: string;
@@ -36,7 +36,7 @@ interface GhPr {
   branch: string | null;
 }
 
-/** After the merge: the queue has a merge commit for these. */
+/** After the merge: the line has a merge commit for these. */
 const PAST_MERGE: MergeState[] = ["verifying", "checking", "cleaning", "done", "failed"];
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "?");
@@ -55,7 +55,7 @@ function ghPr(main: string, ref: string): GhPr | null {
   }
 }
 
-/** The push runs on a merge commit (the deploy workflows if mergeQueue.deploy lists them) and what they add up to. */
+/** The push runs on a merge commit (the deploy workflows if mergeLine.deploy lists them) and what they add up to. */
 function deployOf(main: string, sha: string): NonNullable<Shown["deploy"]> {
   if (!has("gh")) return { result: "unknown", runs: [] };
   const listed = queueConfig(main).deploy?.workflows;
@@ -108,19 +108,19 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
     const base = { id: null, branch: gh.branch, pr: gh.number, sha: gh.sha };
     if (gh.state === "MERGED") {
       const deploy = gh.sha ? deployOf(main, gh.sha) : undefined;
-      return { state: "merged", merged: true, line: `merged outside the merge queue (${short(gh.sha)})${deploy ? `; ${deployWords(deploy)}` : ""}`, ...base, ...(deploy ? { deploy } : {}) };
+      return { state: "merged", merged: true, line: `merged outside the merge line (${short(gh.sha)})${deploy ? `; ${deployWords(deploy)}` : ""}`, ...base, ...(deploy ? { deploy } : {}) };
     }
-    if (gh.state === "CLOSED") return { state: "closed", merged: false, line: "PR closed without a merge; not in the merge queue", ...base };
-    return { state: "open", merged: false, line: "PR open, not merged, not in the merge queue (its working session queues it with hwt mq add)", ...base };
+    if (gh.state === "CLOSED") return { state: "closed", merged: false, line: "PR closed without a merge; not in the merge line", ...base };
+    return { state: "open", merged: false, line: "PR open, not merged, not in the merge line (its working session queues it with hwt line add)", ...base };
   }
 
   const since = item.history?.at(-1)?.at;
   const common = { id: item.id, branch: item.branch, pr: item.pr, ...(since ? { since } : {}) };
 
-  // GitHub merged it, the ledger hasn't caught up (or it was merged outside the queue after a return or drop).
+  // GitHub merged it, the ledger hasn't caught up (or it was merged outside the line after a return or drop).
   if (gh?.state === "MERGED") {
     const deploy = gh.sha ? deployOf(main, gh.sha) : undefined;
-    const lag = WAITING.includes(item.state) || item.state === "merging" ? "the queue records it on its next pass" : `merged outside the queue after it was ${item.state}`;
+    const lag = WAITING.includes(item.state) || item.state === "merging" ? "the line records it on its next pass" : `merged outside the line after it was ${item.state}`;
     return {
       state: "merged", merged: true, sha: gh.sha, ledger_state: item.state,
       line: `merged on GitHub (${short(gh.sha)}); ${lag}${deploy ? `; ${deployWords(deploy)}` : ""}`,
@@ -139,12 +139,12 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
     case "merging": {
       const line = ordered(l).filter((m) => WAITING.includes(m.state));
       const place = line.findIndex((m) => m.id === item.id) + 1 || undefined;
-      const prClosed = gh?.state === "CLOSED" ? "; the PR is closed on GitHub (the queue drops it)" : "";
+      const prClosed = gh?.state === "CLOSED" ? "; the PR is closed on GitHub (the line drops it)" : "";
       if (item.state === "waiting_user" && !item.approved) {
-        return shown(`not merged: waits for the person's approval (hwt mq approve ${item.id})${why}${prClosed}`, { place });
+        return shown(`not merged: waits for the person's approval (hwt line approve ${item.id})${why}${prClosed}`, { place });
       }
-      if (item.state === "merging") return shown(`not merged yet: merge submitted to GitHub (merge queue or auto-merge), waiting for it to land${prClosed}`);
-      // What the runner would do with it now (the same plan mq run --dry-run shows).
+      if (item.state === "merging") return shown(`not merged yet: merge submitted to the GitHub merge queue or auto-merge, waiting for it to land${prClosed}`);
+      // What the runner would do with it now (the same plan line run --dry-run shows).
       const blocked = blockedBy(l, item);
       let next = blocked.length ? `blocked: after ${blocked.join(", ")}` : "";
       if (!next) {
@@ -153,7 +153,7 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
           const s = e.step;
           next = s.act === "merge" || s.act === "enqueue" ? "merges on the runner's next pass"
             : s.act === "update" ? `updated with its base on the next pass (${s.why})`
-            : s.act === "merged_elsewhere" ? "merged on GitHub; the queue records it on its next pass"
+            : s.act === "merged_elsewhere" ? "merged on GitHub; the line records it on its next pass"
             : `${s.act}${"why" in s && s.why ? `: ${s.why}` : ""}`;
           break;
         }
@@ -169,8 +169,8 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
     case "checking": {
       const deploy = sha ? deployOf(main, sha) : undefined;
       const wait = item.released
-        ? `post-deploy check released (${item.check_result ?? ""}); cleaned up on the queue's next pass`
-        : `waits for its working session's post-deploy check (hwt mq release) since ${item.checking_since ?? since ?? "?"}: ${checkList(item)}`;
+        ? `post-deploy check released (${item.check_result ?? ""}); cleaned up on the line's next pass`
+        : `waits for its working session's post-deploy check (hwt line release) since ${item.checking_since ?? since ?? "?"}: ${checkList(item)}`;
       return shown(`merged (${short(sha)}) and deployed; ${wait}`, deploy ? { deploy } : {});
     }
     case "cleaning":
@@ -185,10 +185,10 @@ export function showMerge(main: string, l: Ledger, ref: string): Shown | null {
       return shown(`merged (${short(sha)}), but ${what}${why}; the worktree stays for a fix in a new PR`, deploy ? { deploy } : {});
     }
     case "returned":
-      return shown(`not merged: returned to its working session${why}; it queues again with hwt mq add once fixed`);
+      return shown(`not merged: returned to its working session${why}; it queues again with hwt line add once fixed`);
     case "dropped": {
       const prOpen = gh?.state === "OPEN" ? "; the PR is still open on GitHub" : gh?.state === "CLOSED" ? "; the PR is closed" : "";
-      return shown(`not merged: taken out of the queue${why}${prOpen}`);
+      return shown(`not merged: taken out of the line${why}${prOpen}`);
     }
   }
 }

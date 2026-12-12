@@ -450,7 +450,7 @@ function removeCheckout(main: string, wt: string, force: boolean, killAgents: bo
 
 const BY_HAND = "don't delete the folder by hand: fix what is in the way and run hwt rm again, so the ledger follows";
 
-/** hwt rm without the guard and the printing: the merge queue runner cleans up through this too. */
+/** hwt rm without the guard and the printing: the merge line runner cleans up through this too. */
 export function removeWorktree(main: string, target: string | undefined, o: RmOptions = {}): RmResult {
   if (!isGit(main)) return removeFolderChild(main, target, o);
   let wt: string;
@@ -550,7 +550,7 @@ export function removeWorktree(main: string, target: string | undefined, o: RmOp
   return {
     ...(closed.length ? { tasks_closed: closed } : {}),
     ...(running.length
-      ? { tasks_running: running, hint: `the task is still running: hwt task done|drop ${running.join(" ")} (the merge queue closes it after its own merge)` }
+      ? { tasks_running: running, hint: `the task is still running: hwt task done|drop ${running.join(" ")} (the merge line closes it after its own merge)` }
       : {}),
     removed: wt, branch, branch_deleted: deleted, spaces_closed: ids.length, terminals_killed: killed,
     ...(gone ? { already_gone: true } : {}), ...(stopped.length ? { processes_stopped: stopped } : {}),
@@ -578,7 +578,7 @@ const HOLD_USAGE = `hwt hold <worktree|branch> <reason> [${UNTIL_USAGE}] | hold 
 
 /**
  * hwt hold <worktree> REASON: keep a worktree (and its session) until the person releases it, e.g. a guide or
- * research the person still has to read. rm refuses it and the merge queue's cleanup leaves it. --release lets it go;
+ * research the person still has to read. rm refuses it and the merge line's cleanup leaves it. --release lets it go;
  * a "still talking" hold (cleanup's) only once the person said the talk is over (--person-said-done), or when its
  * terminal shows no talk since. A new reason on a "still talking" hold keeps it one.
  * --until says when the hold ends (merged, reviewed, a date, or <n>d): then, or after holds.askAfterDays with no

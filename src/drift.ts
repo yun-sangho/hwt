@@ -1,6 +1,6 @@
 // Whether the ledger still matches what it records: git's worktrees and GitHub's PRs. ledgerDrift reads only
 // the ledger and the disk (it runs at every session start); syncGitHub asks GitHub and closes what it can prove
-// over (the mq daemon runs it now and then, hwt sync on demand).
+// over (the line daemon runs it now and then, hwt sync on demand).
 import { existsSync } from "node:fs";
 import { afterMerge, afterMergeFound, afterMergeKey, type AfterMerge, type AfterMergeRecord } from "./aftermerge.ts";
 import { langFor } from "./config.ts";
@@ -36,13 +36,13 @@ const LIVE_MERGE = (s: string) => !["done", "failed", "dropped"].includes(s);
 /**
  * Records of main <me> that no longer match the world:
  * - task_without_worktree: a running task whose worktree is gone with no merge on the way (the work was merged
- *   outside the queue, or dropped; hwt can't tell which).
+ *   outside the line, or dropped; hwt can't tell which).
  * - task_pr_closed: hwt sync found the task's PR closed without a merge.
  * - worktree_gone: an active worktree whose folder is gone (deleted by hand).
- * - worktree_merged: hwt sync found the PR of an open worktree merged outside the queue.
+ * - worktree_merged: hwt sync found the PR of an open worktree merged outside the line.
  * - keep_note_over: a --keep note whose branch, or everything it names, is over. It is still shown at every start;
  *   this asks the main to check with the person whether it still holds.
- * - commits_after_merge / dirty_after_merge: the merge queue's cleanup or hwt sync found work on a merged branch
+ * - commits_after_merge / dirty_after_merge: the merge line's cleanup or hwt sync found work on a merged branch
  *   past the head that merged (pushed or not), or uncommitted changes in its worktree: none of it is in the merge.
  * - hold_over: a worktree on hold whose hold is over (its --until met, or held past holds.askAfterDays; see
  *   hold.ts). hwt doesn't release it: the main asks the person in one line whether it can go.
@@ -141,7 +141,7 @@ const doneAt = (x: Merge) => Date.parse(x.history?.at(-1)?.at ?? x.requested);
 /**
  * Merged branches to look at for work after the merge: done merges with a merged head (the latest for their
  * branch, and no later request from the same worktree: a new PR from there carries the follow-up), and open
- * worktrees hwt sync found merged outside the queue.
+ * worktrees hwt sync found merged outside the line.
  */
 function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: number | null; path: string; head: string; active: boolean; item?: string }[] {
   const merges = l.merges ?? [];
@@ -165,7 +165,7 @@ function afterMergeCandidates(l: Ledger, now: number): { branch: string; pr: num
   return out;
 }
 
-/** Recorded work after a merge, wherever it is recorded (merge item, or worktree merged outside the queue). */
+/** Recorded work after a merge, wherever it is recorded (merge item, or worktree merged outside the line). */
 function afterMergeRecords(l: Ledger): { branch: string; pr: number | null; path: string; after: AfterMergeRecord }[] {
   const out: ReturnType<typeof afterMergeRecords> = [];
   for (const x of l.merges ?? []) if (x.after_merge && afterMergeFound(x.after_merge)) out.push({ branch: x.branch, pr: x.pr, path: x.path, after: x.after_merge });
@@ -255,8 +255,8 @@ function latestPr(main: string, branch: string): { number: number; state: string
 }
 
 /**
- * Compare the ledger with GitHub, for branches the merge queue isn't handling: a running task whose PR was merged
- * outside the queue is done; one whose PR was closed is marked (pr_closed) for the person to decide; an open
+ * Compare the ledger with GitHub, for branches the merge line isn't handling: a running task whose PR was merged
+ * outside the line is done; one whose PR was closed is marked (pr_closed) for the person to decide; an open
  * worktree whose PR was merged is marked (pr_merged). It never removes a worktree or drops a task by itself.
  */
 export function syncGitHub(main: string, o: { force?: boolean; now?: number } = {}): SyncResult {
@@ -282,7 +282,7 @@ export function syncGitHub(main: string, o: { force?: boolean; now?: number } = 
       if (!pr) continue;
       if (pr.state === "MERGED") {
         Object.assign(t, { state: "done", closed: stamp() });
-        t.why ??= `PR #${pr.number} merged outside the queue (hwt sync)`;
+        t.why ??= `PR #${pr.number} merged outside the line (hwt sync)`;
         delete t.pr_closed;
         res.tasks_done.push({ id: t.id, branch: t.branch!, pr: pr.number });
       } else if (pr.state === "CLOSED") {

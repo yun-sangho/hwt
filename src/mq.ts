@@ -1,15 +1,15 @@
-// The merge queue: a queue in the ledger (ledger.merges, ledger.mq) and the runner that drains it.
+// The merge line: a queue in the ledger (ledger.merges, ledger.mq) and the runner that drains it.
 //
 //   order     priority (high first), then place in line (seq). A re-queued branch keeps its place.
 //   blocked   an item waits while a branch in its `after` hasn't merged.
 //   states    only the moves in MOVES are allowed; every move is kept in the item's history.
 //   plan      a pure function from an item and its checks to the next step (merge, update, wait, return, ask).
-//   runner    `hwt mq run`: one runner per repo at a time (a lease in the ledger).
-//   batch     mergeQueue.batch: merge every ready PR in a pass, then one deploy check for them all.
+//   runner    `hwt line run`: one runner per repo at a time (a lease in the ledger).
+//   batch     mergeLine.batch: merge every ready PR in a pass, then one deploy check for them all.
 //   checking  an item with verify (the main's criteria, hwt new --verify) or post_deploy (the working session's,
-//             mq add --post-deploy) waits after its deploy for the working session to check production and
-//             release it (hwt mq release) or report a problem (hwt mq problem). It holds only its worktree:
-//             the queue goes on. A commit that deployed nothing (every deploy run skipped) skips it.
+//             line add --post-deploy) waits after its deploy for the working session to check production and
+//             release it (hwt line release) or report a problem (hwt line problem). It holds only its worktree:
+//             the line goes on. A commit that deployed nothing (every deploy run skipped) skips it.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
@@ -127,7 +127,7 @@ export interface Checks {
   lines: number;
   approval: "auto" | "user";
   approval_why: string[];
-  /** approval_why by kind: what a delegation (hwt mq policy) may cover and what stays the person's. */
+  /** approval_why by kind: what a delegation (hwt line policy) may cover and what stays the person's. */
   approval_reasons: AskReason[];
   /** The change's patch id (base...head), when it needs the person's approval: what an approval is for. */
   patch: string | null;
@@ -161,7 +161,7 @@ export function prHeadBranch(main: string, pr: number): string | null {
   return has("gh") ? nonemptyString(readGhJson(main, ["pr", "view", String(pr), "--json", "headRefName"])?.headRefName) : null;
 }
 
-/** mergeQueue.ignoreChecks: "*" and "?" match any characters, "/" included (check names read "workflow / job"). */
+/** mergeLine.ignoreChecks: "*" and "?" match any characters, "/" included (check names read "workflow / job"). */
 export function checkNameMatcher(globs: string[]): (name: string) => boolean {
   const res = globs.map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`));
   return (name) => res.some((re) => re.test(name));
@@ -285,7 +285,7 @@ export const hasOrigin = (main: string) => !!gitOut(["remote", "get-url", "origi
 /** The branch PRs merge into: the PR's base, the config's, origin's HEAD, else the main checkout's branch. */
 export function baseBranch(main: string, prBase?: string | null): string {
   const head = gitOut(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], main)?.replace(/^origin\//, "");
-  return prBase || mainConfig(main).mergeQueue?.base || head || currentBranch(main);
+  return prBase || mainConfig(main).mergeLine?.base || head || currentBranch(main);
 }
 
 /** A branch as the remote has it when there is one (that is what the PR merges), else the local branch. */
@@ -380,14 +380,14 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
  * The next step for an item in line. Pure: the runner does what it says.
  *
  * A branch that is merely behind (no conflict) merges without an update, which would start its CI over; it is
- * updated only when GitHub requires it (mergeStateStatus BEHIND) or with updateBehind (mergeQueue.updateBehind).
+ * updated only when GitHub requires it (mergeStateStatus BEHIND) or with updateBehind (mergeLine.updateBehind).
  *
  * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is to be
  * updated updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
  * asked about as it is (CI passed, no conflict), behind or not: the approval holds for the change (patch id), so
  * an update afterwards doesn't undo it.
  *
- * settling: the worktree has been dirty (or has unpushed commits) for less than mergeQueue.dirtyGrace: it waits
+ * settling: the worktree has been dirty (or has unpushed commits) for less than mergeLine.dirtyGrace: it waits
  * instead of going back.
  */
 export function plan(
@@ -398,12 +398,12 @@ export function plan(
   },
 ): QueueStep {
   if (o.blockedBy.length) return { act: "blocked", why: `after ${o.blockedBy.join(", ")}` };
-  if (m.pr == null) return { act: "return", why: "no PR: open one, then hwt mq add --pr <n>" };
+  if (m.pr == null) return { act: "return", why: "no PR: open one, then hwt line add --pr <n>" };
   if (!c.pr) return { act: "wait", why: "can't read the PR (gh)" };
   if (c.pr.state === "MERGED") return { act: "merged_elsewhere" };
   if (c.pr.state === "CLOSED") return { act: "drop", why: "PR closed" };
   // Uncommitted or unpushed: the working session is most likely still at it. It waits (o.settling: within
-  // mergeQueue.dirtyGrace), then goes back. Never merged like this: a merge needs a clean, pushed worktree.
+  // mergeLine.dirtyGrace), then goes back. Never merged like this: a merge needs a clean, pushed worktree.
   if (c.dirty || c.unpushed > 0) {
     const what = c.dirty ? "uncommitted changes in the worktree" : `${c.unpushed} commit(s) not pushed`;
     if (o.settling) return { act: "wait", why: `${what}; waiting` };
@@ -416,7 +416,7 @@ export function plan(
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
   const ask = c.approval === "user" && !approvalHolds(m, c);
   // A PR that is only behind merges as it is (no update, so no new CI run), unless GitHub requires branches up to
-  // date (BEHIND) or mergeQueue.updateBehind asks for it (not when batching). The conflict check above runs
+  // date (BEHIND) or mergeLine.updateBehind asks for it (not when batching). The conflict check above runs
   // against the base as it is now, so a base that moved is checked again before the merge.
   if (!ask && (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !!o.updateBehind && !o.batch))) {
     if (o.turn === false) return { act: "wait", why: BEHIND_WAIT };
@@ -432,7 +432,7 @@ export function plan(
   if (c.pr.mergeable === "UNKNOWN") return { act: "wait", why: COMPUTING_WAIT, computing: true, ...holds };
   if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet", ...holds };
   // The person is asked only about a change that can merge as it is (no conflict, CI passed on its own head):
-  // an approval is never followed by a return for CI. Approved ahead (mq approve before the ask), it holds.
+  // an approval is never followed by a return for CI. Approved ahead (line approve before the ask), it holds.
   if (ask) {
     const changed = m.approved ? "changed since it was approved; " : "";
     return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch, reasons: c.approval_reasons };
@@ -477,7 +477,7 @@ export function acquireLease(main: string, holder: string): void {
   });
   if (held) {
     const h = held as MqLease;
-    die(`the merge queue runner is already running (${h.holder}, pid ${h.pid} on ${h.host}, since ${h.since})`);
+    die(`the merge line runner is already running (${h.holder}, pid ${h.pid} on ${h.host}, since ${h.since})`);
   }
 }
 
@@ -522,7 +522,7 @@ export interface RunReport {
   /** Items still in line, with what they wait for. */
   waiting: { id: string; branch: string; state: MergeState; step: Step }[];
   unblocked_tasks: { id: string; title: string; owner: string | null }[];
-  /** Post-deploy checks deferred at release (hwt mq release --defer) of items done this run: the main's tasks now. */
+  /** Post-deploy checks deferred at release (hwt line release --defer) of items done this run: the main's tasks now. */
   deferred_tasks?: { id: string; branch: string; check: string; owner: string | null }[];
   dry_run?: boolean;
 }
@@ -550,14 +550,14 @@ export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "meth
   cleanup: true,
   maxUpdates: 3,
   requireChecks: existsSync(join(main, ".github", "workflows")),
-  ...mainConfig(main).mergeQueue,
+  ...mainConfig(main).mergeLine,
 });
 
 /** Uncommitted changes or unpushed commits in the item's worktree. */
 const unsettled = (c: Checks) => c.dirty === true || c.unpushed > 0;
 
 /**
- * Whether an unsettled item is still within mergeQueue.dirtyGrace, counted from x.dirty_since (the runner's first
+ * Whether an unsettled item is still within mergeLine.dirtyGrace, counted from x.dirty_since (the runner's first
  * sight of it; a preview that hasn't recorded one counts from now).
  */
 export function settling(x: Pick<Merge, "dirty_since">, c: Checks, grace: number, now = Date.now()): boolean {
@@ -695,7 +695,7 @@ function tail(s: string, n = 20): string {
 }
 
 /**
- * mergeQueue.verify for these merges (oldest first). The script runs in a process group of its own (perl setpgrp,
+ * mergeLine.verify for these merges (oldest first). The script runs in a process group of its own (perl setpgrp,
  * where there is perl), so verifyTimeout ends what it started too (a node it ran), not only its shell.
  */
 export function verifyScript(main: string, script: string, xs: Merge[], timeoutS: number): { why: string; log: string } | null {
@@ -722,7 +722,7 @@ export function verifyScript(main: string, script: string, xs: Merge[], timeoutS
     } catch {}
   }
   const out = tail(`${r.stdout.toString()}\n${r.stderr.toString()}`);
-  if (timedOut) return { why: `deploy check didn't finish in ${timeoutS}s (mergeQueue.verifyTimeout)`, log: out };
+  if (timedOut) return { why: `deploy check didn't finish in ${timeoutS}s (mergeLine.verifyTimeout)`, log: out };
   return { why: `deploy check failed (exit ${r.exitCode})`, log: out };
 }
 
@@ -730,7 +730,7 @@ export function verifyScript(main: string, script: string, xs: Merge[], timeoutS
 const SETTLE_LOOKS = 12;
 const settleMs = () => Number(process.env.HWT_MQ_SETTLE_MS) || 5_000;
 
-/** Drain the queue: see the file comment. Returns what happened and what still waits. */
+/** Drain the line: see the file comment. Returns what happened and what still waits. */
 export function runQueue(main: string, o: RunOptions): RunReport {
   const cfg = queueConfig(main);
   const m = messages(langFor(main));
@@ -772,7 +772,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     if (hasOrigin(main)) run(["git", "fetch", "-q", "--prune", "origin"], { cwd: main });
   };
 
-  /** Mark the merges whose deploy check runs now (or none), so hwt mq daemon status can show it. */
+  /** Mark the merges whose deploy check runs now (or none), so hwt line daemon status can show it. */
   const markCheck = (xs: Merge[], kind: DeployCheckRun["kind"] | null) => {
     const ids = new Set(xs.map((y) => y.id));
     updateLedger(main, (l) => {
@@ -884,13 +884,13 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     else warn(text);
   };
 
-  /** Deployed with checks to make: the working session checks production; the queue goes on meanwhile. */
+  /** Deployed with checks to make: the working session checks production; the line goes on meanwhile. */
   const startCheck = (x: Merge) => {
     fastForward();
     moveItem(x.id, "checking", checkList(x), (y) => { y.checking_since = stamp(); });
     const text = `${m.tags.postDeploy} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.postDeployCheck(x.id, x.verify ?? [], x.post_deploy ?? [])}`;
     if (!giveBack(x, text)) {
-      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: deployed, but no live working session to check it (${checkList(x)}). Resume it (hwt new ${x.branch} --resume-from …) or check yourself, then hwt mq release ${x.id} --result "…"`);
+      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: deployed, but no live working session to check it (${checkList(x)}). Resume it (hwt new ${x.branch} --resume-from …) or check yourself, then hwt line release ${x.id} --result "…"`);
       updateLedger(main, (l) => {
         const y = (l.merges ?? []).find((z) => z.id === x.id);
         if (y) y.check_overdue = stamp();
@@ -910,7 +910,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         const y = (l.merges ?? []).find((z) => z.id === x.id);
         if (y) y.check_overdue = stamp();
       });
-      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: the post-deploy check isn't done after ${Math.round((cfg.checkTimeout ?? 7200) / 60)} min (${checkList(x)}); the worktree stays until hwt mq release ${x.id} or hwt mq problem ${x.id} "…"`);
+      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: the post-deploy check isn't done after ${Math.round((cfg.checkTimeout ?? 7200) / 60)} min (${checkList(x)}); the worktree stays until hwt line release ${x.id} or hwt line problem ${x.id} "…"`);
     }
     return false;
   };
@@ -1059,7 +1059,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       case "merged_elsewhere": {
         const status = mergeStatus(main, x.pr);
         if (status.kind !== "merged") return { kind: "serial", why: "can't confirm PR merge status (gh)" };
-        if (finish(x, status.sha, "merged outside the queue", status.head) === "deferred") {
+        if (finish(x, status.sha, "merged outside the line", status.head) === "deferred") {
           fetch();
           return "next";
         }
@@ -1069,7 +1069,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         const r = run(["gh", "pr", "update-branch", String(x.pr)], { cwd: main });
         if (!r.ok) {
           moveItem(x.id, "returned", `gh pr update-branch failed: ${tail(r.err || r.out, 3)}`);
-          giveBack(x, `${m.tags.rebaseRequest} ${x.id} ${x.branch}: ${s.why}; couldn't update it here, rebase and push, then hwt mq add again`);
+          giveBack(x, `${m.tags.rebaseRequest} ${x.id} ${x.branch}: ${s.why}; couldn't update it here, rebase and push, then hwt line add again`);
           return "next";
         }
         moveItem(x.id, "updating", s.why, (y) => {
@@ -1089,7 +1089,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         if (x.state !== "waiting_user") {
           const reasons = s.reasons ?? [];
           const owner0 = ownerOf(readLedger(main), x.branch);
-          // A delegation the person gave the main (hwt mq policy): the main may say yes itself, unless only the
+          // A delegation the person gave the main (hwt line policy): the main may say yes itself, unless only the
           // person (a --ask-merge note) or GitHub (branch protection) can.
           const v = verdict(reasons, delegationsFor(readLedger(main), x.branch, owner0 ?? null));
           moveItem(x.id, "waiting_user", s.why, (y) => {
@@ -1111,8 +1111,8 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           const related = relatedNotes(main, lNow, owner ?? "", about).slice(0, 5);
           // What its working session did outside the branch (production, consoles, secrets) or settled with the person.
           const facts = relatedFacts(main, lNow, about, 5);
-          const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt mq approve ${x.id}` +
-            (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt mq edit ${x.id} --verify … --post-deploy …)` : "") +
+          const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt line approve ${x.id}` +
+            (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
             (reasons.length ? `\n${m.approvalReasons(reasons)}` : "") +
             `\n${m.approvalVerdict(v, x.id)}` +
             (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
