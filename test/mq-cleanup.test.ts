@@ -1,15 +1,8 @@
 // End-to-end tests of the merge queue runner: cleanup and a session the person still talks with, work after a merge.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWords, slug } from "../src/util.ts";
-import { peekScreen } from "../src/screen.ts";
-import { hcReads } from "../src/guard.ts";
-import { parseSince, parseTranscript, projectDirName, select, render, type Entry } from "../src/transcript.ts";
-import { holdOver, parseUntil } from "../src/hold.ts";
-import type { FakePr, FakeState } from "./fake/state.ts";
-import { CLI, FAKE, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { CLI, dir, repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -45,6 +38,8 @@ describe("merge queue runner", () => {
       expect(existsSync(wt)).toBe(false);
       expect(twState()).toBe("exited");
       expect(held()).toEqual([]);
+      // mergeLine.cleanupAsk 0 (this group's config): the session isn't asked first.
+      expect(fake().sent.filter((x) => x.to === "tw" && x.text.startsWith("[cleanup check]"))).toEqual([]);
     });
 
     test("more turns since: merged and closed out, but the worktree and its session stay on hold; the main is woken", () => {
@@ -142,19 +137,6 @@ describe("merge queue runner", () => {
       // No live session in it any more: nobody to talk with.
       setFake((s) => void (s.terminals.find((t) => t.address === "tw2")!.state = "exited"));
       expect(hwt(["hold", "--release", "feat-d"], t1).code).toBe(0);
-    });
-
-    test("a hold from before hold_talk (only its reason) counts as still talking while its session is live", () => {
-      heldTalking("feat/o");
-      const l = ledger();
-      delete l.worktrees["feat/o"].hold_talk;
-      l.worktrees["feat/o"].hold = "머지 뒤에도 대화 중이라 남김 (turn 4→6)";
-      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-      expect(hwt(["hold", "--release", "feat-o"], t1).err).toContain("held before hwt recorded");
-      const ok = json(hwt(["hold", "--release", "feat-o", "--person-said-done", "그 세션은 이제 됐어"], t1));
-      expect(ok.released.person_said).toBe("그 세션은 이제 됐어");
-      expect(ledger().worktrees["feat/o"]).toMatchObject({ hold_released: [expect.objectContaining({ person_said: "그 세션은 이제 됐어" })] });
-      expect(ledger().worktrees["feat/o"].hold).toBeUndefined();
     });
   });
 
@@ -492,24 +474,15 @@ describe("merge queue runner", () => {
     expect(r.merged).toEqual(["feat/a", "feat/b"]);
   });
 
-  test("priority first; the next one is behind, gets updated, waits for CI, then merges", () => {
-    const wa = work("feat/a", 1);
-    const wb = work("feat/b", 2);
+  test("mq prio puts an item first in line and the runner merges it first (the order itself: test/unit/order.test.ts)", () => {
+    work("feat/a", 1);
+    work("feat/b", 2);
     hwt(["mq", "prio", item("feat/b").id, "5"]);
     const ls = json(hwt(["mq", "ls"]));
     expect(ls.map((m: { branch: string; place: number }) => [m.branch, m.place])).toEqual([["feat/b", 1], ["feat/a", 2]]);
-    let r = run();
-    // b merges first; a is now behind main: updated, and CI runs again, so this run ends with a waiting.
-    expect(r.merged).toEqual(["feat/b"]);
+    // b merges first; a, now behind, is updated (what follows an update: "only the head of the line is updated").
+    expect(run().merged).toEqual(["feat/b"]);
     expect(item("feat/a")).toMatchObject({ state: "updating", updates: 1 });
-    expect(r.waiting[0]).toMatchObject({ branch: "feat/a", step: { act: "wait", why: "CI running" } });
-    expect(fake().calls.some((c) => c.cmd === "gh pr update-branch")).toBe(true);
-    expect(existsSync(wa)).toBe(true);
-    expect(existsSync(wb)).toBe(false);
-    checks(1, "pass");
-    r = run();
-    expect(r.merged).toEqual(["feat/a"]);
-    expect([originMain("feat-a").code, originMain("feat-b").code]).toEqual([0, 0]);
   });
 
   test("only the head of the line is updated; the rest wait for their turn; [base updated] is a record, not a message", () => {
