@@ -33,7 +33,8 @@ export function run(cmd: string[], opts: RunOptions = {}): RunResult {
     const p = Bun.spawnSync({
       cmd,
       cwd: opts.cwd,
-      env: opts.env ? { ...process.env, ...opts.env } : undefined,
+      // The environment as it is now (Bun would use the one it started with): a test's PATH holds for the programs.
+      env: { ...process.env, ...opts.env },
       stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
       stdout: opts.passthrough ? 2 : "pipe",
       stderr: opts.passthrough ? 2 : "pipe",
@@ -56,7 +57,7 @@ export function runOut(cmd: string[], opts: RunOptions = {}): string | null {
 }
 
 export function has(program: string): boolean {
-  return Bun.which(program) !== null;
+  return Bun.which(program, { PATH: process.env.PATH ?? "" }) !== null;
 }
 
 /** 2026-11-22T22:39:22+0900: local time with its offset, as the ledger has always stored it. */
