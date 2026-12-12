@@ -927,6 +927,25 @@ export function runQueue(main: string, o: RunOptions): RunReport {
 
   const stillTalking = (x: Merge): string | null => (x.talk ? talkSinceQueued(x.talk, herdr.agentIn(x.path)) : null);
 
+  /**
+   * A worktree cleanup kept (on hold, still talking): its live working session hears that its PR merged, and how to
+   * go on, also in its own log (hwt inbox --log there). That turn isn't the person's: the hold's talk mark counts it
+   * as a notice (hwt status leaves it out of talk_since_hold). No live session: nothing sent.
+   */
+  const tellKept = (x: Merge, why: string) => {
+    const t = herdr.agentIn(x.path);
+    if (!t) return;
+    const sha = readLedger(main).merges?.find((y) => y.id === x.id)?.sha ?? x.sha ?? null;
+    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, baseBranch(main))}`;
+    if (!herdr.send(t.address, text)) return;
+    appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true, text });
+    updateLedger(main, (l) => {
+      const w = l.worktrees[x.branch];
+      if (w?.state !== "active") return;
+      for (const h of [w.hold_talk, w.hold_mark]) if (h?.terminal === t.address) h.notified = (h.notified ?? 0) + 1;
+    });
+  };
+
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
@@ -959,7 +978,10 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       });
     }
     if (ownMain) notes.push("worktree kept: its session is a main of its own");
-    else if (w?.state === "active" && w.hold) notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
+    else if (w?.state === "active" && w.hold) {
+      notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
+      tellKept(x, `on hold: ${w.hold}`);
+    }
     else if (w?.state === "active" && (talking = stillTalking(x))) {
       // The person is still talking with its session: the merge is done, the talk isn't. Kept on hold until
       // they say it is over (the owning main asks them).
@@ -976,6 +998,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       });
       notes.push(`worktree kept: ${why}`);
       tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(wt, why)}`);
+      tellKept(x, why);
     } else if (w?.state === "active" && unmerged) {
       notes.push("worktree kept: work after the merge");
     } else if (w?.state === "active") {

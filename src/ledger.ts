@@ -91,7 +91,12 @@ export interface WorktreeRecord {
    * rm --release-hold read the terminal again and refuse if the person may still be talking, unless
    * --person-said-done carries what the person said.
    */
-  hold_talk?: { terminal: string; turn: number; working: boolean; at: string; sent?: number };
+  hold_talk?: HoldTalk;
+  /**
+   * Where the talk with its session stood when hwt hold set the hold (same shape as hold_talk): hwt status shows
+   * the turns the person had with it since (talk_since_hold). Information only: it holds nothing back.
+   */
+  hold_mark?: HoldTalk;
   /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
   hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
   /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
@@ -127,6 +132,21 @@ export interface Task {
   closed?: string;
   /** hwt sync found its branch's PR closed without a merge: the person decides (task drop, or reopen). */
   pr_closed?: number;
+}
+
+/** A held session's agent terminal, its finished hc turn, whether it was working, the main's hwt sends since. */
+export interface HoldTalk {
+  terminal: string;
+  turn: number;
+  working: boolean;
+  at: string;
+  sent?: number;
+  /**
+   * hwt's own notices put into the session since (the [merged] cleanup sends a kept session): not the person's
+   * turns. hwt status leaves them out of talk_since_hold; the release guard still counts them, so a release
+   * there keeps asking for the person's words.
+   */
+  notified?: number;
 }
 
 /** Merge request states. The allowed moves between them are in mq.ts (MOVES). */

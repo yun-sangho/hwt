@@ -8,7 +8,9 @@ import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds,
 import {
   actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId, similarNotes, KEEP_BUDGET,
 } from "../session.ts";
-import type { InboxMessage, Ledger, Note } from "../ledger.ts";
+import type { InboxMessage, Ledger, Note, WorktreeRecord } from "../ledger.ts";
+import type { Terminal } from "../herdr.ts";
+import { turnsSinceHeld } from "../talk.ts";
 import type { PrStates } from "../session.ts";
 import { parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
@@ -393,7 +395,7 @@ export function cmdStatus(args: string[]): void {
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r) } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r), ...talkSinceHoldField(r, live) } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
               : null,
             // A folder child shares its folder: only its own terminal is its.
             terminals: live
@@ -516,4 +518,16 @@ export function cmdSync(args: string[]): void {
   const r = syncGitHub(main, { force: true });
   const l = readLedger(main);
   printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { git: true, main }) }, true);
+}
+
+/**
+ * A held worktree: the turns the person had with its session since the hold (the latest hwt hold's mark, else
+ * cleanup's "still talking" one), and whether it works now. The hold's reason was written when it was set; this says
+ * whether there was talk since. Left out when it can't be told (no mark, no live agent, a restarted session).
+ */
+function talkSinceHoldField(r: WorktreeRecord, live: Terminal[]): { talk_since_hold?: { turns: number; working?: true } } {
+  const t = live.find((x) => herdr.isLive(x) && herdr.isAgent(x) && herdr.inDir(x, r.path)) ?? null;
+  const n = turnsSinceHeld(r.hold_mark ?? r.hold_talk, t);
+  if (n === null) return {};
+  return { talk_since_hold: { turns: n, ...(herdr.statusWord(t!) === "working" ? { working: true as const } : {}) } };
 }
