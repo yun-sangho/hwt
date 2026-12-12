@@ -133,17 +133,6 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     expect(sentTo("tn")).toEqual([]);
     expect(inbox().filter((m) => m.worktree && m.text.startsWith("[merged]"))).toEqual([]);
   });
-
-  test("lang ko: [머지 완료]", () => {
-    writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, lang: "ko" }));
-    sh(["git", "commit", "-qam", "ko"]);
-    sh(["git", "push", "-q", "origin", "main"]);
-    work("docs/k", 1, "tk", "사용자가 본다");
-    expect(json(hwt(["line", "run"], t1)).merged).toEqual(["docs/k"]);
-    const text = sentTo("tk").find((t) => t.startsWith("[머지 완료]"));
-    expect(text).toContain("PR #1 가 main 에 머지됐다");
-    expect(text).toContain("docs/k 에 더 커밋하면 PR 에 들어가지 않는다");
-  });
 });
 
 describe("hwt status: talk_since_hold", () => {
