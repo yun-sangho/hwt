@@ -1,0 +1,118 @@
+// Shared by the end-to-end tests: a throwaway git repo per test, the real CLI, and fake herdr-app/hc/gh on PATH
+// (test/fake). Each test file calls sandbox() once at its top; dir, repo and env are reset before each test.
+import { afterEach, beforeEach, expect, setDefaultTimeout } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FakePr, FakeState } from "./fake/state.ts";
+
+
+export const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+export const FAKE = join(import.meta.dir, "fake");
+chmodSync(join(FAKE, "herdr-app"), 0o755);
+chmodSync(join(FAKE, "hc"), 0o755);
+chmodSync(join(FAKE, "gh"), 0o755);
+
+export let dir: string;
+export let repo: string;
+export let env: Record<string, string>;
+
+export function sh(cmd: string[], cwd = repo) {
+  const p = Bun.spawnSync({ cmd, cwd, env, stdout: "pipe", stderr: "pipe" });
+  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+}
+export function hwt(args: string[], opts: { cwd?: string; env?: Record<string, string>; stdin?: string } = {}) {
+  const p = Bun.spawnSync({
+    cmd: [process.execPath, CLI, ...args],
+    cwd: opts.cwd ?? repo,
+    env: { ...env, ...opts.env },
+    stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+}
+export const json = (r: { out: string }) => JSON.parse(r.out);
+export const fake = (): FakeState => JSON.parse(readFileSync(env.HWT_FAKE_STATE!, "utf8"));
+export const ledger = () => JSON.parse(readFileSync(join(repo, ".git", "hwt", "ledger.json"), "utf8"));
+export const config = (c: object) => {
+  writeFileSync(join(repo, ".hwt.json"), JSON.stringify(c));
+  sh(["git", "add", "-A"]);
+  sh(["git", "commit", "-qm", "config"]);
+};
+
+/** A fresh repo (and HOME, fake state) for every test in the calling file. */
+export function sandbox(): void {
+  setDefaultTimeout(30_000);
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "hwt-test-")));
+    repo = join(dir, "repo");
+    env = {
+      PATH: `${FAKE}:${process.env.PATH}`,
+      HOME: dir,
+      HWT_ROOT: join(dir, "wts"),
+      HWT_FAKE_STATE: join(dir, "fake.json"),
+      XDG_CONFIG_HOME: join(dir, "cfg"),
+      HERDR_APP_HOME: join(dir, "herdr"),
+      HWT_SELF: "hwt",
+      GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+    };
+    writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify({ seq: 100, spaces: [], terminals: [], sent: [], calls: [] }));
+    sh(["git", "init", "-q", "-b", "main", repo], dir);
+    sh(["git", "commit", "-q", "--allow-empty", "-m", "init"]);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+// ---- merge queue runner: a bare origin, a main session (t1) that claimed the repo, fake PRs ----------------
+
+export let origin: string;
+export const t1 = { env: { HC_TERMINAL_ID: "t1" } };
+export const setFake = (f: (s: FakeState) => void) => {
+  const s = fake();
+  f(s);
+  writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify(s));
+};
+export const pr = (n: number, head: string, checks: FakePr["checks"] = "pass") =>
+  setFake((s) => {
+    s.prs = { ...s.prs, [n]: { head, base: "main", state: "OPEN", checks } };
+  });
+export const checks = (n: number, c: FakePr["checks"]) => setFake((s) => void (s.prs![n]!.checks = c));
+/** A worktree owned by t1 with one pushed commit and a PR. */
+export const work = (branch: string, n: number, file = branch.replace("/", "-"), body = "x\n") => {
+  const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
+  writeFileSync(join(wt, file), body);
+  sh(["git", "add", "."], wt);
+  sh(["git", "commit", "-qm", branch], wt);
+  sh(["git", "push", "-q", "-u", "origin", branch], wt);
+  pr(n, branch);
+  expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt }).code).toBe(0);
+  return wt;
+};
+export const originMain = (f: string) => sh(["git", "-C", origin, "show", `main:${f}`]);
+export const originBranch = (branch: string) => sh(["git", "-C", origin, "rev-parse", "--verify", "-q", branch]);
+export const run = (...a: string[]) => json(hwt(["mq", "run", ...a], t1));
+export const item = (branch: string) => ledger().merges.filter((m: { branch: string; state: string }) => m.branch === branch && m.state !== "dropped").at(-1);
+export const completeNativeMerge = (n: number, branch: string) => {
+  const sha = originBranch(branch).out.trim();
+  const base = fake().prs![n]!.base;
+  expect(sh(["git", "-C", origin, "update-ref", `refs/heads/${base}`, sha]).code).toBe(0);
+  setFake((s) => Object.assign(s.prs![n]!, { state: "MERGED", sha }));
+  return sha;
+};
+
+/** The merge queue runner's repo: origin, a config that asks the person about db/**, and t1 as its main. */
+export function queueRepo(): void {
+  beforeEach(() => {
+    origin = join(dir, "origin.git");
+    sh(["git", "init", "-q", "--bare", "-b", "main", origin], dir);
+    sh(["git", "remote", "add", "origin", origin]);
+    sh(["git", "push", "-q", "-u", "origin", "main"]);
+    sh(["git", "remote", "set-head", "origin", "main"]);
+    env.HWT_FAKE_ORIGIN = origin;
+    config({ mainSession: true, mergeApproval: { paths: ["db/**"] } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    setFake((s) => s.terminals.push({ address: "t1", name: null, agent: "claude-code", status: "done", state: "live", cwd: repo, labels: {}, parent: null, created_ms: 1 }));
+    hwt(["claim"], t1);
+  });
+}

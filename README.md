@@ -364,7 +364,7 @@ hwt uninstall claude
 ## Development
 
 ```sh
-bun test           # end-to-end tests with fake herdr-app / hc on PATH
+bun run test       # every test file in its own bun test, HWT_TEST_JOBS at a time (bun test: one process)
 bun run typecheck
 bun run build      # or: bun scripts/build.ts --all
 ```
