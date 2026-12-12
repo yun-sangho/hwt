@@ -43,3 +43,14 @@ export function talkSinceHeld(h: WorktreeRecord["hold_talk"], t: Terminal | null
   if (working && theirs >= 0) return `working now (${how})`;
   return null;
 }
+
+/**
+ * Turns the person had with a held session since the hold (h: hold_talk, or hold_mark for a hold set with hwt hold),
+ * t being the live agent terminal in its worktree, for hwt status: the turns past the hold that aren't the main's
+ * hwt sends nor hwt's own notices, a turn running when it was held counted as theirs. Never below 0 (a send's turn
+ * still running). Null when it can't be told: no mark, no live agent, another terminal (a restarted session), no turn.
+ */
+export function turnsSinceHeld(h: WorktreeRecord["hold_talk"], t: Terminal | null): number | null {
+  if (!h || !t || t.address !== h.terminal || typeof t.turn !== "number" || h.turn < 0) return null;
+  return Math.max(0, t.turn - h.turn + (h.working ? 1 : 0) - (h.sent ?? 0) - (h.notified ?? 0));
+}

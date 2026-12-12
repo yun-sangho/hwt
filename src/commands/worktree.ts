@@ -296,6 +296,7 @@ function recordRelease(w: WorktreeRecord, r: HoldRelease): void {
   (w.hold_released ??= []).push(r);
   delete w.hold;
   delete w.hold_talk;
+  delete w.hold_mark;
   delete w.hold_until;
   delete w.hold_at;
 }
@@ -589,12 +590,17 @@ export function cmdHold(args: string[]): void {
   if ((until === "merged" || until === "reviewed") && isTalkHold(rec)) {
     die(`${key} is held because the person was talking with its session after the merge: that ends when they say so, not when it is ${until}. Give a date (--until YYYY-MM-DD or <n>d), or none`);
   }
+  const t = a.flag.release ? null : herdr.agentIn(rec.path);
+  const mark = t ? { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: herdr.statusWord(t) === "working", at: stamp() } : null;
   const release = a.flag.release ? refuseHeld(key, rec, { releaseHold: true, personSaid: a.opt["person-said-done"] }, "hold --release") : null;
   updateLedger(main, (x) => {
     const w = x.worktrees[key]!;
     if (!a.flag.release) {
       delete w.hold_until;
+      delete w.hold_mark;
       Object.assign(w, newHold(reason.join(" "), until));
+      // Where the talk with its session stands now: hwt status shows the turns the person had with it since.
+      if (mark) w.hold_mark = mark;
     } else if (release) recordRelease(w, release);
   });
   const days = holdAskDays(main);
@@ -627,7 +633,8 @@ export function cmdLs(): void {
 function countSend(main: string, dir: string, to: string): void {
   updateLedger(main, (l) => {
     for (const w of Object.values(l.worktrees)) {
-      if (w.state === "active" && w.hold && w.hold_talk?.terminal === to && samePath(w.path, dir)) w.hold_talk.sent = (w.hold_talk.sent ?? 0) + 1;
+      if (w.state !== "active" || !w.hold || !samePath(w.path, dir)) continue;
+      for (const h of [w.hold_talk, w.hold_mark]) if (h?.terminal === to) h.sent = (h.sent ?? 0) + 1;
     }
     for (const x of l.merges ?? []) {
       if (x.talk?.terminal === to && x.state !== "done" && x.state !== "dropped" && samePath(x.path, dir)) x.talk.sent = (x.talk.sent ?? 0) + 1;

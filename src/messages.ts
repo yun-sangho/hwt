@@ -75,6 +75,8 @@ export interface Messages {
   stillTalking(how: string): string;
   /** To the owning main: the worktree stayed for that talk; ask the person, then remove it. */
   cleanupHeld(wt: string, why: string): string;
+  /** To the working session of a worktree cleanup kept (on hold, still talking): its PR merged; how to go on. */
+  mergedKept(pr: number | null, sha: string | null, branch: string, base: string): string;
   /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
   afterMergeWorker(pr: number | null, branch: string, a: AfterMerge, base: string): string;
   /** [merge approval]: why the line asks, by kind. */
@@ -201,6 +203,10 @@ const en: Messages = {
     `(don't guess from its screen or its turns: a turn that isn't from your own hwt send is theirs). Only once they say so, pass their words: ` +
     `hwt hold --release ${wt} --person-said-done "<what they said>", then hwt rm -D --kill-agents ${wt} ` +
     `(or hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). Without their words hwt refuses while the session has talked since`,
+  mergedKept: (pr, sha, branch, base) =>
+    `${pr ? `PR #${pr}` : branch} is merged into ${base}${sha ? ` as ${sha.slice(0, 12)}` : ""}; this worktree and session stay. ` +
+    `You may go on: get the new ${base} (git fetch origin, then git switch -c <new branch> origin/${base}, or git pull on ${base}) and work in a new branch. ` +
+    `More commits on ${branch} don't go into the PR`,
   promoted: (wt, branch) =>
     `[now a main] ${wt} (${branch}) is a main session of its own now: it owns this worktree and its PR, and no longer reports to you`,
   mainOnly: (main, cmd, now) =>
@@ -323,6 +329,10 @@ const ko: Messages = {
     `(화면이나 턴으로 짐작하지 않는다: 내 hwt send 가 아닌 턴은 사용자의 대화다). 사용자가 끝났다고 했을 때만 그 말을 넘긴다: ` +
     `hwt hold --release ${wt} --person-said-done "<사용자의 말>" 후 hwt rm -D --kill-agents ${wt} ` +
     `(또는 hwt rm --release-hold --person-said-done "…" -D --kill-agents ${wt}). 그 말 없이는 그 뒤로 대화가 있었으면 hwt 가 거부한다`,
+  mergedKept: (pr, sha, branch, base) =>
+    `${pr ? `PR #${pr}` : branch} 가 ${base} 에 머지됐다${sha ? `(${sha.slice(0, 12)})` : ""}. 이 워크트리와 세션은 남는다. ` +
+    `이어서 해도 된다: 새 ${base} 를 받아(git fetch origin 후 git switch -c <새 브랜치> origin/${base}, 또는 ${base} 에서 git pull) 새 브랜치에서 한다. ` +
+    `${branch} 에 더 커밋하면 PR 에 들어가지 않는다`,
   promoted: (wt, branch) =>
     `[메인 독립] ${wt} (${branch}) 는 이제 독립된 메인 세션이다: 이 워크트리와 PR 을 스스로 맡고, 더는 이쪽에 보고하지 않는다`,
   mainOnly: (main, cmd, now) =>
