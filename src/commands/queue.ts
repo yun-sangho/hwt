@@ -8,12 +8,12 @@ import { childKey, isGit, projectRoot, requireGit } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { readLedger, updateLedger, type Ledger, type MergeState } from "../ledger.ts";
 import { messages } from "../messages.ts";
-import { basename, die, printJson, shortId, stamp } from "../util.ts";
+import { basename, die, freshId, lines, pidAlive, printJson, shortId, stamp } from "../util.ts";
 import { tell } from "./session.ts";
 import { followBranch } from "../session.ts";
 import { removeWorktree } from "./worktree.ts";
 import {
-  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, pidAlive, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
+  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, mainOnly, noteAsksMerge, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
@@ -43,12 +43,11 @@ export function cmdTask(args: string[]): void {
       const title = a.pos.join(" ");
       if (!title) die("usage: hwt task add <title> [--touches p1,p2] [--detail TEXT]");
       const touches = a.opt.touches ?? "";
-      let id = shortId("T");
+      let id = "";
       const asMain = actsAsMain(main);
       const from = asMain ? "user" : childKey(main, readLedger(main)) || currentBranch();
       updateLedger(main, (l) => {
-        // Ids are the second and a number under 100: tasks added in the same second can draw the same one.
-        for (let i = 0; i < 200 && (l.tasks ?? []).some((t) => t.id === id); i++) id = shortId("T");
+        id = freshId("T", l.tasks ?? []);
         const owner = (asMain ? selfId(l) : ownerOf(l, from)) || null;
         l.tasks = [
           ...(l.tasks ?? []),
@@ -139,11 +138,9 @@ const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        line policy add --branch B | --pr N | --all [--until DATE|3d] "the person's words" | policy ls [--all] | policy drop <id> [--why T]
        (hwt mq ... is the old name, an alias)`;
 
-/** Find item <id>, change it under the ledger lock, or die when there is none. */
 /** A post-deploy check deferred at release: a task of the item's owning main, so it outlives the worktree. */
 function deferTask(l: Ledger, m: Merge, check: string): string {
-  let id = shortId("T");
-  for (let i = 0; i < 200 && (l.tasks ?? []).some((t) => t.id === id); i++) id = shortId("T");
+  const id = freshId("T", l.tasks ?? []);
   const pr = m.pr ? ` PR #${m.pr}` : "";
   (l.tasks ??= []).push({
     id, title: `post-deploy check (${m.branch}${pr}): ${check}`,
@@ -156,6 +153,7 @@ function deferTask(l: Ledger, m: Merge, check: string): string {
   return id;
 }
 
+/** Find item <id>, change it under the ledger lock, or die when there is none. */
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
   let found: Merge | undefined;
   updateLedger(main, (l) => {
@@ -214,7 +212,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
           if (pr !== null && inLine.pr !== pr) inLine.pr = pr;
           if (priority !== undefined) inLine.priority = priority;
           if (a.opt.after) inLine.after = a.opt.after.split(",").filter(Boolean);
-          const post = a.opt["post-deploy"]?.split("\n").map((s) => s.trim()).filter(Boolean);
+          const post = lines(a.opt["post-deploy"]);
           if (post) {
             if (post.length) inLine.post_deploy = post;
             else delete inLine.post_deploy;
@@ -232,7 +230,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         // The main's criteria come from the worktree (hwt new --verify) or its task; the working session only adds.
         const w = l.worktrees[b];
         const verify = w?.verify ?? (l.tasks ?? []).find((t) => t.branch === b && t.verify?.length)?.verify ?? prev?.verify;
-        const post = a.opt["post-deploy"]?.split("\n").map((s) => s.trim()).filter(Boolean) ?? prev?.post_deploy;
+        const post = lines(a.opt["post-deploy"]) ?? prev?.post_deploy;
         const item: Merge = {
           id, branch: b, pr, path: here, from: herdr.myTerminal(), note: text, requested: stamp(), state: "queued", why: null,
           seq: kept ?? nextSeq(l),
@@ -430,7 +428,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
       const talk = sub === "release" ? herdr.talkMark(l.merges?.find((m) => m.id === id)?.path ?? toplevel() ?? "") : null;
       // Checks that can't be seen now (a nightly job, the next app store release): they go to the owning main as
       // tasks, and the worktree is cleaned up instead of waiting for them.
-      const defer = (a.opt.defer ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+      const defer = lines(a.opt.defer) ?? [];
       let deferred: { check: string; task: string }[] = [];
       updateLedger(main, (l2) => {
         const m = (l2.merges ?? []).find((y) => y.id === id) ?? die(`no merge request ${id}`);
@@ -462,10 +460,9 @@ export function cmdMq(args: string[]): void | Promise<void> {
       const main = projectRoot();
       if (!actsAsMain(main)) die("line edit is a main session's (a working session adds checks with line add --post-deploy)");
       const id = a.pos[0] ?? die("usage: hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...");
-      const list = (v: string | undefined) => v?.split("\n").map((s) => s.trim()).filter(Boolean);
       const item = withItem(main, id, (m) => {
-        if (a.opt.verify !== undefined) m.verify = list(a.opt.verify);
-        if (a.opt["post-deploy"] !== undefined) m.post_deploy = list(a.opt["post-deploy"]);
+        if (a.opt.verify !== undefined) m.verify = lines(a.opt.verify)!;
+        if (a.opt["post-deploy"] !== undefined) m.post_deploy = lines(a.opt["post-deploy"])!;
       });
       return printJson({ id, branch: item.branch, verify: item.verify ?? [], post_deploy: item.post_deploy ?? [] });
     }
@@ -612,8 +609,7 @@ function cmdPolicy(args: string[]): void {
       if (a.opt.until !== undefined) until = untilFrom(a.opt.until) ?? die(`--until takes a date (2026-12-31), a time, or a span (12h, 3d, 2w): ${a.opt.until}`);
       let d!: Delegation;
       const l = updateLedger(main, (l) => {
-        let id = shortId("D");
-        for (let i = 0; i < 200 && (l.delegations ?? []).some((x) => x.id === id); i++) id = shortId("D");
+        const id = freshId("D", l.delegations ?? []);
         d = { id, at: stamp(), owner: selfId(l) || null, branch, ...(pr !== undefined ? { pr } : {}), words, ...(until ? { until } : {}) };
         l.delegations = [...(l.delegations ?? []), d];
       });

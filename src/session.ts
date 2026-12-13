@@ -44,7 +44,6 @@ export function owns(me: string, owner: string | null | undefined): boolean {
   return !me || !owner || owner === me;
 }
 
-/** The main that owns the worktree on <branch>, if any. */
 /**
  * A working session that switched its worktree to another branch (git switch -c …-2): its record is still under
  * the old branch, so its owner, task and criteria aren't found and its messages go to every main. Move the record
@@ -68,6 +67,7 @@ export function followBranch(main: string): string {
   return b;
 }
 
+/** The main that owns the worktree on <branch>, if any. */
 export function ownerOf(l: Ledger, branch: string): string | null {
   return l.worktrees[branch]?.owner ?? null;
 }

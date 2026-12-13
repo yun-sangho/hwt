@@ -21,7 +21,7 @@ import { isGit } from "./project.ts";
 import { readLedger, stateDir, type Ledger } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
 import { IN_FLIGHT, leaseLive, runQueue, type RunReport } from "./mq.ts";
-import { die, run, shellWords, stamp } from "./util.ts";
+import { die, pidAlive, run, shellWords, stamp } from "./util.ts";
 import { selfCommand } from "./messages.ts";
 import { forgetRepos, knownRepos, readJson, rememberRepo, stateHome, writeJson } from "./repos.ts";
 
@@ -39,15 +39,6 @@ export interface DaemonInfo {
   interval: number;
   /** Repo → its worker running now. */
   workers?: Record<string, { pid: number; since: string }>;
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** The running daemon, or null. One on another host (a shared home) counts while it beats. */
@@ -107,7 +98,7 @@ const log = (line: string) => process.stderr.write(`${stamp()} ${line}\n`);
 /** This hwt, to start a worker with: the same binary (or bun and the same script) as the daemon. */
 function workerArgv(main: string): string[] {
   const self = /\/bun(-\w+)?$/.test(process.execPath) ? [process.execPath, process.argv[1]!] : [process.execPath];
-  return [...self, "mq", "daemon", "worker", main];
+  return [...self, "line", "daemon", "worker", main];
 }
 
 interface Worker {
@@ -278,7 +269,7 @@ function selfArgv(): string[] {
 }
 
 export function plist(interval: number): string {
-  const args = [...selfArgv(), "mq", "daemon", "--interval", String(interval)];
+  const args = [...selfArgv(), "line", "daemon", "--interval", String(interval)];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
