@@ -153,24 +153,20 @@ describe("new / rm", () => {
     expect(hwt(["new", "feat/m4", "--no-space"]).code).toBe(0);
   });
 
-  test("maxActive { code, light }: --light counts apart; hwt light changes kind, held to the limit (the counting: test/unit/limits.test.ts)", () => {
+  test("an old maxActive { code, light } counts every worktree against code, with a warning; --light is ignored", () => {
     config({ maxActive: { code: 1, light: 2 } });
-    expect(hwt(["new", "feat/c1", "--no-space"]).code).toBe(0);
-    const r = hwt(["new", "feat/c2", "--no-space"]);
+    const c1 = hwt(["new", "feat/c1", "--no-space"]);
+    expect(c1.code).toBe(0);
+    expect(c1.err).toContain("light worktrees are no longer counted apart; using code (1)");
+    const r = hwt(["new", "docs/r1", "--no-space", "--light"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("maxActive.code");
-    const o = json(hwt(["new", "docs/r1", "--no-space", "--light"]));
-    expect(o.light).toBe(true);
-    expect(ledger().worktrees["docs/r1"].light).toBe(true);
-    // Back to code is held to maxActive.code, unless --over-limit.
-    const off = hwt(["light", "docs/r1", "--off"]);
-    expect(off.code).toBe(1);
-    expect(off.err).toContain("maxActive.code");
-    expect(json(hwt(["light", "docs/r1", "--off", "--over-limit"])).light).toBe(false);
+    expect(r.err).toContain("--light no longer does anything; it will be removed");
+    expect(r.err).toContain("(.hwt.json maxActive): feat/c1");
+    const o = hwt(["new", "docs/r1", "--no-space", "--light", "--over-limit"]);
+    expect(o.code).toBe(0);
+    expect(json(o).light).toBeUndefined();
     expect(ledger().worktrees["docs/r1"].light).toBeUndefined();
-    // To light frees a code place.
-    expect(json(hwt(["light", "feat/c1"]))).toMatchObject({ branch: "feat/c1", light: true });
-    expect(ledger().worktrees["feat/c1"].light).toBe(true);
+    expect(hwt(["light", "docs/r1"]).code).not.toBe(0);
   });
 
   test("hold: rm refuses a held worktree until it is released", () => {

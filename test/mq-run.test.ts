@@ -1,4 +1,4 @@
-// End-to-end tests of the merge queue runner: approvals, delegation, deploy checks, mq show, post-deploy checks.
+// End-to-end tests of the merge queue runner: approvals, deploy checks, mq show, post-deploy checks.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,64 +29,18 @@ describe("merge queue runner", () => {
     expect(r.results[0].related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2, 3]);
   });
 
-  describe("delegated approvals (hwt mq policy)", () => {
-    const lines = () => {
-      config({ mainSession: true, mergeApproval: { paths: ["db/**"], maxLines: 2 } });
-      sh(["git", "push", "-q", "origin", "main"]);
-    };
-    /** The [merge approval] texts in t1's inbox, newest last. */
-    const asks = () => hwt(["inbox"], t1).out.trim().split("\n").filter(Boolean).map((x) => JSON.parse(x).text as string);
-
-    test("a delegation for one branch lets the main say yes past mergeApproval; it is spent once that branch merges", () => {
-      lines();
-      // No scope given: refused, "merge it when the request comes" is mostly about one PR.
-      expect(hwt(["mq", "policy", "add", "merge it when it comes"], t1).code).toBe(1);
-      work("feat/big", 2, "big", "a\nb\nc\n");
-      const p = json(hwt(["mq", "policy", "add", "--pr", "2", "승인 요청 오면 바로 머지해"], t1));
-      expect(p).toMatchObject({ branch: "feat/big", pr: 2 });
-      work("feat/other", 3, "other", "a\nb\nc\n");
-      run();
-      const ask = asks();
-      const big = ask.find((x) => x.includes("feat/big"))!;
-      expect(big).toContain("why it asks: mergeApproval.maxLines (3 lines > 2)");
-      expect(big).toContain(`delegated: delegation ${p.delegation} (for feat/big: "승인 요청 오면 바로 머지해")`);
-      expect(big).toContain(`hwt line approve ${item("feat/big").id} now`);
-      // The other branch isn't covered: the delegation was for PR #2.
-      expect(ask.find((x) => x.includes("feat/other"))).toContain("no delegation: ask the person");
-      expect(item("feat/big")).toMatchObject({ state: "waiting_user", delegated: p.delegation, ask_reasons: [{ kind: "lines" }] });
-      expect(json(hwt(["status"], t1)).delegations).toEqual([`${p.delegation} feat/big (PR #2): "승인 요청 오면 바로 머지해"`]);
-      hwt(["mq", "approve", item("feat/big").id], t1);
-      expect(item("feat/big").approved_why).toBe(`delegated ${p.delegation}: "승인 요청 오면 바로 머지해"`);
-      expect(run().merged).toEqual(["feat/big"]);
-      expect(json(hwt(["mq", "policy", "ls"], t1))).toEqual([]);
-      expect(json(hwt(["mq", "policy", "ls", "--all"], t1))[0].over).toContain("feat/big merged");
-      expect(json(hwt(["status"], t1)).delegations).toBeUndefined();
-    });
-
-    test("a --ask-merge note and branch protection stay the person's; a delegation given after the ask covers what waits", () => {
-      lines();
-      work("feat/look", 2, "look");
-      hwt(["note", "--branch", "feat/look", "--ask-merge", "내가 볼게"], t1);
-      work("feat/wait", 3, "wait", "a\nb\nc\n");
-      run();
-      expect(asks().join("\n")).toContain("no delegation: ask the person");
-      const p = json(hwt(["mq", "policy", "add", "--all", "--until", "3d", "앞으로 승인 요청은 바로 머지해"], t1));
-      // What already waits and is now covered: approve it now. The note's branch is not.
-      expect(p.now_covered.map((x: { branch: string }) => x.branch)).toEqual(["feat/wait"]);
-      expect(p.ask_merge_notes).toEqual([{ branch: "feat/look", text: "내가 볼게" }]);
-      const l = ledger();
-      for (const x of l.merges) if (x.state === "waiting_user") x.state = "queued";
-      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-      run();
-      const ask = asks().join("\n");
-      expect(ask).toContain("why it asks: --ask-merge note (내가 볼게)");
-      expect(ask).toContain(`delegation ${p.delegation} (every PR: "앞으로 승인 요청은 바로 머지해") doesn't cover it: a --ask-merge note`);
-      expect(item("feat/wait").delegated).toBe(p.delegation);
-      expect(item("feat/look").delegated).toBeUndefined();
-      // Dropped: no longer in force.
-      hwt(["mq", "policy", "drop", p.delegation, "--why", "the person took it back"], t1);
-      expect(json(hwt(["mq", "policy", "ls"], t1))).toEqual([]);
-    });
+  test("a merge approval request says why it asks: mergeApproval lines, a --ask-merge note", () => {
+    config({ mainSession: true, mergeApproval: { paths: ["db/**"], maxLines: 2 } });
+    sh(["git", "push", "-q", "origin", "main"]);
+    work("feat/big", 2, "big", "a\nb\nc\n");
+    work("feat/look", 3, "look");
+    hwt(["note", "--branch", "feat/look", "--ask-merge", "내가 볼게"], t1);
+    run();
+    const ask = hwt(["inbox"], t1).out;
+    expect(ask).toContain("why it asks: mergeApproval.maxLines (3 lines > 2)");
+    expect(ask).toContain("why it asks: --ask-merge note (내가 볼게)");
+    expect(item("feat/big")).toMatchObject({ state: "waiting_user", ask_reasons: [{ kind: "lines" }] });
+    expect(item("feat/look")).toMatchObject({ state: "waiting_user", ask_reasons: [{ kind: "note" }] });
   });
 
   test("a merge approval request and mq approve bring what the working session recorded with hwt fact", () => {

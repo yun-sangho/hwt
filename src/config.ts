@@ -82,11 +82,6 @@ export interface MergeQueueConfig {
   batch?: boolean | number;
 }
 
-export interface MaxActive {
-  code?: number;
-  light?: number;
-}
-
 /** .hwt.json at the repo root. */
 export interface RepoConfig {
   version?: number;
@@ -102,11 +97,10 @@ export interface RepoConfig {
   agent?: string;
   /**
    * Most worktrees open at once (what the machine can run side by side: dev servers, tests). hwt new refuses
-   * past it unless --over-limit. 0 or unset: no limit. A number counts every worktree; { code, light } counts
-   * light ones (hwt new --light: research, docs, marketing — no dev server, no test runs) apart from the rest,
-   * each against its own number (a kind left out, or 0: no limit for it).
+   * past it unless --over-limit. 0 or unset: no limit. Counts every worktree. (An old { code, light } is read
+   * as its code, with a warning: see activeLimit.)
    */
-  maxActive?: number | MaxActive;
+  maxActive?: number;
   /** Language of the instructions hwt gives agents and of its message tags. */
   lang?: Lang;
   notes?: NotesConfig;
@@ -190,17 +184,20 @@ export function defaultAgent(main: string): string {
   return process.env.HWT_AGENT || mainConfig(main).agent || userConfig().agent || "claude";
 }
 
+let warnedSplit = false;
+
 /**
- * The limit a new worktree of this kind is held to: its number, which .hwt.json key set it, and whether an open
- * worktree counts against it. null: no limit for this kind.
+ * The most worktrees open at once under .hwt.json maxActive, or null for no limit. The old { code, light } form
+ * (light worktrees counted apart) is gone: its code is the limit, for every worktree, and hwt warns once.
  */
-export function activeLimit(
-  m: RepoConfig["maxActive"],
-  light: boolean,
-): { max: number; key: string; split: boolean; counts: (w: { light?: boolean }) => boolean } | null {
-  if (typeof m === "number") return m > 0 ? { max: m, key: "maxActive", split: false, counts: () => true } : null;
-  if (!m || typeof m !== "object") return null;
-  const max = (light ? m.light : m.code) ?? 0;
-  if (!(max > 0)) return null;
-  return { max, key: `maxActive.${light ? "light" : "code"}`, split: true, counts: (w) => !!w.light === light };
+export function activeLimit(m: unknown): number | null {
+  let max = m;
+  if (m && typeof m === "object") {
+    max = (m as { code?: unknown }).code;
+    if (!warnedSplit) {
+      warnedSplit = true;
+      warn(`.hwt.json maxActive { code, light }: light worktrees are no longer counted apart; using code (${typeof max === "number" ? max : "none"}) for every worktree. Set "maxActive": <number>`);
+    }
+  }
+  return typeof max === "number" && max > 0 ? max : null;
 }
