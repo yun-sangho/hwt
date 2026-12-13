@@ -29,11 +29,6 @@ export interface MergeQueueConfig {
   verify?: string;
   /** Seconds the deploy check may take. Default 1800. */
   verifyTimeout?: number;
-  /**
-   * Seconds the working session has for its post-deploy check (an item with verify or post_deploy) before its
-   * main hears [check overdue]. Nothing is cleaned up on a timeout. Default 7200.
-   */
-  checkTimeout?: number;
   /** The repo's gc, run in the main checkout after the worktree is removed (sh -c). */
   gc?: string;
   /** Remove the worktree, its agent and its branches after a verified merge. Default true. */
@@ -180,6 +175,7 @@ const REMOVED_LINE_KEYS: Record<string, string> = {
   ignoreChecks: "every check counts",
   updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
   cleanupAsk: "cleanup no longer asks the working session ([cleanup check]); a worktree whose agent session is still open stays, and the main asks the person",
+  checkTimeout: "the line no longer waits for post-deploy checks: [merged] lists them to the main",
 };
 let warnedRemoved = false;
 

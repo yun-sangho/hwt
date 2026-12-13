@@ -116,7 +116,6 @@ describe("showMerge: past the merge", () => {
   test.each([
     ["verifying", {}, running, "merged (abcdef1); deploy check running: deploy running (deploy.yml in_progress)"],
     ["done", {}, () => noRuns, "merged (abcdef1) and finished; no deploy runs on it"],
-    ["done", { check_result: "page loads" }, () => noRuns, "merged (abcdef1) and finished; no deploy runs on it; post-deploy check: page loads"],
     ["cleaning", {}, () => noRuns, "merged (abcdef1) and deployed; cleaning up the worktree"],
     ["failed", { why: "deploy check failed (exit 3)" }, () => noRuns, "merged (abcdef1), but the deploy check failed: deploy check failed (exit 3); the worktree stays for a fix in a new PR"],
   ] as const)("%s %o", (state, extra, deploy, line) => {
@@ -125,16 +124,6 @@ describe("showMerge: past the merge", () => {
     expect(s!.line).toBe(line);
   });
 
-  test("failed in the post-deploy check: says that, not the deploy", () => {
-    const x = m({ state: "failed", sha: SHA, check_result: "login broken", why: "login broken", history: [{ at: "t", from: "checking", to: "failed", by: "w", why: "post-deploy check: login broken" }] });
-    expect(show(l([x]), "1")!.line).toStartWith("merged (abcdef1), but the post-deploy check found a problem: login broken");
-  });
-
-  test("checking: what it waits for; released: cleaned up next", () => {
-    const x = m({ state: "checking", sha: SHA, verify: ["page loads"], checking_since: "2026-12-12T10:00:00+0900" });
-    expect(show(l([x]), "1")!.line).toBe("merged (abcdef1) and deployed; waits for its working session's post-deploy check (hwt line release) since 2026-12-12T10:00:00+0900: verify: page loads");
-    expect(show(l([{ ...x, released: "now", check_result: "ok" }]), "1")!.line).toBe("merged (abcdef1) and deployed; post-deploy check released (ok); cleaned up on the line's next pass");
-  });
 });
 
 describe("showMerge: not merged and out of the line", () => {

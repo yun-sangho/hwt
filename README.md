@@ -212,10 +212,9 @@ request as it is (`already_in_line: true`; only the note and `--post-deploy`, if
 after a return or failure makes a new request that keeps the place in line, as before.
 `--pr N` must be the PR of the worktree's own branch: `line add` refuses another branch's PR (it would queue the wrong branch).
 
-A post-deploy check that can't be seen yet (a nightly job, the next app store release) doesn't keep the worktree
-waiting: `hwt line release --result "…" --defer "<what to check, and when>"` (repeatable) turns each deferred item
-into a task of the owning main (`queued`, titled `post-deploy check (<branch> PR #n): …`), and the worktree is
-cleaned up as usual. The main's `[merged]` lists the deferred tasks; it closes each with `hwt task done` once checked.
+The line doesn't check production itself: the main's criteria (`hwt new --verify`) and the working session's
+risks (`line add --post-deploy`) are listed in the owning main's `[merged]` under "check in production". The main
+checks them, hands them to a session, or records a task.
 
 Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
 uncommitted changes or unpushed commits (`rm -f` discards them), commits after the merged head (cleanup only:
@@ -248,7 +247,7 @@ merges the next one once that PR has merged. The runner waits for dependencies d
 `hwt line next` or `hwt line run --dry-run` to inspect the plan.
 
 `hwt line show <id|pr|branch>` says where one merge stands: `state` in one word (the ledger's: queued,
-updating, waiting_user, merging, verifying, checking, cleaning, done, returned, failed, dropped; or, from
+updating, waiting_user, merging, verifying, cleaning, done, returned, failed, dropped; or, from
 GitHub, merged, open, closed), `merged` true or false, and a `line` on what it waits for next, its merge
 commit and the push runs on it (every workflow). GitHub has the last word on the merge: a PR merged outside the line, or before
 the line recorded it, is `merged`. A main answers the person's "is #340 merged?" by quoting it.

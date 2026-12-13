@@ -6,7 +6,7 @@ import { langFor } from "../config.ts";
 import { currentBranch, samePath, toplevel, touchedPaths } from "../git.ts";
 import { childKey, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
-import { readLedger, updateLedger, type Ledger, type MergeState } from "../ledger.ts";
+import { readLedger, updateLedger, type MergeState } from "../ledger.ts";
 import { messages } from "../messages.ts";
 import { basename, die, freshId, lines, pidAlive, printJson, shortId, stamp } from "../util.ts";
 import { tell } from "./session.ts";
@@ -16,7 +16,7 @@ import {
   blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
-import { actsAsMain, mainOnly, notifyMain, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
+import { actsAsMain, mainOnly, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
 import { relatedFacts } from "../facts.ts";
 import { showMerge } from "../show.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, runWorker, serviceInstalled, uninstallService } from "../daemon.ts";
@@ -133,23 +133,7 @@ const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        line run [--watch] [--interval S] [--timeout S] [--dry-run]
        line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
        line approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
-       line release [id] [--result T] | problem [id] TEXT   (a working session's answer to [post-deploy check])
        (hwt mq ... is the old name, an alias)`;
-
-/** A post-deploy check deferred at release: a task of the item's owning main, so it outlives the worktree. */
-function deferTask(l: Ledger, m: Merge, check: string): string {
-  const id = freshId("T", l.tasks ?? []);
-  const pr = m.pr ? ` PR #${m.pr}` : "";
-  (l.tasks ??= []).push({
-    id, title: `post-deploy check (${m.branch}${pr}): ${check}`,
-    detail: `Deferred at hwt line release ${m.id} (${m.branch}${pr}, merged and deployed): it couldn't be checked yet. ` +
-      `Check it in production once it can be (read-only, test accounts), then hwt task done ${id} --why "…"; ` +
-      `if it fails, a fix is new work (hwt task add).`,
-    touches: [], from: l.worktrees[m.branch] ? basename(l.worktrees[m.branch]!.path) : m.branch,
-    owner: ownerOf(l, m.branch), added: stamp(), state: "queued", decision: null, why: null, branch: null,
-  });
-  return id;
-}
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
@@ -196,8 +180,6 @@ export function cmdMq(args: string[]): void | Promise<void> {
         const merges = l.merges ?? [];
         const flying = merges.find((m) => m.branch === b && IN_FLIGHT.includes(m.state));
         if (flying) die(`${b} is ${flying.state} (${flying.id}); wait for it`);
-        const checking = merges.find((m) => m.branch === b && m.state === "checking");
-        if (checking) die(`${b} is deployed and waits for its post-deploy check (${checking.id}): hwt line release ${checking.id} --result "…" or hwt line problem ${checking.id} "…" first`);
         // Still in line: the runner reads the PR's head every pass, so pushed commits need no new request. The
         // item stays as it is (place, approval, history); only what this call names changes.
         const inLine = merges.find((m) => m.branch === b && WAITING.includes(m.state));
@@ -403,46 +385,9 @@ export function cmdMq(args: string[]): void | Promise<void> {
       return;
     }
     case "release":
-    case "problem": {
-      // The working session's answer to [post-deploy check]. The id defaults to this branch's item in checking.
-      const usage = sub === "release" ? "hwt line release [id] [--result TEXT] [--defer CHECK]..." : "hwt line problem [id] TEXT";
-      const a = parse(rest, { opts: sub === "release" ? ["result", "defer"] : [] }, usage);
-      const main = projectRoot();
-      const l = readLedger(main);
-      let id = a.pos[0] && /^M\d/.test(a.pos[0]) && l.merges?.some((m) => m.id === a.pos[0]) ? a.pos.shift()! : undefined;
-      id ??= (l.merges ?? []).find((m) => m.state === "checking" && m.branch === currentBranch())?.id;
-      if (!id) die(`no merge request in checking here; usage: ${usage}`);
-      const text = sub === "release" ? (a.opt.result ?? a.pos.join(" ")) : a.pos.join(" ");
-      if (sub === "problem" && !text) die(`say what is wrong; usage: ${usage}`);
-      const by = herdr.myTerminal() || selfId(l) || "user";
-      // Checks that can't be seen now (a nightly job, the next app store release): they go to the owning main as
-      // tasks, and the worktree is cleaned up instead of waiting for them.
-      const defer = lines(a.opt.defer) ?? [];
-      let deferred: { check: string; task: string }[] = [];
-      updateLedger(main, (l2) => {
-        const m = (l2.merges ?? []).find((y) => y.id === id) ?? die(`no merge request ${id}`);
-        if (m.state !== "checking") die(`${id} is ${m.state}, not checking`);
-        if (sub === "release") {
-          deferred = defer.map((check) => ({ check, task: deferTask(l2, m, check) }));
-          Object.assign(m, { released: stamp(), check_result: text, ...(deferred.length ? { deferred } : {}) });
-        } else {
-          m.check_result = text;
-          move(m, "failed", by, `post-deploy check: ${text}`);
-        }
-      });
-      const item = readLedger(main).merges?.find((m) => m.id === id) ?? die(`no merge request ${id}`);
-      if (sub === "problem") {
-        const owner = ownerOf(readLedger(main), item.branch);
-        const msg = `${messages(langFor(main)).tags.postDeployProblem} ${id} ${item.branch}${item.pr ? ` PR #${item.pr}` : ""}: ${text} ` +
-          `(the worktree stays; decide with the person whether to revert; the working session fixes it in a new PR)`;
-        if (owner) notifyMain(main, owner, { branch: item.branch, path: item.path, text: msg, wake: true });
-        return printJson({ problem: id, branch: item.branch, state: "failed", next: "the main decides about a revert; fix it here in a new PR (push, PR, line add), then end your turn" });
-      }
-      return printJson({
-        released: id, branch: item.branch, ...(deferred.length ? { deferred } : {}),
-        next: `end your turn: the line cleans up this worktree and tells the main [merged]${deferred.length ? " with the deferred checks (now its tasks)" : ""}`,
-      });
-    }
+    case "problem":
+      // Skills installed before 4b still answer a [post-deploy check] that no longer comes.
+      return die(`hwt line ${sub} is gone: the line no longer waits for post-deploy checks; they were listed to the main in [merged]`);
     case "edit": {
       // The main changes what is checked after the deploy (say while approving): the lists are replaced.
       const a = parse(rest, { opts: ["verify", "post-deploy"] }, "hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...");

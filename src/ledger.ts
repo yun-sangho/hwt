@@ -118,7 +118,6 @@ export type MergeState =
   | "waiting_user" // needs the person's yes (hwt line approve)
   | "merging"
   | "verifying" // merged; the repo's deploy check runs
-  | "checking" // deployed; the working session checks the live site (verify, post_deploy), then releases it
   | "cleaning" // verified; worktree, agent and branches go
   | "done"
   | "returned" // back to the working session to fix; it mq adds again
@@ -177,13 +176,6 @@ export interface Merge {
   verify?: string[];
   /** Risks of this implementation to check after the deploy: the working session's (hwt line add --post-deploy). */
   post_deploy?: string[];
-  /** checking: when it started; released (hwt line release) with what the check found; overdue: the main was told. */
-  checking_since?: string;
-  released?: string;
-  check_result?: string;
-  /** Checks the working session couldn't make yet (hwt line release --defer): each went to the owning main as a task. */
-  deferred?: { check: string; task: string }[];
-  check_overdue?: string;
   /** The deploy check running for it now (verifying), by which process: hwt line daemon status shows it. */
   deploy_check?: DeployCheckRun;
   history?: MergeEvent[];
@@ -279,8 +271,9 @@ export function readLedger(main: string): Ledger {
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) unreadable(f, "not a JSON object");
   const l = { ...empty(), ...(v as Ledger) };
-  // cleanup_asked (an older hwt waited there for a [cleanup check] answer) is gone: such an item retries its cleanup.
-  for (const x of l.merges ?? []) if ((x.state as string) === "cleanup_asked") x.state = "cleaning";
+  // cleanup_asked (an older hwt waited there for a [cleanup check] answer) and checking (it waited for a post-deploy
+  // check) are gone: such an item retries its cleanup, and [merged] lists its checks.
+  for (const x of l.merges ?? []) if (["cleanup_asked", "checking"].includes(x.state as string)) x.state = "cleaning";
   return l;
 }
 

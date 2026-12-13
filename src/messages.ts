@@ -20,15 +20,10 @@ export interface Messages {
     deployFailed: string;
     unblocked: string;
     merged: string;
-    postDeploy: string;
-    postDeployProblem: string;
-    checkOverdue: string;
     afterMerge: string;
   };
-  /** To the working session once its PR is deployed: what to check, and how to answer. */
-  postDeployCheck(id: string, verify: string[], post: string[]): string;
-  /** [merged] after a release that deferred checks: what now waits as the main's tasks. */
-  deferredChecks(deferred: { check: string; task: string }[]): string;
+  /** In [merged]: what to check in production now (the main's verify, the working session's post_deploy). */
+  checkInProduction(verify: string[], post: string[]): string;
   /** The criteria the main set at hwt new, appended to the task. */
   verifyInTask(verify: string[]): string;
   /** After the runner merged the base into a PR branch: what the working session does. */
@@ -67,21 +62,13 @@ const en: Messages = {
     deployFailed: "[deploy failed]",
     unblocked: "[unblocked]",
     merged: "[merged]",
-    postDeploy: "[post-deploy check]",
-    postDeployProblem: "[post-deploy problem]",
-    checkOverdue: "[check overdue]",
     afterMerge: "[after merge]",
   },
-  postDeployCheck: (id, verify, post) =>
-    `deployed. Check production now, read-only and with test accounts only:\n` +
-    [...verify.map((v) => `- (main's criterion) ${v}`), ...post.map((v) => `- (implementation risk) ${v}`)].join("\n") +
-    `\nAll fine: hwt line release ${id} --result "what you saw, per item" (the line then cleans up this worktree). ` +
-    `An item that can't be seen yet (a nightly job, the next app release): don't wait for it, add --defer "<what to check, and when>" per item; it goes to the main as a task and the worktree is still cleaned up. ` +
-    `Something wrong: hwt line problem ${id} "what and how" (the worktree stays, the main hears it and decides with the person whether to revert; fixes go in a new PR from here)`,
-  deferredChecks: (d) =>
-    `Deferred post-deploy checks, now your tasks (check each once it can be seen, then hwt task done <id>):\n${d.map((x) => `- ${x.task}: ${x.check}`).join("\n")}`,
+  checkInProduction: (verify, post) =>
+    `check in production (the line doesn't; check it, hand it to a session, or record a task):\n` +
+    [...verify.map((v) => `- (main's criterion) ${v}`), ...post.map((v) => `- (implementation risk) ${v}`)].join("\n"),
   verifyInTask: (verify) =>
-    `After the deploy, these must hold in production (you check them when the line sends [post-deploy check]):\n${verify.map((v) => `- ${v}`).join("\n")}`,
+    `After the deploy, these must hold in production (the main checks them once [merged] lists them):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(FYI, nothing to do and no ack: hwt inbox --log ${id})`,
   baseUpdated: "its turn came and the merge line merged the base into the PR branch; git pull before committing more. CI runs again, nothing else to do",
   approvalReasons: (rs) =>
@@ -109,7 +96,7 @@ const en: Messages = {
     `After line add, end your turn: don't wait for or poll CI, the merge or the deploy (no gh pr view/checks loops, no sleep; ${self} wait, ack and inbox are the main session's, except inbox --log for this worktree's log). ` +
     `The merge line does all of that and sends you a message only when you have something to do. When merged it removes this worktree, but not while this session is open: the main asks the person whether to close it. ` +
     `Anything you keep outside the worktree (scratchpad patches, plans) is not protected at cleanup: commit it or tell the main. ` +
-    `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: line add --post-deploy "…" (repeatable); after the deploy you get [post-deploy check]. ` +
+    `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: line add --post-deploy "…" (repeatable); it goes to the main in [merged]. ` +
     `If the work ends without a PR (an investigation, an ops task, getting something ready), tell the main once with \`${self} tell "<what came of it>"\` and end your turn: the main asks the person whether to remove this worktree. ` +
     `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and line add again, without telling the main; ` +
     `while the PR is in line, a change is just commit and push: the line reads the PR's latest commits (no line add again, no line drop). ` +
@@ -161,21 +148,13 @@ const ko: Messages = {
     deployFailed: "[배포 확인 실패]",
     unblocked: "[선행 완료]",
     merged: "[머지 완료]",
-    postDeploy: "[배포 점검]",
-    postDeployProblem: "[배포 후 이상]",
-    checkOverdue: "[점검 미완료]",
     afterMerge: "[머지 뒤 변경]",
   },
-  postDeployCheck: (id, verify, post) =>
-    `배포됐다. 지금 운영에서 아래를 점검한다(읽기 전용, 테스트 계정만):\n` +
-    [...verify.map((v) => `- (메인 기준) ${v}`), ...post.map((v) => `- (구현 위험) ${v}`)].join("\n") +
-    `\n이상 없으면: hwt line release ${id} --result "항목별로 본 것" (그 뒤 라인이 이 워크트리를 정리한다). ` +
-    `지금 확인할 수 없는 항목(밤 작업, 다음 앱 릴리스 뒤 등)은 기다리지 말고 항목마다 --defer "<무엇을, 언제 볼지>" 를 붙인다: 메인의 태스크로 넘어가고 워크트리는 그대로 정리된다. ` +
-    `이상 있으면: hwt line problem ${id} "무엇이 어떻게" (워크트리는 남고 메인에 알려진다. revert 는 메인이 사용자와 정하고, 고침은 여기서 새 PR)`,
-  deferredChecks: (d) =>
-    `미룬 배포 뒤 점검, 태스크로 넘어왔다(볼 수 있게 되면 점검하고 hwt task done <id>):\n${d.map((x) => `- ${x.task}: ${x.check}`).join("\n")}`,
+  checkInProduction: (verify, post) =>
+    `운영에서 확인할 것(라인은 하지 않는다. 직접 보거나, 세션에 맡기거나, 태스크로 남긴다):\n` +
+    [...verify.map((v) => `- (메인 기준) ${v}`), ...post.map((v) => `- (구현 위험) ${v}`)].join("\n"),
   verifyInTask: (verify) =>
-    `배포 뒤 운영에서 성립해야 할 것(라인이 [배포 점검] 을 보내면 점검한다):\n${verify.map((v) => `- ${v}`).join("\n")}`,
+    `배포 뒤 운영에서 성립해야 할 것([머지 완료] 에 실려 메인이 확인한다):\n${verify.map((v) => `- ${v}`).join("\n")}`,
   fyi: (id) => `(알림: 할 일 없음, ack 불필요 · hwt inbox --log ${id})`,
   baseUpdated: "차례가 와서 머지 라인이 베이스 브랜치를 PR 브랜치에 반영했다. 더 커밋하기 전에 git pull 한다. CI 는 다시 돌고, 따로 할 일은 없다",
   approvalReasons: (rs) =>
@@ -202,7 +181,7 @@ const ko: Messages = {
     `line add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용, 이 워크트리의 기록을 보는 inbox --log 만 된다). ` +
     `그건 머지 라인이 다 하고, 할 일이 생길 때만 이 세션에 메시지가 온다. 머지되면 라인이 이 워크트리를 정리하지만, 이 세션이 열려 있으면 남기고 메인이 사용자에게 세션을 닫을지 묻는다. ` +
     `워크트리 밖에 둔 것(scratchpad 의 패치, 계획)은 정리 때 지켜지지 않는다: 커밋하거나 메인에 알린다. ` +
-    `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 line add --post-deploy "…"(여러 번 가능)로 점검할 것을 덧붙인다. 배포 뒤 [배포 점검] 이 온다. ` +
+    `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 line add --post-deploy "…"(여러 번 가능)로 운영에서 확인할 것을 덧붙인다. [머지 완료] 에 실려 메인에 간다. ` +
     `PR 없이 끝나는 일(조사, 운영 작업, 준비 작업)이면 끝났을 때 \`${self} tell "<결과>"\` 로 메인에 한 번 알리고 턴을 끝낸다. 이 워크트리를 지울지는 메인이 사용자에게 묻는다. ` +
     `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 line add 한다. ` +
     `줄에 있는 동안 고친 것은 commit·push 만 하면 된다(라인이 PR 의 최신 커밋을 읽는다. 다시 line add·line drop 하지 않는다). ` +
