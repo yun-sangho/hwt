@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { stateDirFor } from "./project.ts";
 import { rememberRepo } from "./repos.ts";
 import { die, shQuote, sleepMs } from "./util.ts";
-import type { AfterMergeRecord } from "./aftermerge.ts";
 
 /** A main session. Its id is its agent session id, else its hc terminal (see mainId). */
 export interface MainRecord {
@@ -35,10 +34,8 @@ export interface Note {
    * carry it, true or false, so only an explicit --ask-merge holds.
    */
   ask_merge?: boolean;
-  /** hwt note --keep: a standing rule, never hidden from status for its age. */
+  /** hwt note --keep: a standing rule, in every session-start briefing. */
   keep?: boolean;
-  /** When a later note replaced this one (hwt note --replaces <n>): hidden, never deleted. */
-  replaced?: string;
   /**
    * hwt note --from <worktree>: the main didn't hear this from the person; a working session relayed it (a
    * [decision] tell). The worktree folder it came from, so the main can tell it from what the person said here.
@@ -65,25 +62,14 @@ export interface WorktreeRecord {
   /** The Herdr space hwt opened for it. */
   space?: string | null;
   created: string;
-  /**
-   * Made once when the worktree is made (kept when it reopens): which worktree this is. A branch name taken again
-   * gets a new one, even in the same second as the last (created is in seconds). Records from before 0.4.21 have none.
-   */
-  uid?: string;
   /** Kept until the person releases it (hwt hold): rm and the merge line's cleanup leave it. The reason. */
   hold?: string | null;
-  /** When the hold ends (hwt hold --until): "merged", "reviewed" or a local date YYYY-MM-DD. See hold.ts. */
-  hold_until?: string;
-  /** When the hold was set (holds from before --until have none: see heldSince). */
+  /** When the hold was set (older holds have none). It lasts until hwt hold --release or hwt rm --release-hold. */
   hold_at?: string;
   /** Holds released (hold --release, rm --release-hold): what was held. */
-  hold_released?: { at: string; hold: string; until?: string }[];
+  hold_released?: { at: string; hold: string }[];
   /** hwt sync found this branch's PR merged outside the line while the worktree is still open. */
   pr_merged?: number;
-  /** That PR's head when it merged (hwt sync), to tell later work on the branch from the merged one. */
-  merged_head?: string;
-  /** Work on the branch after that merge, not in it (hwt sync): ledger_drift until it is gone or in a new PR. */
-  after_merge?: AfterMergeRecord;
   state: "active" | "removed";
   removed?: string;
 }
@@ -146,13 +132,6 @@ export interface Merge {
   from: string;
   note: string;
   requested: string;
-  /**
-   * When its worktree was made (the worktree's created), if queued from one: a worktree on the branch with another
-   * created stamp is a new one that took the name again. Stamps are in seconds, so comparing with requested can't tell.
-   */
-  wt_created?: string;
-  /** Its worktree's uid, if queued from one: a worktree on the branch with another uid is a new one. Wins over wt_created. */
-  wt_uid?: string;
   state: MergeState;
   why: string | null;
   /** Place in line: enqueue order, kept when the same branch is queued again after a return. */
@@ -167,11 +146,6 @@ export interface Merge {
   sha?: string;
   /** The PR's head that GitHub merged: commits on the branch past it are not in the merge. */
   merged_head?: string;
-  /**
-   * Work on the branch after the merge (commits past merged_head, uncommitted changes in its worktree), seen at
-   * cleanup or by hwt sync: not in the merge. ledger_drift until it is gone or the worktree queues a new PR.
-   */
-  after_merge?: AfterMergeRecord;
   /** What must hold in production after the deploy: the main's criteria (hwt new --verify), only it changes them. */
   verify?: string[];
   /** Risks of this implementation to check after the deploy: the working session's (hwt line add --post-deploy). */

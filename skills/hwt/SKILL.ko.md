@@ -26,7 +26,7 @@ PR 을 물으면("#340 머지됐어?") 기억이 아니라 `hwt line show <pr>` 
 ```sh
 hwt status [--prs]                     # 복구: 내 태스크·머지·워크트리·메모. ledger_drift 가 맨 앞이고 먼저 처리한다
 hwt task add "<제목>" --touches a,b    # 사용자가 시킨 것 전부. 다음: hwt task decide <id> now|later|after:<branch> --why "…"
-hwt new <branch> --title "<제목>" --task "<지시>" --task-id <id>   # 사용자가 먼저 볼 일: --hold "<이유>" --until reviewed
+hwt new <branch> --title "<제목>" --task "<지시>" --task-id <id>   # 사용자가 먼저 볼 일: --hold "<이유>" (hwt hold --release 까지 남는다)
 hwt send <worktree> "…"                # 내 작업 세션에게
 hwt peek <worktree>                    # 그 세션의 대화. 화면은 --screen
 hwt note [--branch B --ask-merge] [--keep] "…"   # 사용자의 결정을 받는 즉시

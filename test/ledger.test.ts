@@ -54,44 +54,26 @@ describe("ledger stays true", () => {
   });
 
 
-  test("hold --until: an over hold is hold_over in status and the briefing, with a one-line question for the person", () => {
-    config({ mainSession: true });
-    const wt = json(hwt(["new", "docs/r", "--no-space", "--hold", "the person reads the research", "--until", "reviewed"])).path;
-    expect(ledger().worktrees["docs/r"]).toMatchObject({ hold: "the person reads the research", hold_until: "reviewed", hold_at: expect.any(String) });
-    expect(hwt(["new", "docs/x", "--no-space", "--until", "merged"]).code).toBe(1);
-    expect(hwt(["hold", "docs-r", "x", "--until", "someday"]).err).toContain("--until takes");
-    expect(hwt(["hold", "--release", "docs-r", "--until", "merged"]).code).toBe(1);
-    expect(status().ledger_drift).toBeUndefined();
-    expect(status().worktrees.find((w: { branch: string }) => w.branch === "docs/r").ledger).toMatchObject({ hold_until: "reviewed" });
-    // Its session reports; once the main handled it, the hold is over.
-    const id = json(hwt(["tell", "research written up"], { cwd: wt })).id;
-    expect(status().ledger_drift).toBeUndefined();
-    hwt(["ack", id]);
-    const d = status().ledger_drift;
-    expect(d).toEqual([expect.objectContaining({ kind: "hold_over", branch: "docs/r", hold: "the person reads the research" })]);
-    expect(d[0].fix).toContain("ask the person in one line whether docs-r can go");
-    expect(d[0].fix).toContain("hwt rm --release-hold -D --kill-agents docs-r");
-    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
-    expect(b.ledger_drift[0]).toMatchObject({ kind: "hold_over", branch: "docs/r" });
-    // The person wants it a while longer: holding again starts anew.
-    const h = json(hwt(["hold", "docs-r", "until the demo", "--until", "2099-01-01"]));
-    expect(h).toMatchObject({ until: "2099-01-01" });
-    expect(h.hint).toBeUndefined();
-    expect(status().ledger_drift).toBeUndefined();
-    expect(json(hwt(["hold", "docs-r", "no end"])).hint).toContain("after 7 days");
-    expect(ledger().worktrees["docs/r"].hold_until).toBeUndefined();
-    // A past date, or no date and older than holds.askAfterDays.
-    hwt(["hold", "docs-r", "until then", "--until", "2020-01-01"]);
-    expect(status().ledger_drift[0].why).toBe("held until 2020-01-01");
-    hwt(["hold", "docs-r", "kept"]);
+  test("hold --until (an old skill): warned and ignored, the hold kept until released; holds.askAfterDays warns once", () => {
+    config({ mainSession: true, holds: { askAfterDays: 3 }, notes: { hideAfterDays: 14 } });
+    const n = hwt(["new", "docs/r", "--no-space", "--hold", "the person reads the research", "--until", "reviewed"]);
+    expect(n.code).toBe(0);
+    expect(n.err).toContain("--until reviewed is ignored");
+    expect(n.err).toContain(".hwt.json notes.hideAfterDays is no longer read");
+    expect(n.err.match(/holds\.askAfterDays is no longer read/g)).toHaveLength(1);
+    expect(ledger().worktrees["docs/r"]).toMatchObject({ hold: "the person reads the research", hold_at: expect.any(String) });
+    const h = hwt(["hold", "docs-r", "until the demo", "--until", "2020-01-01"]);
+    expect(h.code).toBe(0);
+    expect(h.err).toContain("--until 2020-01-01 is ignored");
+    expect(json(h)).toEqual({ worktree: "docs/r", hold: "until the demo" });
+    // Long held: nothing comes up by itself; it stays until the person releases it.
     const l = ledger();
     l.worktrees["docs/r"].hold_at = "2020-01-01T00:00:00+0900";
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    expect(status().ledger_drift[0].why).toContain("no --until");
-    config({ mainSession: true, holds: { askAfterDays: 0 } });
     expect(status().ledger_drift).toBeUndefined();
+    expect(hwt(["rm", "docs-r"]).code).toBe(1);
     const r = json(hwt(["hold", "--release", "docs-r"]));
-    expect(r.released).toMatchObject({ hold: "kept" });
+    expect(r.released).toMatchObject({ hold: "until the demo" });
     expect(ledger().worktrees["docs/r"].hold_at).toBeUndefined();
   });
 
@@ -120,31 +102,28 @@ describe("ledger stays true", () => {
     expect(task(c.id).state).toBe("running");
   });
 
-  test("notes that name a task id or a worktree folder are over when those are; a --keep note stays and is drift", () => {
-    config({ mainSession: true, notes: { hideAfterDays: 14 } });
+  test("a note is not hidden when what it names is over; status shows every --keep note and the newest others", () => {
+    config({ mainSession: true });
     const t = started("research/global-market");
     hwt(["note", "--keep", `order: ${t.id} goes first`]);
-    hwt(["note", "the person reads research-global-market before deciding"]);
-    hwt(["note", "standing rule with no refs"]);
-    hwt(["note", "--keep", "--branch", "research/global-market", "a rule that came from this branch"]);
-    expect(status().notes).toHaveLength(4);
+    hwt(["note", "--branch", "research/global-market", "the person reads research-global-market before deciding"]);
     hwt(["rm", "research/global-market", "-D", "--task", "done"]);
-    // A month later: --keep notes are never hidden for being over or old.
     const l = ledger();
-    for (const n of l.notes) n.at = "2026-01-01T10:00:00+0900";
+    for (const x of l.notes) x.at = "2026-01-01T10:00:00+0900";
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     const st = status();
-    expect(st.notes.map((n: { text: string }) => n.text)).toEqual([`order: ${t.id} goes first`, "a rule that came from this branch"]);
-    expect(st.notes_hidden_by).toEqual({ done: 1, old: 1, replaced: 0 });
-    // They still go to every start, flagged so the main asks whether they hold.
-    const d = st.ledger_drift.filter((x: { kind: string }) => x.kind === "keep_note_over");
-    expect(d.map((x: { note: number }) => x.note)).toEqual([1, 4]);
-    expect(d[0].fix).toContain("hwt note --drop 1");
-    const b = briefOf(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out);
-    expect(b.notes).toEqual([`order: ${t.id} goes first`, "a rule that came from this branch"]);
-    // Only --replaces or --drop takes a --keep note out.
-    hwt(["note", "--replaces", "1", "--keep", "new order"]);
-    expect(status().notes.map((n: { text: string }) => n.text)).toEqual(["a rule that came from this branch", "new order"]);
+    expect(st.notes.map((x: { n: number }) => x.n)).toEqual([1, 2]);
+    expect(st.notes_omitted).toBeUndefined();
+    expect(st.ledger_drift).toBeUndefined();
+    for (let i = 0; i < 21; i++) hwt(["note", `plain ${i}`]);
+    const more = status();
+    expect(more.notes[0].n).toBe(1);
+    expect(more.notes).toHaveLength(21);
+    expect(more.notes_omitted).toBe(2);
+    expect(json(hwt(["status", "--full"])).notes).toHaveLength(23);
+    expect(json(hwt(["note", "ls"])).notes_omitted).toBe(2);
+    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(23);
+    expect(json(hwt(["note", "ls", "--grep", "research-global"])).notes.map((x: { n: number }) => x.n)).toEqual([2]);
   });
 
   test("every --keep note goes into the briefing, whatever else has to give; too many warns at hwt note --keep", () => {
@@ -173,36 +152,15 @@ describe("ledger stays true", () => {
     expect(json(hwt(["note", "plain one more"])).warning).toBeUndefined();
   });
 
-  test("note --replaces hides the old note (not deleted); a note like an earlier one lists it as similar", () => {
-    config({ mainSession: true });
-    hwt(["note", "사용자 결정(12-05): 하단 탭 순서 = 홈 · 포트폴리오 · 리밸런싱 · 계좌"]);
-    hwt(["note", "사용자 결정(12-05): 배포는 금요일에 하지 않는다"]);
-    const like = json(hwt(["note", "사용자 결정(12-09): 하단 탭 순서 = 홈 · 자산 · 포트폴리오 · 리밸런싱"]));
-    expect(like.similar.map((x: { n: number }) => x.n)).toEqual([1]);
-    expect(like.hint).toContain("--replaces");
-    // Which notes are alike: test/unit/notes.test.ts (similarNotes).
-    const r = json(hwt(["note", "--replaces", "2", "사용자 결정(12-09): 배포는 금요일에도 한다"]));
-    expect(r.replaced.text).toContain("금요일에 하지 않는다");
-    const st = status();
-    expect(st.notes.map((n: { n: number }) => n.n)).toEqual([1, 3, 4]);
-    expect(st.notes_hidden_by.replaced).toBe(1);
-    expect(json(hwt(["note", "ls", "--all"])).notes).toHaveLength(4);
-    expect(ledger().notes[1].replaced).toBe(ledger().notes[3].at);
-    expect(hwt(["note", "--replaces", "9", "x"]).code).toBe(1);
-  });
-
-  test("hwt new and task decide bring the notes about the branch and task; note ls --grep finds the rest", () => {
+  test("hwt new, task decide and line approve no longer bring notes; --replaces is gone", () => {
     config({ mainSession: true });
     const id = json(hwt(["task", "add", "rebalancing cards"])).task;
     hwt(["note", `${id} waits for the design review`]);
-    hwt(["note", "feat/cards uses the SEED card"]);
-    hwt(["note", "deploys never on Friday"]);
-    const d = json(hwt(["task", "decide", id, "after:feat/cards", "--why", "same screen"]));
-    expect(d.related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2]);
-    const n = json(hwt(["new", "feat/cards", "--no-space", "--task-id", id]));
-    expect(n.related_notes.map((x: { text: string }) => x.text)).toEqual([`${id} waits for the design review`, "feat/cards uses the SEED card"]);
-    expect(json(hwt(["new", "feat/other", "--no-space"])).related_notes).toBeUndefined();
-    expect(json(hwt(["note", "ls", "--grep", "friday"])).notes.map((x: { n: number }) => x.n)).toEqual([3]);
+    expect(json(hwt(["task", "decide", id, "after:feat/cards", "--why", "same screen"]))).toEqual({ decided: id, decision: "after:feat/cards" });
+    expect(json(hwt(["new", "feat/cards", "--no-space", "--task-id", id])).related_notes).toBeUndefined();
+    const r = json(hwt(["note", "the same decision again", "--keep"]));
+    expect(r.similar).toBeUndefined();
+    expect(hwt(["note", "--replaces", "1", "x"]).code).toBe(1);
   });
 });
 

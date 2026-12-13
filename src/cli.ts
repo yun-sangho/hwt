@@ -13,12 +13,12 @@ const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
 
 Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                   [--task-id ID] [--verify CHECK]... [--hold REASON [--until U]] [--resume-from ID [--fork]]
+                   [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]]
                    [--no-space] [--no-hooks] [--over-limit]
   hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
                    refuses uncommitted changes, unpushed commits (-f) and a hold (--release-hold); a live agent
                    session in it only goes with --kill-agents, once the person said to close it
-  hwt hold <worktree|branch> REASON [--until merged|reviewed|DATE|<n>d] | hold --release <worktree|branch>
+  hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
   hwt peek <worktree|terminal> [--turns N|--since 2h] [--tools] [--thinking] [--chars N] [--json]
@@ -30,7 +30,7 @@ Worktrees
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
-  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
+  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--from W] TEXT|ls [--grep W]|--drop N
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>

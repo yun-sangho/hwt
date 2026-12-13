@@ -1,6 +1,7 @@
 // Work on a branch after its PR merged: commits past the head GitHub merged (pushed or not), and uncommitted
 // changes in its worktree. Neither is in the merge, and neither reaches the base by itself: a squash merge takes
-// the PR's head at that moment, and a push to the branch afterwards only lands on a merged PR.
+// the PR's head at that moment, and a push to the branch afterwards only lands on a merged PR. The merge line's
+// cleanup looks for it once, right after the merge: what it finds keeps the worktree ("not in the merge").
 import { dirtyOn, git, gitOut } from "./git.ts";
 
 export interface AfterMerge {
@@ -14,13 +15,6 @@ export interface AfterMerge {
   dirty: boolean;
 }
 
-/** As recorded in the ledger: when it was seen, and what was last said about it (said again only when it changes). */
-export interface AfterMergeRecord extends AfterMerge {
-  at: string;
-  told?: string;
-}
-
-export const afterMergeKey = (a: AfterMerge) => `${a.merged_head}:${a.commits}:${a.pushed}:${a.dirty}`;
 export const afterMergeFound = (a: AfterMerge | null | undefined): a is AfterMerge => !!a && (a.commits > 0 || a.dirty);
 
 const ref = (main: string, r: string) => (git(["show-ref", "--verify", "--quiet", r], main).ok ? r : null);

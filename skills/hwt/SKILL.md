@@ -26,7 +26,7 @@ Asked about a PR ("is #340 merged?"), answer with `hwt line show <pr>`'s `state`
 ```sh
 hwt status [--prs]                     # restore: your tasks, merges, worktrees, notes; ledger_drift first, handle it
 hwt task add "<title>" --touches a,b   # all the person asks for; then: hwt task decide <id> now|later|after:<branch> --why "…"
-hwt new <branch> --title "<title>" --task "<instructions>" --task-id <id>   # work the person reviews first: --hold "<why>" --until reviewed
+hwt new <branch> --title "<title>" --task "<instructions>" --task-id <id>   # work the person reviews first: --hold "<why>" (kept until hwt hold --release)
 hwt send <worktree> "…"                # to one of your working sessions
 hwt peek <worktree>                    # its conversation; --screen for the screen
 hwt note [--branch B --ask-merge] [--keep] "…"   # the person's decision, the moment you get it

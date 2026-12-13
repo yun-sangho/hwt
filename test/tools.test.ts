@@ -77,8 +77,8 @@ describe("tools", () => {
 
   const brief = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);
 
-  test("hook session-start: notes as status shows them (over and old hidden, --keep stays), ledger first, notes last", () => {
-    config({ mainSession: true, notes: { hideAfterDays: 14 } });
+  test("hook session-start: every --keep note, then the newest others (none hidden for being over or old), ledger first, notes last", () => {
+    config({ mainSession: true });
     hwt(["new", "feat/live", "--no-space"]);
     hwt(["task", "add", "ship it"]);
     hwt(["note", "old general"]);
@@ -92,9 +92,8 @@ describe("tools", () => {
     const out = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s1" }) }).out;
     const b = brief(out);
     // --keep first, then newest first.
-    expect(b.notes).toEqual(["standing rule", "fresh"]);
-    expect(b.notes_hidden).toBe(2);
-    expect(b.notes_hidden_by).toEqual({ done: 1, old: 1, replaced: 0 });
+    expect(b.notes).toEqual(["standing rule", "fresh", "feat/gone waits for the API", "old general"]);
+    expect(b.notes_hidden).toBeUndefined();
     expect(b.notes_omitted).toBeUndefined();
     // The ledger summary comes before the notes, so a cut preview still shows it.
     const keys = Object.keys(b);

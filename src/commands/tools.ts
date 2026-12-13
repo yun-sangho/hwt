@@ -196,8 +196,7 @@ export const BRIEF_MAX = 9000;
 const NOTE_MAX = 400;
 /**
  * Besides every --keep note, the briefing carries only this many of the newest others: the rest are read when
- * needed (hwt note ls [--grep]), and hwt new, task decide, line approve and merge approval requests bring the notes
- * about what they touch.
+ * needed (hwt note ls [--grep]).
  */
 export const BRIEF_NOTES = 5;
 /** A --keep note is cut only past this (they all go in, so one very long one can't crowd out the rest). */
@@ -225,10 +224,10 @@ export function fitBrief(
   let keep = keepNotes.map((n) => clip(n.text, KEEP_MAX));
   const others = notes.filter((n) => !n.keep);
   // Many notes usually means old decisions left standing next to the ones that changed them.
-  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>), and write a changed decision with hwt note --replaces <n>` : "";
+  const review = notes.length > 30 ? `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>)` : "";
   const notesHint = (left: number) =>
     [
-      left ? `${left} older notes are not here: read them when needed (hwt note ls, hwt note ls --grep WORD); hwt new, task decide, line approve and merge approval requests list the notes about what they touch` : "",
+      left ? `${left} older notes are not here: read them when needed (hwt note ls --all, hwt note ls --grep WORD), before acting on a branch, task or PR they may be about` : "",
       review,
     ].filter(Boolean).join("; ");
   // Room for the notes keys and hints below, at their longest (every other note left out).
@@ -311,9 +310,8 @@ export async function cmdHook(args: string[]): Promise<void> {
       const l = readLedger(main);
       const mine = (o: string | null | undefined) => owns(id, o);
       const others = Object.keys(l.mains).filter((x) => x !== id).length;
-      const shown = shownNotes(main, l, { all: false, me: id });
-      const hidden = shown.hiddenCount;
-      const drift = ledgerDrift(l, id, { main });
+      const shown = shownNotes(l, { all: true, me: id });
+      const drift = ledgerDrift(l, id);
       const intro = m.sessionStartMain(basename(main), claimed);
       const brief = fitBrief(intro, {
         me: id || null,
@@ -332,7 +330,6 @@ export async function cmdHook(args: string[]): Promise<void> {
         worktrees: Object.entries(l.worktrees)
           .filter(([, w]) => w.state === "active" && mine(w.owner))
           .map(([b, w]) => ({ branch: b, title: w.title ?? null, session: w.session })),
-        ...(hidden ? { notes_hidden: hidden, notes_hidden_by: shown.hidden } : {}),
       }, shown.notes.map((n) => (n.from_worktree ? { ...n, text: `(via ${n.from_worktree}) ${n.text}` } : n)));
       process.stdout.write(`${intro}\n${JSON.stringify(brief)}\n`);
     } else {

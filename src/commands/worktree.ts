@@ -9,11 +9,10 @@ import { childKey, findChild, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
-import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
-import { holdAskDays, parseUntil, UNTIL_USAGE } from "../hold.ts";
+import { claimMain, isMainSessionRepo, mainOnly, selfId } from "../session.ts";
 import { basename, die, lines, pidAlive, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
-const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--no-space] [--no-hooks] [--over-limit]";
+const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]] [--no-space] [--no-hooks] [--over-limit]";
 
 export function worktreePath(main: string, branchOrName: string): string {
   const base = join(worktreesRoot(), basename(main));
@@ -71,8 +70,7 @@ export function cmdNew(args: string[]): void {
   const taskId = a.opt["task-id"];
   // What must hold in production after the deploy: kept in the ledger (worktree, task), listed in [merged] to the main.
   const verify = lines(a.opt.verify) ?? [];
-  if (a.opt.until !== undefined && !a.opt.hold) die(`--until says when a --hold ends: ${NEW_USAGE}`);
-  const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
+  warnUntil(a.opt.until);
 
   const main = projectRoot();
   if (!git(["check-ref-format", "--branch", branch]).ok) die(`invalid branch name: ${branch}`);
@@ -109,13 +107,7 @@ export function cmdNew(args: string[]): void {
       }
     });
   }
-  // The person's earlier decisions about this branch or task: the main checks its --task against them.
-  const lNow = readLedger(main);
-  const related = relatedNotes(main, lNow, owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
-  const base = {
-    path: wt, branch, created, owner,
-    ...(related.length ? { related_notes: related } : {}),
-  };
+  const base = { path: wt, branch, created, owner };
 
   if (nospace) {
     let st: string | null = null;
@@ -126,8 +118,8 @@ export function cmdNew(args: string[]): void {
     }
     updateLedger(main, (l) => {
       l.worktrees[branch] = {
-        path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), uid: crypto.randomUUID(), state: "active",
-        ...(a.opt.hold ? newHold(a.opt.hold, until) : {}),
+        path: wt, title, terminal: null, name: null, session: null, task: task.slice(0, 600), owner, created: stamp(), state: "active",
+        ...(a.opt.hold ? newHold(a.opt.hold) : {}),
         ...(verify.length ? { verify } : {}),
       };
     });
@@ -179,8 +171,8 @@ export function cmdNew(args: string[]): void {
     l.worktrees[branch] = {
       path: wt, title: title || prev?.title || "", agent: kind, terminal: null, name: null, session,
       task: task ? task.slice(0, 600) : (prev?.task ?? ""), owner: owner ?? prev?.owner ?? null,
-      created: prev?.created ?? stamp(), uid: prev ? prev.uid : crypto.randomUUID(), state: "active",
-      ...(a.opt.hold ? newHold(a.opt.hold, until) : prev?.hold ? pick(prev, ["hold", "hold_until", "hold_at"]) : {}),
+      created: prev?.created ?? stamp(), state: "active",
+      ...(a.opt.hold ? newHold(a.opt.hold) : prev?.hold ? pick(prev, ["hold", "hold_at"]) : {}),
       ...((verify.length ? verify : prev?.verify)?.length ? { verify: verify.length ? verify : prev!.verify } : {}),
       ...(prev?.pr ? { pr: prev.pr } : {}),
     };
@@ -225,7 +217,7 @@ export interface RmOptions {
 export function holdReleaseOf(name: string, w: WorktreeRecord | undefined, o: Pick<RmOptions, "releaseHold">): HoldRelease | null {
   if (!w?.hold) return null;
   if (!o.releaseHold) die(`${name} is on hold: ${w.hold}\n  remove it only once the person says so (hwt hold --release ${name}, or rm --release-hold)`);
-  return { at: stamp(), hold: w.hold, ...(w.hold_until ? { until: w.hold_until } : {}) };
+  return { at: stamp(), hold: w.hold };
 }
 
 type HoldRelease = NonNullable<WorktreeRecord["hold_released"]>[number];
@@ -234,13 +226,17 @@ type HoldRelease = NonNullable<WorktreeRecord["hold_released"]>[number];
 function recordRelease(w: WorktreeRecord, r: HoldRelease): void {
   (w.hold_released ??= []).push(r);
   delete w.hold;
-  delete w.hold_until;
   delete w.hold_at;
 }
 
-/** A hold set now: its reason, when it ends (--until, parsed), and when it was set. */
-function newHold(reason: string, until: string | undefined): Pick<WorktreeRecord, "hold" | "hold_until" | "hold_at"> {
-  return { hold: reason, ...(until ? { hold_until: until } : {}), hold_at: stamp() };
+/** A hold set now: its reason, and when it was set. */
+function newHold(reason: string): Pick<WorktreeRecord, "hold" | "hold_at"> {
+  return { hold: reason, hold_at: stamp() };
+}
+
+/** --until is gone (a hold lasts until it is released): an old skill may still pass it. */
+function warnUntil(until: string | undefined): void {
+  if (until !== undefined) warn(`--until ${until} is ignored: a hold lasts until hwt hold --release or hwt rm --release-hold`);
 }
 
 function pick<T extends object, K extends keyof T>(o: T, keys: K[]): Partial<Pick<T, K>> {
@@ -469,13 +465,12 @@ export function cmdRm(args: string[]): void {
   );
 }
 
-const HOLD_USAGE = `hwt hold <worktree|branch> <reason> [${UNTIL_USAGE}] | hold --release <worktree|branch>`;
+const HOLD_USAGE = "hwt hold <worktree|branch> <reason> | hold --release <worktree|branch>";
 
 /**
  * hwt hold <worktree> REASON: keep a worktree (and its session) until the person releases it, e.g. a guide or
- * research the person still has to read. rm refuses it and the merge line's cleanup leaves it. --release lets it go.
- * --until says when the hold ends (merged, reviewed, a date, or <n>d): then, or after holds.askAfterDays with no
- * date, ledger_drift lists it (hold_over) for the main to ask the person (see hold.ts). Holding again starts anew.
+ * research the person still has to read. rm refuses it and the merge line's cleanup leaves it. It lasts until
+ * --release (or hwt rm --release-hold). Holding again starts anew.
  */
 export function cmdHold(args: string[]): void {
   const a = parse(args, { opts: ["until"], flags: ["release"] }, HOLD_USAGE);
@@ -487,25 +482,14 @@ export function cmdHold(args: string[]): void {
   const hit = findChild(l, target) ?? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && worktreeList(main).some((x) => x.branch === target && samePath(x.path, w.path))) ?? null;
   if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
   const [key, rec] = hit;
-  if (a.opt.until !== undefined && a.flag.release) die(`--until goes with a reason, not --release: ${HOLD_USAGE}`);
-  const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
+  warnUntil(a.opt.until);
   const release = a.flag.release ? holdReleaseOf(key, rec, { releaseHold: true }) : null;
   updateLedger(main, (x) => {
     const w = x.worktrees[key]!;
-    if (!a.flag.release) {
-      delete w.hold_until;
-      Object.assign(w, newHold(reason.join(" "), until));
-    } else if (release) recordRelease(w, release);
+    if (!a.flag.release) Object.assign(w, newHold(reason.join(" ")));
+    else if (release) recordRelease(w, release);
   });
-  const days = holdAskDays(main);
-  printJson({
-    worktree: key, hold: a.flag.release ? null : reason.join(" "),
-    ...(!a.flag.release ? { until: until ?? null } : {}),
-    ...(release ? { released: release } : {}),
-    ...(!a.flag.release && !until && days
-      ? { hint: `no --until: hwt status lists it as hold_over after ${days} days for you to ask the person; say when it ends (${UNTIL_USAGE})` }
-      : {}),
-  });
+  printJson({ worktree: key, hold: a.flag.release ? null : reason.join(" "), ...(release ? { released: release } : {}) });
 }
 
 /** The live agent working in <wt>, if any. */

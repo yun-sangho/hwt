@@ -16,7 +16,7 @@ import {
   blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
-import { actsAsMain, mainOnly, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
+import { actsAsMain, mainOnly, ownerOf, owns, selfId } from "../session.ts";
 import { showMerge } from "../show.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, runWorker, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
@@ -92,11 +92,7 @@ export function cmdTask(args: string[]): void {
         }
       });
       if (!l.tasks?.some((t) => t.id === id)) die(`no task ${id}`);
-      // The person's earlier decisions about it (or the branch it waits for), to check the decision against.
-      const about = { tasks: [id], branches: d.startsWith("after:") ? [d.slice(6)] : [] };
-      const related = relatedNotes(main, l, selfId(l), about);
-      if (related.length) printJson({ decided: id, decision: d, related_notes: related });
-      return;
+      return printJson({ decided: id, decision: d });
     }
     case "done":
     case "drop": {
@@ -211,8 +207,6 @@ export function cmdMq(args: string[]): void | Promise<void> {
           priority: priority ?? prev?.priority ?? 0,
           after: a.opt.after ? a.opt.after.split(",").filter(Boolean) : (prev?.after ?? []),
           updates: 0,
-          ...(w?.created && w.path === here ? { wt_created: w.created } : {}),
-          ...(w?.uid && w.path === here ? { wt_uid: w.uid } : {}),
           ...(verify?.length ? { verify } : {}),
           ...(post?.length ? { post_deploy: post } : {}),
           // An approval comes along when it says what it approved: the runner asks again if the change is not that one.
@@ -344,7 +338,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         : [...new Set(a.pos)];
       if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
       if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
-      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes> };
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string };
       const results: Result[] = ids.map((id) => {
         const before = (l.merges ?? []).find((m) => m.id === id);
         if (!before) return { id, error: `no merge request ${id}` };
@@ -358,9 +352,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
           else delete m.approved_patch;
           if (m.state === "waiting_user") move(m, "queued", by, `approved${why ? `: ${why}` : ""}`);
         });
-        const about = { branches: [item.branch], prs: item.pr ? [item.pr] : [] };
-        const related = relatedNotes(main, l, me, about);
-        return { id, branch: item.branch, state: item.state, approved: true, ...(related.length ? { related_notes: related } : {}) };
+        return { id, branch: item.branch, state: item.state, approved: true };
       });
       // One id as before: an unknown one is an error.
       if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);

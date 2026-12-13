@@ -134,11 +134,11 @@ export function daemonRound(onExit: () => void = () => {}): { repo: string; work
       continue;
     }
     try {
-      // Every 10 minutes: close tasks whose PR merged outside the line, mark closed PRs, find work pushed or left
-      // on a branch after its merge (hwt sync).
+      // Every 10 minutes: close tasks whose PR merged outside the line, mark closed PRs and open worktrees whose PR
+      // merged (hwt sync).
       const s = syncGitHub(main);
-      if (s.tasks_done.length + s.prs_closed.length + s.worktrees_merged.length + s.after_merge.length) {
-        log(`${main}: sync ${JSON.stringify({ tasks_done: s.tasks_done, prs_closed: s.prs_closed, worktrees_merged: s.worktrees_merged, after_merge: s.after_merge })}`);
+      if (s.tasks_done.length + s.prs_closed.length + s.worktrees_merged.length) {
+        log(`${main}: sync ${JSON.stringify({ tasks_done: s.tasks_done, prs_closed: s.prs_closed, worktrees_merged: s.worktrees_merged })}`);
       }
       const busy = workers.get(main);
       if (busy) {
