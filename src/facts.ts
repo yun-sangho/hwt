@@ -14,7 +14,7 @@ import { basename } from "./util.ts";
 export interface Fact {
   id: string;
   at: string;
-  /** The branch (a folder child: its name) the fact is about, and its worktree folder's name. */
+  /** The branch the fact is about, and its worktree folder's name. */
   branch: string;
   worktree: string;
   /** The task that branch runs, if any. */
@@ -60,7 +60,7 @@ export function factOwner(l: Ledger, f: Fact): string | null {
   return w && basename(w.path) === f.worktree ? (w.owner ?? null) : f.owner;
 }
 
-/** Whether <target> (a branch, a worktree folder name, or a folder child's name) is what fact f is about. */
+/** Whether <target> (a branch or a worktree folder name) is what fact f is about. */
 export function factIsAbout(f: Fact, target: string): boolean {
   return f.branch === target || f.worktree === target;
 }

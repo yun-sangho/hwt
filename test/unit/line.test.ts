@@ -1,6 +1,6 @@
 // Unit tests of the line's flow over runs: runQueue with an in-memory GitHub (LineIO) instead of git and gh, the
 // way test/fake/gh does them: a merge moves the base on, so open PRs fall behind; update-branch brings one up to
-// date and starts its CI again. The ledger and inbox are real files in a temp folder (not a git repo).
+// date and starts its CI again. The ledger and inbox are real files in a temp folder (its .git/hwt; not a real repo).
 // Stand-ins for git, gh and hc on PATH log every call: git and gh must never run, and hc says which terminals live.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -134,7 +134,8 @@ beforeAll(() => {
     writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${stubLog()}"\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
-  stub("git", "exit 1");
+  // The one git call answered: where the ledger is (<main>/.git/hwt, as in a repo).
+  stub("git", `[ "$*" = "rev-parse --path-format=absolute --git-common-dir" ] && { echo "$(pwd -P)/.git"; exit 0; }\nexit 1`);
   stub("gh", "exit 1");
   stub("hc", `case "$1" in ls) cat "${join(home, "terminals.json")}" ;; send) exit 0 ;; *) exit 1 ;; esac`);
   Object.assign(process.env, {
@@ -161,7 +162,7 @@ beforeEach(() => {
   });
 });
 // git and gh never ran: every call went through the in-memory GitHub. (The one git call finds where the ledger is:
-// the stand-in says "not a repo", so it is in XDG_STATE_HOME.)
+// the stand-in says <main>/.git.)
 afterEach(() => {
   let log = "";
   try {

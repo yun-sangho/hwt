@@ -64,7 +64,7 @@ describe("ledger stays true", () => {
     expect(status().ledger_drift).toBeUndefined();
     expect(status().worktrees.find((w: { branch: string }) => w.branch === "docs/r").ledger).toMatchObject({ hold_until: "reviewed" });
     // Its session reports; once the main handled it, the hold is over.
-    const id = json(hwt(["tell", "[done] research written up"], { cwd: wt })).id;
+    const id = json(hwt(["tell", "research written up"], { cwd: wt })).id;
     expect(status().ledger_drift).toBeUndefined();
     hwt(["ack", id]);
     const d = status().ledger_drift;

@@ -48,7 +48,7 @@ const LIVE_MERGE = (s: string) => !["done", "failed", "dropped"].includes(s);
  *   hold.ts). hwt doesn't release it: the main asks the person in one line whether it can go.
  * main: where to read the inbox for --until reviewed, and .hwt.json (without it, reviewed holds wait for the days).
  */
-export function ledgerDrift(l: Ledger, me: string, o: { git: boolean; main?: string; now?: number }): Drift[] {
+export function ledgerDrift(l: Ledger, me: string, o: { main?: string; now?: number }): Drift[] {
   const out: Drift[] = [];
   const mine = (owner: string | null | undefined) => owns(me, owner);
   const live = (b: string) => (l.merges ?? []).some((m) => m.branch === b && LIVE_MERGE(m.state));
@@ -73,30 +73,28 @@ export function ledgerDrift(l: Ledger, me: string, o: { git: boolean; main?: str
   }
   const check = { ledger: l, days: o.main ? holdAskDays(o.main) : 7, now: o.now, ...(o.main ? { reviewed: reviewedFrom(o.main) } : {}) };
   for (const [b, w] of Object.entries(l.worktrees)) {
-    if (w.state !== "active" || !w.hold || !mine(w.owner) || (o.git && !existsSync(w.path))) continue;
+    if (w.state !== "active" || !w.hold || !mine(w.owner) || !existsSync(w.path)) continue;
     const why = holdOver(b, w, check);
     if (!why) continue;
-    const wt = o.git ? basename(w.path) : b;
+    const wt = basename(w.path);
     const fix = isTalkHold(w)
       ? `ask the person in one line whether they are done talking with ${wt}'s session; yes: hwt rm --release-hold --person-said-done "<their words>" -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until <date>`
       : `ask the person in one line whether ${wt} can go; yes: hwt rm --release-hold -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until merged|reviewed|<date>`;
     out.push({ kind: "hold_over", branch: b, hold: w.hold.slice(0, 160), why, fix });
   }
-  if (o.git) {
-    const after = afterMergeRecords(l);
-    for (const x of after) {
-      if (!mine(l.worktrees[x.branch]?.owner)) continue;
-      out.push(...afterMergeDrift(x.branch, x.pr, x.path, x.after));
-    }
-    // Work after the merge says what to do with that worktree; worktree_merged's rm -D would lose it.
-    const afterBranches = new Set(after.map((x) => x.branch));
-    for (const [b, w] of Object.entries(l.worktrees)) {
-      if (w.state !== "active" || !mine(w.owner)) continue;
-      if (!existsSync(w.path)) out.push({ kind: "worktree_gone", branch: b, fix: `hwt rm ${b} (records it as removed)` });
-      // A held one is hold_over's: kept until the person says it can go.
-      else if (w.pr_merged && !live(b) && !afterBranches.has(b) && !w.hold) {
-        out.push({ kind: "worktree_merged", branch: b, pr: w.pr_merged, fix: `PR #${w.pr_merged} is merged: ask the person, then hwt rm -D --kill-agents ${basename(w.path)}` });
-      }
+  const after = afterMergeRecords(l);
+  for (const x of after) {
+    if (!mine(l.worktrees[x.branch]?.owner)) continue;
+    out.push(...afterMergeDrift(x.branch, x.pr, x.path, x.after));
+  }
+  // Work after the merge says what to do with that worktree; worktree_merged's rm -D would lose it.
+  const afterBranches = new Set(after.map((x) => x.branch));
+  for (const [b, w] of Object.entries(l.worktrees)) {
+    if (w.state !== "active" || !mine(w.owner)) continue;
+    if (!existsSync(w.path)) out.push({ kind: "worktree_gone", branch: b, fix: `hwt rm ${b} (records it as removed)` });
+    // A held one is hold_over's: kept until the person says it can go.
+    else if (w.pr_merged && !live(b) && !afterBranches.has(b) && !w.hold) {
+      out.push({ kind: "worktree_merged", branch: b, pr: w.pr_merged, fix: `PR #${w.pr_merged} is merged: ask the person, then hwt rm -D --kill-agents ${basename(w.path)}` });
     }
   }
   return out;

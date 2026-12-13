@@ -44,7 +44,7 @@ const mtime = (p: string) => {
  * The transcript of the Claude session in <cwds> (a checkout; its path as hwt and as the agent spelled it).
  * <session> is the ledger's id. A checkout with one agent (<follow>) follows it when it moved on: /clear, a
  * fork or a resume without the ledger knowing start a new transcript in the same folder, and the newest one is
- * that agent's. A shared folder (the main checkout, a plain-folder child) only trusts the id.
+ * that agent's. A shared folder (the main checkout) only trusts the id.
  */
 export function findTranscript(cwds: string[], session: string | null, follow: boolean): Found | null {
   const root = claudeProjects();

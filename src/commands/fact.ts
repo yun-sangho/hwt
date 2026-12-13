@@ -37,7 +37,7 @@ export function cmdFact(args: string[]): void {
   followBranch(main);
   const l = readLedger(main);
   const asMain = actsAsMain(main, l);
-  const own = asMain ? "" : childKey(main, l);
+  const own = asMain ? "" : childKey(main);
   let branch: string;
   let w: WorktreeRecord | undefined;
   if (a.opt.worktree) {
@@ -54,7 +54,7 @@ export function cmdFact(args: string[]): void {
     id: inboxId(),
     at: stamp(),
     branch,
-    worktree: w ? (w.kind === "folder" ? branch : basename(w.path)) : branch,
+    worktree: w ? basename(w.path) : branch,
     task: (l.tasks ?? []).filter((t) => t.branch === branch).at(-1)?.id ?? null,
     owner: ownerOf(l, branch),
     by: asMain ? "main" : "worktree",
@@ -75,7 +75,7 @@ function factLs(args: string[]): void {
   const a = parse(args, { opts: ["worktree", "grep", "limit"], flags: ["all"] }, LS_USAGE);
   const main = projectRoot();
   const l = readLedger(main);
-  const me = actsAsMain(main, l) ? selfId(l) : (ownerOf(l, childKey(main, l)) ?? "");
+  const me = actsAsMain(main, l) ? selfId(l) : (ownerOf(l, childKey(main)) ?? "");
   const limit = a.opt.limit !== undefined ? Number(a.opt.limit) : 50;
   if (!Number.isInteger(limit) || limit < 1) die(`--limit takes a positive number\nusage: ${LS_USAGE}`);
   let facts = readFacts(main);

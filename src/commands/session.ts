@@ -1,7 +1,7 @@
 // hwt claim / adopt / main / tell / inbox / ack / note / status / wait
 import { codexAdapter, sessionFromEnv } from "../agents.ts";
 import { samePath, worktreeList } from "../git.ts";
-import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts";
+import { childKey, findChild, projectRoot, workDir } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds, unackedInbox, updateLedger } from "../ledger.ts";
 import {
@@ -20,7 +20,6 @@ import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp, under } from "../util.ts";
 import { factLine, myFacts } from "../facts.ts";
 import { anyChild } from "./fact.ts";
-import { cmdDone, doneSummary } from "./done.ts";
 
 /**
  * hwt claim: this session is a main session. In the main checkout that is the default (the session-start hook
@@ -29,9 +28,8 @@ import { cmdDone, doneSummary } from "./done.ts";
  */
 export function cmdClaim(): void {
   const main = projectRoot();
-  const l = readLedger(main);
-  const k = childKey(main, l);
-  if (isGit(main) && !k && !samePath(workDir(main, l), main)) die("claim runs in the main checkout or a worktree hwt made");
+  const k = childKey(main);
+  if (!k && !samePath(workDir(), main)) die("claim runs in the main checkout or a worktree hwt made");
   printJson(claimMain(main, k || null));
 }
 
@@ -43,7 +41,7 @@ export function cmdAdopt(args: string[]): void {
   const l0 = readLedger(main);
   const me = selfId(l0);
   if (!me) die("no agent session or hc terminal to own the worktrees by");
-  if (!l0.mains[me]) claimMain(main, childKey(main, l0) || null, me);
+  if (!l0.mains[me]) claimMain(main, childKey(main) || null, me);
   const adopted: { branch: string; from: string | null }[] = [];
   updateLedger(main, (l) => {
     for (const a of args) {
@@ -65,7 +63,7 @@ export function cmdMain(): void {
   const main = projectRoot();
   const l = readLedger(main);
   const mine = myMain(main, l);
-  const owner = mine ? mine.id : ownerOf(l, childKey(main, l));
+  const owner = mine ? mine.id : ownerOf(l, childKey(main));
   process.stdout.write((owner ? liveTerminal(l.mains[owner]) : "") + "\n");
 }
 
@@ -80,9 +78,8 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after
   if (!text) die("usage: hwt tell <text>");
   const main = projectRoot();
   followBranch(main);
-  const l0 = readLedger(main);
-  const here = workDir(main, l0);
-  const branch = childKey(main, l0);
+  const here = workDir();
+  const branch = childKey(main);
   const me = herdr.myTerminal();
   const id = inboxId();
   let name = "";
@@ -91,7 +88,7 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after
     name = t?.name || t?.labels?.["hwt.worktree"] || "";
   }
   const session = sessionFromEnv();
-  // after: what follows the sender's name (a [done] report's state and what the main does about it).
+  // after: what follows the sender's name.
   const full = o.after ? `${text} — ${o.after}` : text;
   appendInbox(main, { id, at: stamp(), from: me, name, branch, path: here, session, text: full, ...(wake ? {} : { wake: false }) });
   // The sender's own session id fills a gap in the ledger (Codex's id is only known from inside).
@@ -106,7 +103,7 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after
   const to = o.logOnly ? [] : recipients(main, branch, l).filter((t) => t !== me);
   const w = l.worktrees[branch];
   const title = w?.title ?? "";
-  const who = w ? (w.kind === "folder" ? branch : basename(w.path)) : samePath(here, main) ? "" : basename(here);
+  const who = w ? basename(w.path) : samePath(here, main) ? "" : basename(here);
   let shown = text;
   if (who) shown += ` — ${who}${title ? `: ${title}` : ""}`;
   if (o.after) shown += ` — ${o.after}`;
@@ -118,11 +115,7 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after
 }
 
 export function cmdTell(args: string[]): void {
-  const text = args.join(" ");
-  // A working session's "[done] …" is the end of its work without a PR: hwt done carries its state with it.
-  const done = doneSummary(text);
-  if (done !== null) return cmdDone(done ? [done] : []);
-  printJson(tell(text));
+  printJson(tell(args.join(" ")));
 }
 
 /** This main's messages: addressed to it, from worktrees it owns, or from worktrees nobody owns. */
@@ -141,7 +134,7 @@ export function cmdInbox(args: string[]): void {
   const log = args.includes("--log");
   // A working session reads its own worktree's log (what the line did to its branch, like [base updated]).
   if (log && !process.env.HWT_ANYWHERE && !actsAsMain(main)) {
-    const branch = childKey(main, readLedger(main));
+    const branch = childKey(main);
     if (branch) {
       for (const m of logInbox(main).filter((x) => x.branch === branch)) process.stdout.write(JSON.stringify(m) + "\n");
       return;
@@ -254,7 +247,7 @@ export function cmdNote(args: string[]): void {
   if (a.opt.from !== undefined) {
     const hit = anyChild(readLedger(main), a.opt.from);
     if (!hit) die(`no worktree ${a.opt.from} in the ledger`);
-    from = hit[1].kind === "folder" ? hit[0] : basename(hit[1].path);
+    from = basename(hit[1].path);
   }
   const before = old ? [] : shownNotes(main, readLedger(main), { all: false }).notes;
   const note: Note = {
@@ -266,7 +259,7 @@ export function cmdNote(args: string[]): void {
   };
   updateLedger(main, (l) => {
     // A working session's note belongs to its main.
-    const owner = asMain ? selfId(l) : ownerOf(l, childKey(main, l));
+    const owner = asMain ? selfId(l) : ownerOf(l, childKey(main));
     note.owner = owner || null;
     if (old) for (const x of l.notes) if (x.at === old.at && x.text === old.text) x.replaced = note.at;
     l.notes.push(note);
@@ -324,13 +317,9 @@ export function cmdStatus(args: string[]): void {
   const main = projectRoot();
   fillCodexSessions(main);
   const live = herdr.terminals();
-  const git = isGit(main);
-  // Git: the checkouts git knows. Folder: the children the ledger has (they share folders, so git can't list them).
-  const wts = git
-    ? worktreeList(main)
-    : Object.entries(readLedger(main).worktrees).filter(([, w]) => w.state === "active").map(([b, w]) => ({ branch: b, path: w.path }));
+  const wts = worktreeList(main);
   let prs: { number: number; headRefName: string; state: string }[] | null = null;
-  if (a.flag.prs && git && has("gh")) {
+  if (a.flag.prs && has("gh")) {
     const r = run(["gh", "pr", "list", "--state", "all", "--limit", "40", "--json", "number,headRefName,state"], { cwd: main });
     try {
       prs = r.ok ? JSON.parse(r.out) : null;
@@ -346,7 +335,7 @@ export function cmdStatus(args: string[]): void {
   const cut = (t: string | undefined) => (full || !t || t.length <= 200 ? t : `${t.slice(0, 200)}… (hwt status --full)`);
   const unacked = myMessages(main, unackedInbox(main), l);
   markShown(main, unacked.map((m) => m.id));
-  const drift = ledgerDrift(l, me, { git, main });
+  const drift = ledgerDrift(l, me, { main });
   printJson(
     {
       me: me || null,
@@ -373,11 +362,11 @@ export function cmdStatus(args: string[]): void {
       // What working sessions did outside their branches or settled with the person on their screens, newest last.
       ...factsSummary(main, l, me, full ? 1000 : STATUS_FACTS),
       worktrees: wts
-        .filter((w) => !git || w.path !== main)
+        .filter((w) => w.path !== main)
         .map((w) => {
           // A session may have switched its worktree to another branch: the record is found by its path then.
           const r = l.worktrees[w.branch] ?? Object.values(l.worktrees).find((x) => x.state === "active" && x.path === w.path) ?? null;
-          const name = git ? basename(w.path) : w.branch;
+          const name = basename(w.path);
           const pr = prs?.find((p) => p.headRefName === w.branch);
           const owner = r?.owner ?? null;
           return {
@@ -385,17 +374,15 @@ export function cmdStatus(args: string[]): void {
             title: r?.title ?? null,
             label: name + (r?.title ? ` (${r.title})` : ""),
             branch: w.branch,
-            kind: r?.kind ?? (git ? "worktree" : "folder"),
             path: w.path,
             owner,
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r), ...talkSinceHoldField(r, live) } : {}), ...(r.done ? { done: r.done } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r), ...talkSinceHoldField(r, live) } : {}) }
               : null,
-            // A folder child shares its folder: only its own terminal is its.
             terminals: live
-              .filter((t) => (git ? under(t.cwd, w.path) : t.address === r?.terminal))
+              .filter((t) => under(t.cwd, w.path))
               .map((t) => ({ address: t.address, agent: t.agent ?? null, status: herdr.statusWord(t) })),
             pr: prs ? (pr ? { number: pr.number, state: pr.state } : null) : null,
           };
@@ -510,10 +497,9 @@ export function cmdMains(args: string[]): void {
 export function cmdSync(args: string[]): void {
   parse(args, {}, "hwt sync");
   const main = projectRoot();
-  if (!isGit(main)) die("hwt sync compares a git repo with GitHub");
   const r = syncGitHub(main, { force: true });
   const l = readLedger(main);
-  printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { git: true, main }) }, true);
+  printJson({ ...r, ledger_drift: ledgerDrift(l, selfId(l), { main }) }, true);
 }
 
 /**

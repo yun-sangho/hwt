@@ -7,7 +7,7 @@ import { realpath } from "../git.ts";
 import { hcReads } from "../guard.ts";
 import * as herdr from "../herdr.ts";
 import { readLedger } from "../ledger.ts";
-import { findChild, isGit, projectRoot } from "../project.ts";
+import { findChild, projectRoot } from "../project.ts";
 import { peekScreen } from "../screen.ts";
 import { findTranscript, parseSince, readTranscript, render, select } from "../transcript.ts";
 import { basename, die, printJson } from "../util.ts";
@@ -25,7 +25,7 @@ const CHARS = 800;
 interface Target {
   /** Its agent terminal: the target itself, or the live agent in the worktree. Null when none is live. */
   terminal: herdr.Terminal | null;
-  /** The worktree's name (or a folder child's), when the target is one. */
+  /** The worktree's name, when the target is one. */
   worktree: string | null;
   /** Where the session works: transcripts are kept by this folder. */
   dir: string | null;
@@ -37,34 +37,33 @@ interface Target {
   solo: boolean;
 }
 
-/** <target>: a terminal address or name, a worktree, a branch or a folder child. */
+/** <target>: a terminal address or name, a worktree or a branch. */
 function resolve(target: string): Target {
   const all = herdr.allTerminals() ?? [];
   const main = projectRoot();
   const l = readLedger(main);
-  const git = isGit(main);
   const direct = herdr.findTerminal(all, target);
   if (direct) {
     // A worktree's or main's terminal: the ledger knows its session.
     const hit =
       Object.entries(l.worktrees).find(([, w]) => w.state === "active" && w.terminal === direct.address) ??
-      (git && direct.cwd ? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && w.kind !== "folder" && w.path === direct.cwd) : undefined);
+      (direct.cwd ? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && w.path === direct.cwd) : undefined);
     if (hit) {
-      const [name, w] = hit;
-      return { terminal: direct, worktree: git ? basename(w.path) : name, dir: w.path, session: w.session, agent: w.agent ?? null, solo: w.kind !== "folder" };
+      const [, w] = hit;
+      return { terminal: direct, worktree: basename(w.path), dir: w.path, session: w.session, agent: w.agent ?? null, solo: true };
     }
     const m = Object.values(l.mains).find((x) => x.terminal === direct.address);
     return { terminal: direct, worktree: null, dir: m?.path ?? direct.cwd ?? null, session: m?.session ?? null, agent: null, solo: false };
   }
   const hit = findChild(l, target);
-  const dir = hit?.[1].path ?? (git ? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target)) : null);
-  if (!dir || !existsSync(dir)) die(`no terminal or worktree ${target}`);
+  const dir = hit?.[1].path ?? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target));
+  if (!existsSync(dir)) die(`no terminal or worktree ${target}`);
   const w = hit?.[1];
-  const label = git ? basename(dir) : (hit?.[0] ?? target);
+  const label = basename(dir);
   const t =
     all.find((x) => herdr.isLive(x) && herdr.isCodingAgent(x) && herdr.inDir(x, dir)) ??
     (w?.terminal ? herdr.findTerminal(all, w.terminal) : null);
-  return { terminal: t, worktree: label, dir, session: w?.session ?? null, agent: w?.agent ?? null, solo: w?.kind !== "folder" && git };
+  return { terminal: t, worktree: label, dir, session: w?.session ?? null, agent: w?.agent ?? null, solo: true };
 }
 
 const who = (t: Target) => {

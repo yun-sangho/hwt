@@ -11,9 +11,7 @@ makes a checkout at `~/.herdr/worktrees/<repo>/feat-login`, runs the repo's setu
 space with an agent (Claude Code by default) working on the task. The branch starts from the fresh upstream when the checkout is behind it, else from HEAD. `hwt rm feat/login -D` closes the space
 and removes the checkout and branch.
 
-Outside git, `hwt new docs --task "…"` opens the child in the same folder (or `--dir sub`) with no checkout:
-children share the files, hwt tells them apart by the `HWT_CHILD`/`HWT_PROJECT` it starts them with, and the
-ledger lives in `~/.local/state/hwt/projects/`. Everything but the merge line works the same.
+hwt needs a git repo; for a plain folder see [Plain folders](#plain-folders).
 
 On top of that, hwt has an optional **main-session workflow**: main sessions talk to you, keep the task
 list, hand work to agents in worktrees, and merge their PRs one at a time. There can be several mains, each
@@ -103,7 +101,7 @@ Worktrees
 
 ```
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                 [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--dir D] [--no-space]
+                 [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
                  [--no-hooks] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
 hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
@@ -141,7 +139,6 @@ hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
 hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
-hwt done [TEXT]
 hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
@@ -283,12 +280,9 @@ every main's; `--worktree`, `--grep`, `--limit`, default the newest 50). `hwt st
 `hwt new`, `hwt task decide`, `hwt line approve` and `[merge approval]` requests bring the facts about their branch,
 task or PR (`related_facts`). A main checks `hwt fact ls --grep WORD` before saying something isn't done.
 
-A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) says so
-with `hwt done "what came of it"` (or `hwt tell "[done] …"`): nothing else would ever clean up its worktree. It
-wakes the main with what is still only in the worktree (uncommitted files, commits not pushed, commits not in the
-base) and the `hwt rm` that would remove it, `-f`/`-D` only for what is there to lose; the main asks the person
-first, and a held worktree keeps its hold rule. The worktree records it (`done` in `hwt status`). A branch in the
-merge line can't report done: the line cleans it up after the merge.
+A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) tells its
+main once with `hwt tell "<what came of it>"`: nothing else would ever clean up its worktree. The main asks the
+person before it removes the worktree, and a held worktree keeps its hold rule.
 
 A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
 keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
@@ -332,8 +326,8 @@ handles session ids, so a lost session can be reopened with `hwt new <branch> --
 ## Agent integration
 
 ```sh
-hwt install claude --lang ko     # or en; claude | codex | all
-hwt install all --dry-run        # show what would change
+hwt install claude --lang ko     # or en ("all" is the same as claude)
+hwt install claude --dry-run     # show what would change
 hwt uninstall claude
 ```
 
@@ -350,12 +344,38 @@ hwt uninstall claude
     `bash -c`, `eval`, `$(…)`, after `timeout`/`env`); `grep "hc read"` doesn't, and neither does a here-document's
     text (`hwt new --task "$(cat <<'EOF' … EOF)"`) unless a shell reads it (`bash <<EOF`). If the hook fails or hc doesn't
     answer, the command goes through.
-- **Codex**: writes the skill to `~/.codex/skills/hwt/SKILL.md` and a marked block to `~/.codex/AGENTS.md`.
-  Codex has no session-start hook, so the block tells it to run `hwt hook session-start` itself, and to read
-  other sessions with `hwt peek` (there is no hook to enforce it). Your own
-  text in AGENTS.md is left alone; only the block between the `hwt:begin` / `hwt:end` markers is managed.
-- Running it again is safe; it changes only what differs. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured.
-  `hwt doctor` reports whether both are installed.
+- Running it again is safe; it changes only what differs. `CLAUDE_CONFIG_DIR` is honoured. `hwt doctor`
+  reports whether it is installed.
+
+## Codex
+
+`hwt new <branch> --agent codex` works: the adapter turns off Codex's sandbox (it can't write a linked worktree's
+git metadata), opens it in the worktree, and finds its session so `--resume-from` can reopen it. hwt doesn't
+install anything into Codex. To give it the rules, copy the skill:
+
+```sh
+mkdir -p ~/.codex/skills && cp -R skills/hwt ~/.codex/skills/hwt   # SKILL.ko.md for Korean: rename it SKILL.md
+```
+
+and paste this block into `~/.codex/AGENTS.md`. Codex has no hooks, so the block stands in for the SessionStart
+hook (and for the hook that turns `hc read` into `hwt peek`):
+
+```md
+## hwt (worktrees and the main-session workflow)
+
+- Make and remove worktrees only with `hwt`, never `git worktree add`. Full usage: the `hwt` skill (`~/.codex/skills/hwt/SKILL.md`).
+- When a session starts in a git repo, first run `hwt hook session-start`: it says whether this session is the main session or a working session and what the ledger holds. Follow it (no output: the repo doesn't use the hwt workflow).
+- See what another session is doing with `hwt peek <worktree|terminal>`, never `hc read`: its conversation by default (messages and answers), `--tools`, `--thinking` or `--screen` only when needed (the screen leaves out the input box, an unsent draft).
+- A working session reaches the main only with `hwt tell "[…] …"` and never works around the main checkout's git state (`GIT_DIR` …); if a commit is blocked, tell the person.
+- Don't use `-f` (discard changes) or `-D` (delete the branch) on removal without the person's permission.
+```
+
+## Plain folders
+
+hwt needs a git repo: in a plain folder its commands stop with `not a git repository` (the session-start hook
+stays silent). For agents working side by side in a plain folder, start them with `hc` in the same folder (the
+`hc-delegate` skill) and talk with `hc send`. They share the files, so give each a different file or subfolder.
+Don't `git init` the folder unless the person asks for it; once it is a git repo, use `hwt new` as usual.
 
 ## Development
 

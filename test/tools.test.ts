@@ -1,90 +1,29 @@
-// End-to-end tests of plain folders, init/doctor/hooks, install.
+// End-to-end tests of init/doctor/hooks, install, and what hwt says outside a git repo.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox } from "./helpers.ts";
+import { dir, repo, env, sh, hwt, json, ledger, config, sandbox } from "./helpers.ts";
 
 sandbox();
 describe("plain folder (no git)", () => {
   let plain: string;
-  const m1 = { HC_TERMINAL_ID: "m1" };
-  const at = (e: Record<string, string> = {}, cwd = plain) => ({ cwd, env: { ...e } });
-  const stateRoot = () => join(dir, "state", "hwt", "projects");
-  const ledgerOf = () => {
-    const [d] = require("node:fs").readdirSync(stateRoot()) as string[];
-    return JSON.parse(readFileSync(join(stateRoot(), d!, "ledger.json"), "utf8"));
-  };
 
   beforeEach(() => {
     plain = join(dir, "plain");
-    sh(["mkdir", "-p", join(plain, "sub")], dir);
+    sh(["mkdir", "-p", plain], dir);
     env.XDG_STATE_HOME = join(dir, "state");
-    const s = fake();
-    s.terminals.push({ address: "m1", name: null, agent: "claude-code", status: "done", state: "live", cwd: plain, labels: {}, parent: null, created_ms: 1 });
-    writeFileSync(env.HWT_FAKE_STATE!, JSON.stringify(s));
   });
 
-  test("a child opens in the folder with its name and project; tell, send, status, rm", () => {
-    const o = json(hwt(["new", "docs", "--task", "write the docs", "--title", "Docs"], at(m1)));
-    expect(o).toMatchObject({ path: plain, branch: "docs", kind: "folder", owner: "m1", terminal: "t100", name: "docs" });
-    const call = fake().calls.find((c) => c.cmd === "space.new")!;
-    const argv = call.arg.argv as string[];
-    expect(call.arg).toMatchObject({ folder: plain, name: "Docs", tab: "docs" });
-    expect(argv.slice(0, 4)).toEqual(["env", `HWT_PROJECT=${plain}`, "HWT_CHILD=docs", "claude"]);
-    expect(argv.at(-1)).toContain('child session "docs"');
-    // The ledger lives outside the folder; the maker became a main.
-    expect(existsSync(join(plain, ".git"))).toBe(false);
-    expect(ledgerOf().worktrees.docs).toMatchObject({ kind: "folder", owner: "m1", space: "sp100", terminal: "t100" });
-    expect(Object.keys(ledgerOf().mains)).toEqual(["m1"]);
-    // The child, in the same folder, reaches its main; it can't make children of its own.
-    const child = at({ HC_TERMINAL_ID: "t100", HWT_CHILD: "docs", HWT_PROJECT: plain });
-    expect(json(hwt(["tell", "[done] README"], child))).toMatchObject({ main: "m1", owner: "m1", delivered: true });
-    expect(fake().sent.at(-1)!.text).toStartWith("[done] README — docs: Docs");
-    expect(hwt(["inbox"], at(m1)).out).toContain("[done] README");
-    expect(hwt(["new", "more", "--agent", "none"], child).err).toContain("main session");
-    expect(hwt(["inbox"], child).code).toBe(1);
-    // Found by its terminal even without HWT_CHILD/HWT_PROJECT (say a shell that dropped them), in its folder.
-    expect(json(hwt(["tell", "x"], at({ HC_TERMINAL_ID: "t100" })))).toMatchObject({ owner: "m1" });
-    expect(json(hwt(["send", "docs", "next part"], at(m1)))).toMatchObject({ worktree: "docs", terminal: "t100" });
-    const st = json(hwt(["status"], at(m1)));
-    expect(st.worktrees).toHaveLength(1);
-    expect(st.worktrees[0]).toMatchObject({ branch: "docs", kind: "folder", mine: true, terminals: [{ address: "t100" }] });
-    // rm closes its space and terminal only; the folder (and the main's terminal there) stay.
-    expect(hwt(["rm", "docs"], at(m1)).err).toContain("agent is live");
-    expect(json(hwt(["rm", "docs", "--kill-agents"], at(m1)))).toMatchObject({ spaces_closed: 1, terminals_killed: 1 });
-    expect(hwt(["rm", "docs", "--kill-agents"], at(m1)).err).toContain("already removed");
-    expect(existsSync(plain)).toBe(true);
-    expect(fake().terminals.find((t) => t.address === "m1")!.state).toBe("live");
-    expect(ledgerOf().worktrees.docs.state).toBe("removed");
-  });
-
-  test("--dir, a promoted folder child, and what needs git", () => {
-    const o = json(hwt(["new", "api", "--dir", "sub", "--agent", "none"], at(m1)));
-    expect(o.path).toBe(join(plain, "sub"));
-    const argv = fake().calls[0]!.arg.argv as string[];
-    expect(argv.slice(3)).toEqual(["sh", "-c", 'exec "${SHELL:-/bin/sh}" -l']);
-    expect(hwt(["new", "api"], at(m1)).err).toContain("child api exists");
-    expect(hwt(["new", "x", "--no-space"], at(m1)).err).toContain("plain folder");
-    expect(hwt(["mq", "ls"], at(m1)).err).toContain("needs a git repository");
-    // The child becomes a main of its own and makes its own children.
-    const child = at({ HC_TERMINAL_ID: "t100", HWT_CHILD: "api", HWT_PROJECT: plain }, join(plain, "sub"));
-    expect(json(hwt(["claim"], child))).toMatchObject({ id: "t100", promoted_from: "m1" });
-    expect(ledgerOf().worktrees.api).toMatchObject({ self_main: true, owner: "t100" });
-    expect(json(hwt(["new", "api-tests", "--agent", "none"], child))).toMatchObject({ owner: "t100", path: plain });
-    expect(hwt(["inbox", "--log"], at(m1)).out).toContain("[now a main] sub (api)");
-  });
-
-  test("hook: silent in an unconfigured folder (no ledger left behind); a child gets its briefing", () => {
-    expect(hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: plain, session_id: "s1" }) }).out).toBe("");
-    expect(existsSync(stateRoot())).toBe(false);
-    hwt(["new", "docs", "--agent", "none"], at(m1));
-    const w = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: plain, session_id: "c1" }), env: { HWT_CHILD: "docs", HWT_PROJECT: plain } });
-    expect(w.out).toContain("working session of plain (worktree docs");
-    expect(w.out).toContain('child session "docs"');
-    // With a .hwt.json, sessions in the folder are mains.
+  test("hwt needs a git repo: commands stop and point to the README; the hook stays silent and leaves nothing", () => {
+    for (const args of [["new", "docs", "--agent", "none"], ["status"], ["tell", "x"], ["line", "ls"], ["init"]]) {
+      const r = hwt(args, { cwd: plain });
+      expect(r.code, args.join(" ")).toBe(1);
+      expect(r.err, args.join(" ")).toContain('not a git repository — for a plain folder, see README "Plain folders"');
+    }
     writeFileSync(join(plain, ".hwt.json"), JSON.stringify({ mainSession: true }));
-    const m = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: join(plain, "sub"), session_id: "s2" }) });
-    expect(m.out).toContain("main session of plain");
+    const h = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: plain, session_id: "s1" }) });
+    expect(h).toMatchObject({ code: 0, out: "" });
+    expect(existsSync(join(dir, "state", "hwt", "projects"))).toBe(false);
   });
 });
 
@@ -232,23 +171,13 @@ describe("install / uninstall", () => {
     expect(readFileSync(join(claude(), "settings.json"), "utf8")).toBe("{ not json");
   });
 
-  test("codex: skill + marked AGENTS.md block, kept apart from the person's own text", () => {
-    const codex = join(dir, ".codex");
-    sh(["mkdir", "-p", codex]);
-    writeFileSync(join(codex, "AGENTS.md"), "# My rules\n\n- be brief\n");
-    const r = json(hwt(["install", "codex", "--lang", "ko"]));
-    expect(r.actions.map((x: { change: string }) => x.change)).toEqual(["create", "update"]);
-    let md = readFileSync(join(codex, "AGENTS.md"), "utf8");
-    expect(md).toStartWith("# My rules\n\n- be brief\n\n<!-- hwt:begin");
-    expect(md).toContain("hwt hook session-start");
-    expect(json(hwt(["install", "codex", "--lang", "ko"])).actions.map((x: { change: string }) => x.change)).toEqual(["unchanged", "unchanged"]);
-    hwt(["install", "codex", "--lang", "en"]);
-    md = readFileSync(join(codex, "AGENTS.md"), "utf8");
-    expect(md.match(/hwt:begin/g)).toHaveLength(1);
-    expect(md).toContain("Make and remove worktrees only with");
-    hwt(["uninstall", "codex"]);
-    expect(readFileSync(join(codex, "AGENTS.md"), "utf8")).toBe("# My rules\n\n- be brief\n");
-    expect(existsSync(join(codex, "skills", "hwt"))).toBe(false);
+  test("codex: no install (README \"Codex\" says what to copy); all is claude", () => {
+    const r = hwt(["install", "codex"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('README "Codex"');
+    expect(existsSync(join(dir, ".codex"))).toBe(false);
+    const all = json(hwt(["install", "all", "--dry-run"]));
+    expect(all.actions.map((x: { target: string }) => x.target)).toEqual(["claude", "claude", "claude"]);
   });
 
   test("uninstall leaves a skill that isn't hwt's", () => {

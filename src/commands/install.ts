@@ -1,9 +1,7 @@
-// hwt install / uninstall claude|codex|all: put hwt's skill and session-start wiring where the agents look.
-//   Claude Code: <claude dir>/skills/hwt/SKILL.md + hooks in <claude dir>/settings.json: SessionStart (the
-//                session's role and ledger) and PreToolUse on Bash (hc read of an agent terminal → hwt peek)
-//   Codex:       <codex dir>/skills/hwt/SKILL.md + a marked block in <codex dir>/AGENTS.md (Codex has no
-//                session-start hook, so the block tells it to run `hwt hook session-start` itself)
-// Every write is idempotent; settings.json and AGENTS.md are backed up before they change.
+// hwt install / uninstall claude: put hwt's skill and session-start wiring where Claude Code looks:
+// <claude dir>/skills/hwt/SKILL.md + hooks in <claude dir>/settings.json: SessionStart (the session's role and
+// ledger) and PreToolUse on Bash (hc read of an agent terminal → hwt peek). Codex: README "Codex" says what to copy.
+// Every write is idempotent; settings.json is backed up before it changes.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,12 +12,12 @@ import { langFor, type Lang } from "../config.ts";
 import { selfCommand } from "../messages.ts";
 import { die, printJson, shQuote } from "../util.ts";
 
-const USAGE = "hwt install|uninstall claude|codex|all [--lang en|ko] [--dry-run]";
+const USAGE = "hwt install|uninstall claude [--lang en|ko] [--dry-run]   (all: the same as claude)";
 
 export type Change = "create" | "update" | "unchanged" | "remove" | "absent";
 
 export interface Action {
-  target: "claude" | "codex";
+  target: "claude";
   what: string;
   path: string;
   change: Change;
@@ -27,7 +25,6 @@ export interface Action {
 }
 
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-export const codexDir = () => process.env.CODEX_HOME || join(homedir(), ".codex");
 
 export const skillText = (lang: Lang) => (lang === "ko" ? skillKo : skillEn);
 
@@ -196,70 +193,12 @@ export function claudeHooksMissing(): string[] {
   return HOOKS.filter((h) => !(s.hooks?.[h.event] ?? []).some((g) => (g.hooks ?? []).some((e) => isOursOrLegacy(e.command, h)))).map(hookWhat);
 }
 
-// ---- Codex --------------------------------------------------------------------------------
-
-const BEGIN = "<!-- hwt:begin (managed by `hwt install codex`; edits here are overwritten) -->";
-const END = "<!-- hwt:end -->";
-
-export function codexBlock(lang: Lang): string {
-  const self = selfCommand();
-  const body =
-    lang === "ko"
-      ? `## hwt (워크트리·메인 세션 작업 방식)
-
-- 워크트리는 \`hwt\` 로만 만들고 지운다. \`git worktree add\` 를 직접 쓰지 않는다. 사용법 전체는 \`hwt\` 스킬(\`${join(codexDir(), "skills", "hwt", "SKILL.md")}\`).
-- git 레포에서 세션을 시작하면 먼저 \`${self} hook session-start\` 를 실행해 이 세션이 메인 세션인지 작업 세션인지, 장부에 무엇이 있는지 확인하고 그 안내를 따른다(출력이 없으면 hwt 작업 방식이 아닌 레포다).
-- 다른 세션이 하는 일은 \`hc read\` 가 아니라 \`hwt peek <worktree|terminal>\` 로 본다: 기본은 대화(메시지와 답)만, 필요할 때만 \`--tools\`·\`--thinking\`·\`--screen\`(입력창의 초안은 빼고 보여 준다).
-- 작업 세션은 메인에게 \`hwt tell "[…] …"\` 로만 보내고, \`GIT_DIR\` 등으로 메인 체크아웃의 git 상태를 우회해 고치지 않는다(커밋이 막히면 사용자에게 알린다).
-- 지울 때 \`-f\`(변경 버림)·\`-D\`(브랜치 삭제)는 사용자 허락 없이 쓰지 않는다.`
-      : `## hwt (worktrees and the main-session workflow)
-
-- Make and remove worktrees only with \`hwt\`, never \`git worktree add\`. Full usage: the \`hwt\` skill (\`${join(codexDir(), "skills", "hwt", "SKILL.md")}\`).
-- When a session starts in a git repo, first run \`${self} hook session-start\`: it says whether this session is the main session or a working session and what the ledger holds. Follow it (no output: the repo doesn't use the hwt workflow).
-- See what another session is doing with \`hwt peek <worktree|terminal>\`, never \`hc read\`: its conversation by default (messages and answers), \`--tools\`, \`--thinking\` or \`--screen\` only when needed (the screen leaves out the input box, an unsent draft).
-- A working session reaches the main only with \`hwt tell "[…] …"\` and never works around the main checkout's git state (\`GIT_DIR\` …); if a commit is blocked, tell the person.
-- Don't use \`-f\` (discard changes) or \`-D\` (delete the branch) on removal without the person's permission.`;
-  return `${BEGIN}\n${body}\n${END}`;
-}
-
-const blockRe = () => new RegExp(`${escape(BEGIN.slice(0, 15))}[\\s\\S]*?${escape(END)}\\n?`);
-function escape(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function syncCodexBlock(lang: Lang, dry: boolean): Action {
-  const path = join(codexDir(), "AGENTS.md");
-  const before = existsSync(path) ? readFileSync(path, "utf8") : null;
-  const block = codexBlock(lang) + "\n";
-  let after: string;
-  if (before === null) after = block;
-  else if (blockRe().test(before)) after = before.replace(blockRe(), block);
-  else after = before.replace(/\n*$/, "\n\n") + block;
-  if (after === before) return { target: "codex", what: "AGENTS.md block", path, change: "unchanged" };
-  write(path, after, dry, true);
-  return { target: "codex", what: "AGENTS.md block", path, change: before === null ? "create" : "update" };
-}
-
-export function removeCodexBlock(dry: boolean): Action {
-  const path = join(codexDir(), "AGENTS.md");
-  if (!existsSync(path)) return { target: "codex", what: "AGENTS.md block", path, change: "absent" };
-  const before = readFileSync(path, "utf8");
-  if (!blockRe().test(before)) return { target: "codex", what: "AGENTS.md block", path, change: "absent" };
-  const after = before.replace(blockRe(), "").replace(/\n{3,}$/, "\n\n").replace(/\n+$/, "\n");
-  write(path, after, dry, true);
-  return { target: "codex", what: "AGENTS.md block", path, change: "remove" };
-}
-
-export function codexBlockInstalled(): boolean {
-  const path = join(codexDir(), "AGENTS.md");
-  return existsSync(path) && blockRe().test(readFileSync(path, "utf8"));
-}
-
 // ---- Commands -----------------------------------------------------------------------------
 
-function targets(t: string | undefined): ("claude" | "codex")[] {
-  if (t === "claude" || t === "codex") return [t];
-  if (t === "all") return ["claude", "codex"];
+/** The one target: claude ("all" is kept as its old name). Codex is wired by hand (README "Codex"). */
+function checkTarget(t: string | undefined): void {
+  if (t === "claude" || t === "all") return;
+  if (t === "codex") die('hwt doesn\'t install into Codex: see README "Codex" for the skill and the AGENTS.md block to copy');
   die(`usage: ${USAGE}`);
 }
 
@@ -267,32 +206,19 @@ export function cmdInstall(args: string[]): void {
   const a = parse(args, { opts: ["lang"], flags: ["dry-run"] }, USAGE);
   const lang: Lang = a.opt.lang === "ko" || a.opt.lang === "en" ? a.opt.lang : a.opt.lang ? die("--lang is en or ko") : langFor(null);
   const dry = !!a.flag["dry-run"];
-  const actions: Action[] = [];
-  for (const t of targets(a.pos[0])) {
-    if (t === "claude") {
-      actions.push(syncFile("claude", "skill", join(claudeDir(), "skills", "hwt", "SKILL.md"), skillText(lang), dry));
-      actions.push(...syncClaudeHooks(dry));
-    } else {
-      actions.push(syncFile("codex", "skill", join(codexDir(), "skills", "hwt", "SKILL.md"), skillText(lang), dry));
-      actions.push(syncCodexBlock(lang, dry));
-    }
-  }
+  checkTarget(a.pos[0]);
+  const actions: Action[] = [
+    syncFile("claude", "skill", join(claudeDir(), "skills", "hwt", "SKILL.md"), skillText(lang), dry),
+    ...syncClaudeHooks(dry),
+  ];
   printJson({ lang, dry_run: dry, actions }, true);
 }
 
 export function cmdUninstall(args: string[]): void {
   const a = parse(args, { flags: ["dry-run"] }, USAGE);
   const dry = !!a.flag["dry-run"];
-  const actions: Action[] = [];
-  for (const t of targets(a.pos[0])) {
-    if (t === "claude") {
-      actions.push(removeSkill("claude", join(claudeDir(), "skills", "hwt"), dry));
-      actions.push(...removeClaudeHooks(dry));
-    } else {
-      actions.push(removeSkill("codex", join(codexDir(), "skills", "hwt"), dry));
-      actions.push(removeCodexBlock(dry));
-    }
-  }
+  checkTarget(a.pos[0]);
+  const actions: Action[] = [removeSkill("claude", join(claudeDir(), "skills", "hwt"), dry), ...removeClaudeHooks(dry)];
   printJson({ dry_run: dry, actions }, true);
 }
 

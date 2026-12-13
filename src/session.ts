@@ -6,7 +6,7 @@
 import { basename } from "./util.ts";
 import { mainConfig, langFor } from "./config.ts";
 import { currentBranch, samePath, toplevel } from "./git.ts";
-import { childKey, isGit, workDir } from "./project.ts";
+import { childKey, workDir } from "./project.ts";
 import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type InboxMessage, type Ledger, type MainRecord, type Note } from "./ledger.ts";
 import { sessionFromEnv } from "./agents.ts";
@@ -50,14 +50,13 @@ export function owns(me: string, owner: string | null | undefined): boolean {
  * (and the tasks and notes of that branch) to the branch it is on now. Returns the key it is under.
  */
 export function followBranch(main: string): string {
-  if (!isGit(main)) return "";
   const top = toplevel();
   if (!top || samePath(top, main)) return "";
   const b = currentBranch(top);
   if (!b || readLedger(main).worktrees[b]) return b;
   updateLedger(main, (l) => {
     if (l.worktrees[b]) return;
-    const old = Object.entries(l.worktrees).find(([, w]) => w.state === "active" && w.kind !== "folder" && samePath(w.path, top))?.[0];
+    const old = Object.entries(l.worktrees).find(([, w]) => w.state === "active" && samePath(w.path, top))?.[0];
     if (!old) return;
     l.worktrees[b] = l.worktrees[old]!;
     delete l.worktrees[old];
@@ -82,18 +81,15 @@ export function liveTerminal(r: MainRecord | undefined): string {
 export function myMain(main: string, l = readLedger(main)): { id: string; record: MainRecord } | null {
   const id = selfId(l);
   const r = id ? l.mains[id] : undefined;
-  return r && samePath(r.path, workDir(main, l)) ? { id, record: r } : null;
+  return r && samePath(r.path, workDir()) ? { id, record: r } : null;
 }
 
 /**
- * Whether this caller acts as a main: a claimed main, or anyone who isn't a child session (in a git repo: anyone
- * in the main checkout; in a folder: anyone hwt didn't start as a child).
+ * Whether this caller acts as a main: a claimed main, or anyone in the main checkout.
  */
 export function actsAsMain(main: string, l = readLedger(main)): boolean {
   if (myMain(main, l)) return true;
-  const k = childKey(main, l);
-  if (isGit(main)) return !k && samePath(workDir(main, l), main);
-  return !k;
+  return !childKey(main) && samePath(workDir(), main);
 }
 
 export interface Claim {
@@ -107,7 +103,7 @@ export interface Claim {
 }
 
 /**
- * Register the caller as a main session: in the project root, or as child <child> (a worktree or folder child)
+ * Register the caller as a main session: in the project root, or as child <child> (a worktree)
  * whose session becomes a main of its own (it then owns that child record, and its old main is told). Other
  * mains stay mains.
  * A main whose terminal this caller now has is gone (one agent per terminal): its worktrees, tasks and notes
@@ -375,11 +371,10 @@ export function readsMessage(l: Ledger, me: string, m: InboxMessage): boolean {
  */
 export function mainOnly(main: string, cmd: "new" | "rm" | "adopt" | "inbox" | "ack" | "wait" | "note" | "hold"): void {
   if (process.env.HWT_ANYWHERE) return;
-  // A folder child is always a child, config or not: it shares the folder, so nothing else keeps it in its lane.
-  if (!isMainSessionRepo(main) && !(process.env.HWT_CHILD && !isGit(main))) return;
+  if (!isMainSessionRepo(main)) return;
   const l = readLedger(main);
   if (actsAsMain(main, l)) return;
-  const owner = ownerOf(l, childKey(main, l));
+  const owner = ownerOf(l, childKey(main));
   const now = owner ? liveTerminal(l.mains[owner]) : "";
   die(messages(langFor(main)).mainOnly(main, cmd, now));
 }

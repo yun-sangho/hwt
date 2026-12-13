@@ -1,11 +1,11 @@
 // hwt new / rm / ls / send / title
 import { existsSync, rmdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { parse } from "../args.ts";
 import { adapterFor } from "../agents.ts";
 import { activeLimit, checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot, type RepoConfig } from "../config.ts";
 import { currentBranch, git, gitOut, isDirty, newBranchStart, realpath, samePath, toplevel, worktreeList } from "../git.ts";
-import { childKey, findChild, isGit, projectRoot } from "../project.ts";
+import { childKey, findChild, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
@@ -16,7 +16,7 @@ import { talkSinceHeld } from "../talk.ts";
 import { askCleanup, askState, cleanupAskSeconds } from "../cleanup.ts";
 import { basename, die, lines, pidAlive, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
-const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--over-limit]";
+const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--no-space] [--no-hooks] [--over-limit]";
 
 export function worktreePath(main: string, branchOrName: string): string {
   const base = join(worktreesRoot(), basename(main));
@@ -45,7 +45,7 @@ export function overLimit(
   const max = activeLimit(m);
   if (!max) return null;
   const open = Object.entries(worktrees).filter(
-    ([b, w]) => b !== except && w.state === "active" && w.kind !== "folder" && !w.self_main && exists(w.path),
+    ([b, w]) => b !== except && w.state === "active" && !w.self_main && exists(w.path),
   );
   if (open.length < max) return null;
   return (
@@ -59,7 +59,7 @@ export function cmdNew(args: string[]): void {
   const a = parse(
     args,
     {
-      opts: ["agent", "task", "title", "task-id", "resume-from", "dir", "hold", "verify", "until"],
+      opts: ["agent", "task", "title", "task-id", "resume-from", "hold", "verify", "until"],
       flags: ["fork", "no-space", "no-hooks", "light", "over-limit"],
       // Herdr starts every worktree agent on its own (no parent) and can't name a terminal; these are
       // accepted so old callers keep working. `hc run` is the way to get a child agent.
@@ -80,21 +80,9 @@ export function cmdNew(args: string[]): void {
   const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
 
   const main = projectRoot();
-  // In a git repo every child gets a worktree; in a plain folder it opens in the folder (or --dir), sharing it.
-  const folder = !isGit(main);
-  if (folder) {
-    if (nospace) die("a plain folder has no checkout to make: a child here is its Herdr space (drop --no-space)");
-    if (!/^[A-Za-z0-9._/-]+$/.test(branch)) die(`invalid child name: ${branch} (letters, digits, . _ / -)`);
-  } else {
-    if (a.opt.dir) die("--dir is for plain folders; in a git repo the child gets a worktree");
-    if (!git(["check-ref-format", "--branch", branch]).ok) die(`invalid branch name: ${branch}`);
-  }
+  if (!git(["check-ref-format", "--branch", branch]).ok) die(`invalid branch name: ${branch}`);
   mainOnly(main, "new");
   if (!nospace && !herdr.herdrUp()) die("Herdr is not running (open it, or pass --no-space for the worktree only)");
-  if (folder) {
-    const w = readLedger(main).worktrees[branch];
-    if (w?.state === "active") die(`child ${branch} exists (hwt send ${branch} …, or hwt rm ${branch} first)`);
-  }
 
   // A short title of the work, shown next to the worktree name everywhere: --title, else the task's
   // title (--task-id), else the first line of --task.
@@ -102,12 +90,9 @@ export function cmdNew(args: string[]): void {
   if (!title && taskId) title = readLedger(main).tasks?.find((t) => t.id === taskId)?.title ?? "";
   if (!title && task) title = (task.split("\n")[0] ?? "").slice(0, 40);
 
-  const wt = folder ? realpath(resolve(a.opt.dir ?? main)) : join(worktreesRoot(), basename(main), slug(branch));
-  if (folder && !existsSync(wt)) die(`no folder ${wt}`);
+  const wt = join(worktreesRoot(), basename(main), slug(branch));
   let created = false;
-  if (folder) {
-    // Nothing to make: the child works in an existing folder.
-  } else if (existsSync(wt)) {
+  if (existsSync(wt)) {
     warn(`reusing ${wt}`);
   } else {
     if (!a.flag["over-limit"]) refuseOverLimit(main, branch);
@@ -118,10 +103,10 @@ export function cmdNew(args: string[]): void {
   }
   const setup = created && !a.flag["no-hooks"] ? (checkoutConfig(wt, main).setup ?? "") : "";
   // The main making it owns it: the working session reports to that main alone. Making a child makes the
-  // caller a main if it wasn't one yet (a session that started before the hook could claim it, a plain folder).
+  // caller a main if it wasn't one yet (a session that started before the hook could claim it).
   const l0 = readLedger(main);
   const owner = selfId(l0) || null;
-  if (owner && !l0.mains[owner]) claimMain(main, childKey(main, l0) || null, owner);
+  if (owner && !l0.mains[owner]) claimMain(main, childKey(main) || null, owner);
   if (taskId) {
     updateLedger(main, (l) => {
       for (const t of l.tasks ?? []) {
@@ -135,7 +120,7 @@ export function cmdNew(args: string[]): void {
   // What was already done for this branch or task (an earlier worktree of it, outside its branch): don't redo it.
   const facts = relatedFacts(main, lNow, { branches: [branch], tasks: taskId ? [taskId] : [] });
   const base = {
-    path: wt, branch, created, owner, ...(folder ? { kind: "folder" as const } : {}),
+    path: wt, branch, created, owner,
     ...(related.length ? { related_notes: related } : {}),
     ...(facts.length ? { related_facts: facts } : {}),
   };
@@ -163,9 +148,8 @@ export function cmdNew(args: string[]): void {
 
   // Already open in a space. With its agent live (or no agent asked for), show it instead of making a second
   // one. A space with no live agent is one Herdr restored after a restart or whose agent exited: it is closed
-  // and opened again with the agent, so `--resume-from` brings the session back. (A folder is shared: others'
-  // spaces are there.)
-  const open = folder ? [] : herdr.spacesIn(wt);
+  // and opened again with the agent, so `--resume-from` brings the session back.
+  const open = herdr.spacesIn(wt);
   if (open.length && (none || agentIn(wt))) {
     herdr.selectSpace(open[0]!);
     warn("already open, switched to its space");
@@ -185,8 +169,7 @@ export function cmdNew(args: string[]): void {
     // Working sessions report through `hwt tell`, which finds their main session and keeps an inbox copy.
     const msg = messages(langFor(main));
     if (task && verify.length) task += `\n\n${msg.verifyInTask(verify)}`;
-    if (task && (isMainSessionRepo(main) || folder)) task += `\n\n${msg.workerInstructions(selfCommand())}`;
-    if (task && folder) task += `\n${msg.folderChild(branch, wt)}`;
+    if (task && isMainSessionRepo(main)) task += `\n\n${msg.workerInstructions(selfCommand())}`;
     if (task) argv.push(task);
   }
   // Herdr starts argv through the person's login shell (their PATH), so a plain sh is enough for setup.
@@ -195,11 +178,6 @@ export function cmdNew(args: string[]): void {
     argv = none
       ? ["sh", "-c", `${setupPrefix(setup)}exec "\${SHELL:-/bin/sh}" -l`]
       : ["sh", "-c", `${setupPrefix(setup)}exec "$@"`, "sh", ...argv];
-  }
-  // A folder child can't be told apart by its folder (it shares it): it carries its name and its project.
-  if (folder) {
-    const shell = ["sh", "-c", 'exec "${SHELL:-/bin/sh}" -l'];
-    argv = ["env", `HWT_PROJECT=${main}`, `HWT_CHILD=${branch}`, ...(argv.length ? argv : shell)];
   }
 
   // Record the worktree before the agent starts: its first `hwt tell` may come within seconds. Reopened
@@ -212,13 +190,12 @@ export function cmdNew(args: string[]): void {
       created: prev?.created ?? stamp(), uid: prev ? prev.uid : crypto.randomUUID(), state: "active",
       ...(a.opt.hold ? newHold(a.opt.hold, until) : prev?.hold ? pick(prev, ["hold", "hold_until", "hold_at"]) : {}),
       ...((verify.length ? verify : prev?.verify)?.length ? { verify: verify.length ? verify : prev!.verify } : {}),
-      ...(folder ? { kind: "folder" as const } : {}),
       ...(prev?.pr ? { pr: prev.pr } : {}),
     };
   });
   // The space is named after the work and its tab after the worktree, so the sidebar shows
   // "<title> <branch>" and the Agents panel "<title> · <worktree>". Without a title, the tab gets the branch.
-  const name = folder ? branch : basename(wt);
+  const name = basename(wt);
   // Only now that the agent can start (its session was found): the old space goes.
   if (open.length) {
     warn(`no live agent in ${basename(wt)}: closing its space (and any terminal left there) to open it again with the agent`);
@@ -366,38 +343,6 @@ export interface RmResult {
   hint?: string;
 }
 
-/**
- * A folder child: close its own space and terminal, nothing on disk (the folder isn't its). Refuses while its
- * agent is live, like rm in a worktree, unless killAgents.
- */
-function removeFolderChild(main: string, target: string | undefined, o: RmOptions): RmResult {
-  const l = readLedger(main);
-  const key = target ?? (childKey(main, l) || die("name the child to remove"));
-  const hit = findChild(l, key) ?? die(`no child ${key}`);
-  const [name, w] = hit;
-  if (w.state !== "active") die(`child ${name} was already removed`);
-  const release = refuseHeld(name, w, o);
-  const me = herdr.myTerminal();
-  // From hc ls, not hc get: only the list says which program (agent) a terminal runs.
-  const t = w.terminal ? herdr.terminals().find((x) => x.address === w.terminal) : undefined;
-  const live = t && herdr.isLive(t) && t.address !== me ? t : null;
-  if (live && herdr.isAgent(live) && !o.killAgents) {
-    die(`${name}'s agent is live in ${live.address} (check it isn't working with hwt peek ${live.address}; pass --kill-agents to remove anyway)`);
-  }
-  let spaces = 0;
-  if (w.space && herdr.spaces().some((x) => x.id === w.space)) {
-    herdr.closeSpace(w.space);
-    spaces = 1;
-  }
-  if (live) herdr.kill(live.address);
-  updateLedger(main, (l2) => {
-    const r = l2.worktrees[name];
-    if (r && release) recordRelease(r, release);
-    if (r) Object.assign(r, { state: "removed", removed: stamp() });
-  });
-  return { removed: w.path, branch: name, branch_deleted: false, spaces_closed: spaces, terminals_killed: live ? 1 : 0 };
-}
-
 /** Active ledger records of the worktree at <wt>, whatever branch it is on now. */
 function recordsAt(l: Ledger, wt: string, branch: string): string[] {
   return Object.entries(l.worktrees)
@@ -471,7 +416,6 @@ const BY_HAND = "don't delete the folder by hand: fix what is in the way and run
 
 /** hwt rm without the guard and the printing: the merge line runner cleans up through this too. */
 export function removeWorktree(main: string, target: string | undefined, o: RmOptions = {}): RmResult | RmAsked {
-  if (!isGit(main)) return removeFolderChild(main, target, o);
   let wt: string;
   let branch: string;
   const l0 = readLedger(main);
@@ -640,7 +584,7 @@ export function cmdHold(args: string[]): void {
   const main = projectRoot();
   mainOnly(main, "hold");
   const l = readLedger(main);
-  const hit = findChild(l, target) ?? (isGit(main) ? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && worktreeList(main).some((x) => x.branch === target && samePath(x.path, w.path))) ?? null : null);
+  const hit = findChild(l, target) ?? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && worktreeList(main).some((x) => x.branch === target && samePath(x.path, w.path))) ?? null;
   if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
   const [key, rec] = hit;
   if (a.opt["person-said-done"] !== undefined && !a.flag.release) die(`--person-said-done goes with --release: ${HOLD_USAGE}`);
@@ -680,9 +624,7 @@ export function agentIn(wt: string): string | undefined {
 
 export function cmdLs(): void {
   const main = projectRoot();
-  if (isGit(main)) return void process.stdout.write((gitOut(["worktree", "list"], main) ?? "") + "\n");
-  const kids = Object.entries(readLedger(main).worktrees).filter(([, w]) => w.state === "active");
-  process.stdout.write(`${main}  (folder)\n` + kids.map(([k, w]) => `  ${k}  ${w.path}  ${w.terminal ?? "-"}${w.title ? `  ${w.title}` : ""}\n`).join(""));
+  process.stdout.write((gitOut(["worktree", "list"], main) ?? "") + "\n");
 }
 
 /**
@@ -708,25 +650,11 @@ export function cmdSend(args: string[]): void {
   const main = projectRoot();
   const l = readLedger(main);
   const hit = findChild(l, target);
-  let to: string | undefined;
-  let label: string;
-  let title = "";
-  let dir = "";
-  if (isGit(main)) {
-    const wt = hit?.[1].path ?? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target));
-    if (!existsSync(wt)) die(`no worktree for ${target}`);
-    to = agentIn(wt);
-    dir = wt;
-    label = basename(wt);
-    title = (hit?.[1] ?? l.worktrees[currentBranch(wt)] ?? Object.values(l.worktrees).find((w) => w.state === "active" && samePath(w.path, wt)))?.title ?? "";
-  } else {
-    const [name, w] = hit ?? die(`no child ${target}`);
-    const t = w.terminal ? herdr.terminal(w.terminal) : null;
-    to = t && herdr.isLive(t) ? t.address : undefined;
-    dir = w.path;
-    label = name;
-    title = w.title ?? "";
-  }
+  const dir = hit?.[1].path ?? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target));
+  if (!existsSync(dir)) die(`no worktree for ${target}`);
+  const to = agentIn(dir);
+  const label = basename(dir);
+  const title = (hit?.[1] ?? l.worktrees[currentBranch(dir)] ?? Object.values(l.worktrees).find((w) => w.state === "active" && samePath(w.path, dir)))?.title ?? "";
   if (!to) die(`no live agent in ${label} (reopen it: hwt new <branch> --resume-from <session>)`);
   if (!herdr.send(to, rest.join(" "))) {
     die(`hc send ${to} failed (tried 3 times). It may still have arrived: check with hwt peek ${to} before sending it again`);
@@ -742,18 +670,10 @@ export function cmdTitle(args: string[]): void {
   const main = projectRoot();
   const text = rest.join(" ");
   const hit = findChild(readLedger(main), target);
-  let key: string;
-  let spaces: string[];
-  if (isGit(main)) {
-    const wt = hit?.[1].path ?? worktreePath(main, target);
-    if (!existsSync(wt)) die(`no worktree for ${target}`);
-    key = currentBranch(wt);
-    spaces = herdr.spacesIn(wt);
-  } else {
-    const [name, w] = hit ?? die(`no child ${target}`);
-    key = name;
-    spaces = w.space ? [w.space] : [];
-  }
+  const wt = hit?.[1].path ?? worktreePath(main, target);
+  if (!existsSync(wt)) die(`no worktree for ${target}`);
+  const key = currentBranch(wt);
+  const spaces = herdr.spacesIn(wt);
   let pr: number | undefined;
   updateLedger(main, (l) => {
     const w = l.worktrees[key];
@@ -761,6 +681,6 @@ export function cmdTitle(args: string[]): void {
     pr = w?.pr;
   });
   for (const id of spaces) herdr.renameSpace(id, herdr.spaceName(text, pr));
-  printJson({ worktree: hit ? (isGit(main) ? basename(hit[1].path) : hit[0]) : target, title: text });
+  printJson({ worktree: hit ? basename(hit[1].path) : target, title: text });
 }
 

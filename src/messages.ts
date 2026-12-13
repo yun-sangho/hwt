@@ -6,37 +6,6 @@ import type { Lang } from "./config.ts";
 import type { AfterMerge } from "./aftermerge.ts";
 import type { AskReason } from "./ledger.ts";
 
-/** A working session's end without a PR (hwt done): what is still only in its worktree, and what keeps it. */
-export interface DoneState {
-  wt: string;
-  /** A plain-folder child: no checkout, nothing of its own to lose. */
-  folder: boolean;
-  /** Uncommitted files. */
-  dirty: number;
-  /** Commits not pushed; null: the branch was never pushed. */
-  unpushed: number | null;
-  /** Commits not in the base branch. */
-  ahead: number;
-  base: string;
-  hold: string | null;
-  task: string | null;
-  pr: number | null;
-  /** A merge item left behind (returned, failed): dropped with the worktree. */
-  merge: { id: string; state: string } | null;
-}
-
-/** The hwt rm a [done] report proposes: -f/-D only for what is there to lose, the task closed as done. */
-function doneRm(s: DoneState): string {
-  const f = [
-    ...(s.hold ? ["--release-hold", '--person-said-done "<…>"'] : []),
-    ...(s.dirty ? ["-f"] : []),
-    ...(s.folder ? [] : ["-D"]),
-    "--kill-agents",
-    ...(s.task ? ["--task", "done"] : []),
-  ];
-  return `hwt rm ${f.join(" ")} ${s.wt}`;
-}
-
 export interface Messages {
   tags: {
     worktreeRequest: string;
@@ -56,13 +25,8 @@ export interface Messages {
     checkOverdue: string;
     cleanupHeld: string;
     cleanupCheck: string;
-    done: string;
     afterMerge: string;
   };
-  /** After a [done] tell: what is still only in the worktree, and asking the person whether it can go. */
-  doneReport(s: DoneState): string;
-  /** To the working session after hwt done. */
-  doneHint: string;
   /** To the working session once its PR is deployed: what to check, and how to answer. */
   postDeployCheck(id: string, verify: string[], post: string[]): string;
   /** [merged] after a release that deferred checks: what now waits as the main's tasks. */
@@ -107,8 +71,6 @@ export interface Messages {
   taskProposal(id: string, title: string, touches: string): string;
   mainOnly(main: string, cmd: string, sessions: string): string;
   promoted(wt: string, branch: string): string;
-  /** Added to a folder child's task: it shares the folder, and has no PR or merge line. */
-  folderChild(name: string, folder: string): string;
   sessionStartMain(repo: string, claimed: boolean): string;
   sessionStartWorker(repo: string, wt: string, branch: string, self: string): string;
 }
@@ -132,26 +94,8 @@ const en: Messages = {
     checkOverdue: "[check overdue]",
     cleanupHeld: "[cleanup held]",
     cleanupCheck: "[cleanup check]",
-    done: "[done]",
     afterMerge: "[after merge]",
   },
-  doneReport: (s) => {
-    const left = s.folder
-      ? []
-      : [
-          ...(s.dirty ? [`${s.dirty} uncommitted file(s)`] : []),
-          ...(s.unpushed === null ? (s.ahead ? ["never pushed"] : []) : s.unpushed ? [`${s.unpushed} commit(s) not pushed`] : []),
-          ...(s.ahead ? [`${s.ahead} commit(s) not in ${s.base}`] : []),
-          ...(s.pr ? [`PR #${s.pr}`] : []),
-          ...(s.merge ? [`merge item ${s.merge.id} ${s.merge.state} (hwt line drop ${s.merge.id})`] : []),
-        ];
-    const state = s.folder ? "" : left.length ? `left in it: ${left.join(", ")}. ` : `nothing left in it (committed, pushed, nothing beyond ${s.base}). `;
-    const lose = s.dirty || s.ahead ? ` (say what goes with it: ${[s.dirty ? "-f drops the uncommitted files" : "", s.ahead ? `-D the commits not in ${s.base}` : ""].filter(Boolean).join(", ")})` : "";
-    return s.hold
-      ? `${state}It is held (${s.hold}): the hold comes first. Remove it only once the person says they are done with it, passing their words: ${doneRm(s)}`
-      : `${state}Ask the person whether ${s.wt} and its session can go${lose}; only on their yes: ${doneRm(s)}`;
-  },
-  doneHint: "told the main; end your turn. The main asks the person whether to remove this worktree. If the person keeps talking with you here, keep going: nothing is removed without their yes",
   postDeployCheck: (id, verify, post) =>
     `deployed. Check production now, read-only and with test accounts only:\n` +
     [...verify.map((v) => `- (main's criterion) ${v}`), ...post.map((v) => `- (implementation risk) ${v}`)].join("\n") +
@@ -189,7 +133,7 @@ const en: Messages = {
     `After line add, end your turn: don't wait for or poll CI, the merge or the deploy (no gh pr view/checks loops, no sleep; ${self} wait, ack and inbox are the main session's, except inbox --log for this worktree's log). ` +
     `The merge line does all of that and sends you a message only when you have something to do; when merged, it removes this worktree. ` +
     `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: line add --post-deploy "…" (repeatable); after the deploy you get [post-deploy check]. ` +
-    `If the work ends without a PR (an investigation, an ops task, getting something ready), run \`${self} done "what came of it"\` and end your turn: it tells the main what is still only in this worktree, and the main asks the person whether to remove it. ` +
+    `If the work ends without a PR (an investigation, an ops task, getting something ready), tell the main once with \`${self} tell "<what came of it>"\` and end your turn: the main asks the person whether to remove this worktree. ` +
     `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and line add again, without telling the main; ` +
     `while the PR is in line, a change is just commit and push: the line reads the PR's latest commits (no line add again, no line drop). ` +
     `But a commit is in the PR only if it was pushed before the merge: after pushing, look once (gh pr view <n>, not a loop) that the PR was still open before saying it is in; merged already, it isn't: say so and put it in a new PR ([after merge] tells you how). ` +
@@ -198,10 +142,6 @@ const en: Messages = {
     `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
   taskProposal: (id, title, touches) =>
     `[task proposal] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — please decide with hwt task ls`,
-  folderChild: (name, folder) =>
-    `[hwt] You are child session "${name}" in ${folder}, a plain folder (no git): other sessions work in the same folder, ` +
-    `so change only the files your task is about and say in hwt tell which ones you changed. There is no PR or merge line here; ` +
-    `report the end with hwt done "what came of it".`,
   stillTalking: (how) => `still talking after the merge (${how})`,
   cleanupHeld: (wt, why) =>
     `merged, but the worktree ${wt} and its session stay: ${why}. Ask the person whether they are done talking with that session ` +
@@ -252,7 +192,7 @@ const en: Messages = {
     `[hwt] This session is a working session of ${repo} (worktree ${wt}, branch ${branch}). Change only this worktree; ` +
     `don't create or remove worktrees and don't merge. Don't report progress or completion to the main session. Reach it only for ` +
     `what it decides, with ${self} tell "[…] …" (never hc send): [worktree request], [task proposal] (${self} task add), [decision]. What you do outside this branch (consoles, production data, stores, secrets, outside accounts) and what the person settles with you here: ${self} fact "…" right away (wakes no one). ` +
-    `To merge: push, open the PR, ${self} line add --pr <n> (that is the report), then end your turn without waiting or polling: what needs fixing comes to you as a message. Work that ends without a PR: ${self} done "what came of it", then end your turn. Questions that only matter inside this task go straight to the person. ` +
+    `To merge: push, open the PR, ${self} line add --pr <n> (that is the report), then end your turn without waiting or polling: what needs fixing comes to you as a message. Work that ends without a PR: ${self} tell "<what came of it>" once, then end your turn. Questions that only matter inside this task go straight to the person. ` +
     `If the person wants this session to become a main session of its own, run ${self} claim here.`,
 };
 
@@ -275,26 +215,8 @@ const ko: Messages = {
     checkOverdue: "[점검 미완료]",
     cleanupHeld: "[정리 보류]",
     cleanupCheck: "[정리 확인]",
-    done: "[완료]",
     afterMerge: "[머지 뒤 변경]",
   },
-  doneReport: (s) => {
-    const left = s.folder
-      ? []
-      : [
-          ...(s.dirty ? [`커밋 안 된 파일 ${s.dirty}개`] : []),
-          ...(s.unpushed === null ? (s.ahead ? ["한 번도 push 안 함"] : []) : s.unpushed ? [`push 안 된 커밋 ${s.unpushed}개`] : []),
-          ...(s.ahead ? [`${s.base} 에 없는 커밋 ${s.ahead}개`] : []),
-          ...(s.pr ? [`PR #${s.pr}`] : []),
-          ...(s.merge ? [`머지 항목 ${s.merge.id} ${s.merge.state} (hwt line drop ${s.merge.id})`] : []),
-        ];
-    const state = s.folder ? "" : left.length ? `남은 것: ${left.join(", ")}. ` : `남은 것 없음(모두 커밋·push, ${s.base} 밖 커밋 없음). `;
-    const lose = s.dirty || s.ahead ? `(함께 사라지는 것을 말한다: ${[s.dirty ? "-f 는 커밋 안 된 파일을" : "", s.ahead ? `-D 는 ${s.base} 에 없는 커밋을` : ""].filter(Boolean).join(", ")} 버린다)` : "";
-    return s.hold
-      ? `${state}hold 중이다(${s.hold}): hold 규칙이 먼저다. 사용자가 그 세션과 끝났다고 말할 때만 그 말을 넘겨 지운다: ${doneRm(s)}`
-      : `${state}사용자에게 ${s.wt} 와 그 세션을 지워도 되는지 묻는다${lose}. 그러라고 할 때만: ${doneRm(s)}`;
-  },
-  doneHint: "메인에 알렸다. 턴을 끝낸다. 이 워크트리를 지울지는 메인이 사용자에게 묻는다. 사용자가 여기서 계속 이야기하면 이어서 한다: 사용자가 허락하기 전에는 지워지지 않는다",
   postDeployCheck: (id, verify, post) =>
     `배포됐다. 지금 운영에서 아래를 점검한다(읽기 전용, 테스트 계정만):\n` +
     [...verify.map((v) => `- (메인 기준) ${v}`), ...post.map((v) => `- (구현 위험) ${v}`)].join("\n") +
@@ -331,7 +253,7 @@ const ko: Messages = {
     `line add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용, 이 워크트리의 기록을 보는 inbox --log 만 된다). ` +
     `그건 머지 라인이 다 하고, 할 일이 생길 때만 이 세션에 메시지가 온다. 머지되면 이 워크트리는 라인이 정리한다. ` +
     `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 line add --post-deploy "…"(여러 번 가능)로 점검할 것을 덧붙인다. 배포 뒤 [배포 점검] 이 온다. ` +
-    `PR 없이 끝나는 일(조사, 운영 작업, 준비 작업)이면 끝났을 때 \`${self} done "결과 한 줄"\` 하고 턴을 끝낸다: 이 워크트리에만 남은 것을 메인에 알리고, 지울지는 메인이 사용자에게 묻는다. ` +
+    `PR 없이 끝나는 일(조사, 운영 작업, 준비 작업)이면 끝났을 때 \`${self} tell "<결과>"\` 로 메인에 한 번 알리고 턴을 끝낸다. 이 워크트리를 지울지는 메인이 사용자에게 묻는다. ` +
     `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 line add 한다. ` +
     `줄에 있는 동안 고친 것은 commit·push 만 하면 된다(라인이 PR 의 최신 커밋을 읽는다. 다시 line add·line drop 하지 않는다). ` +
     `단 커밋은 머지 전에 push 됐을 때만 PR 에 들어간다: push 한 뒤 PR 이 아직 열려 있었는지 한 번(gh pr view <n>, 반복 금지) 확인하고 나서 들어 있다고 말한다. 이미 머지됐으면 들어 있지 않다: 그렇게 말하고 새 PR 로 올린다([머지 뒤 변경] 이 방법을 알려 준다). ` +
@@ -339,9 +261,6 @@ const ko: Messages = {
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
   taskProposal: (id, title, touches) =>
     `[작업 제안] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — hwt task ls 로 판단해 주세요`,
-  folderChild: (name, folder) =>
-    `[hwt] 이 세션은 ${folder} 의 자식 세션 "${name}" 이다. git 이 아닌 일반 폴더라 다른 세션도 같은 폴더에서 일한다. ` +
-    `맡은 작업의 파일만 고치고, 바꾼 파일을 hwt tell 로 알린다. 여기엔 PR·머지 라인이 없으니 끝나면 hwt done "결과 한 줄" 로 알린다.`,
   stillTalking: (how) => `머지 뒤에도 대화 중이라 남김 (${how})`,
   cleanupHeld: (wt, why) =>
     `머지는 끝났지만 워크트리 ${wt} 와 그 세션을 남겼다: ${why}. 사용자에게 그 세션과 이야기가 끝났는지 묻는다` +
@@ -387,7 +306,7 @@ const ko: Messages = {
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). 자기 워크트리만 고치고, 워크트리를 만들거나 지우거나 ` +
     `머지하지 않는다. 메인에 진행 상황·완료를 보고하지 않고, 메인이 판단할 것만 ${self} tell "[…] …" 로 보낸다(hc send 금지): ` +
-    `[워크트리 요청]·[작업 제안](${self} task add)·[결정 공유]. 브랜치 밖에서 한 일(콘솔, 운영 데이터, 스토어, 비밀값, 외부 계정)과 사용자가 여기서 정한 범위·결정은 그 즉시 ${self} fact "…" 로 남긴다(아무도 깨우지 않는다). 머지는 push·PR 뒤 ${self} line add --pr <n> 이 보고 전부이고, 그 뒤에는 기다리거나 반복 확인하지 않고 턴을 끝낸다(고칠 것이 생기면 메시지가 온다). PR 없이 끝나는 일은 ${self} done "결과 한 줄" 뒤 턴을 끝낸다. 이 작업 안에서만 필요한 질문은 사용자에게 직접 묻는다. ` +
+    `[워크트리 요청]·[작업 제안](${self} task add)·[결정 공유]. 브랜치 밖에서 한 일(콘솔, 운영 데이터, 스토어, 비밀값, 외부 계정)과 사용자가 여기서 정한 범위·결정은 그 즉시 ${self} fact "…" 로 남긴다(아무도 깨우지 않는다). 머지는 push·PR 뒤 ${self} line add --pr <n> 이 보고 전부이고, 그 뒤에는 기다리거나 반복 확인하지 않고 턴을 끝낸다(고칠 것이 생기면 메시지가 온다). PR 없이 끝나는 일은 ${self} tell "<결과>" 로 한 번 알리고 턴을 끝낸다. 이 작업 안에서만 필요한 질문은 사용자에게 직접 묻는다. ` +
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면 여기서 ${self} claim 한다.`,
 };
 

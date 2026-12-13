@@ -23,7 +23,7 @@ export function cmdCleanup(args: string[]): void {
   const main = projectRoot();
   followBranch(main);
   const l = readLedger(main);
-  const key = childKey(main, l);
+  const key = childKey(main);
   const w = key ? l.worktrees[key] : undefined;
   if (!key || !w || w.state !== "active") die("hwt cleanup answers a [cleanup check], from the working session's own worktree");
   const ask = w.cleanup_ask;
