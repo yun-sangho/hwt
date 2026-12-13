@@ -413,10 +413,17 @@ SKILL.md 와 SKILL.ko.md 는 각각 203줄이지만 400자가 넘는 줄이 29�
   done
   ```
 
+### git·gh 를 어댑터로?
+
+지금 hwt 는 git 레포의 git worktree 위에서만 돈다(폴더 모드를 `hc` 안내로 넘기면 예외가 없다). 작업 세션을 나누는 단위, 장부의 워크트리 기록, 지우기 전 검사가 모두 git 이다. src 28개 파일 중 12개가 git 헬퍼를 쓰고, 폴더 모드의 `isGit()` 분기가 30곳 있다. 머지 라인과 `sync`·`line show`·`status --prs`·doctor 는 gh 를 부른다.
+
+- **작업 공간 어댑터(git worktree, 폴더, jj …)는 만들지 않는다.** 폴더를 `hc` 로 보낸 뒤에는 구현이 git worktree 하나뿐이다. 구현이 하나인 어댑터는 이 문서가 줄이려는 종류의 코드다. 두 번째 구현이 실제로 필요해질 때 만든다.
+- **forge 어댑터(GitHub, GitLab …)는 경계만 다듬어 둔다.** #78 의 `LineIO`(`src/mq.ts:496`)가 라인의 git·gh 호출을 이미 한 인터페이스로 모았다. 목적이 테스트라 GitHub 전용 개념(`admission`·`enqueue`)이 들어 있다. merge queue 코드를 뺄 때 이 둘도 빼면 `fetch`, `base`, `checks`, `status`, `merge`, `updateBranch`, `isAncestor`, `fastForward`, `deleteRemoteBranch` 가 남아 거의 forge 중립적인 모양이 된다. GitLab 구현과 `sync`·`line show` 의 gh 호출을 이 경계로 옮기는 일은 쓸 사람이 생길 때 한다.
+
 ### 순서
 
 1. 동작을 바꾸지 않는 것: 죽은 코드·중복 정리.
 2. seedbook·teum 의 `.hwt.json` 을 `mergeLine` 으로, 그 레포 스킬·AGENTS.md 의 `hwt mq` 를 `hwt line` 으로 바꾼다. 그다음 릴리스에서 호환 코드를 뺀다.
-3. 쓰이지 않은 것(c)을 뺀다: 위임, done, 폴더, light, `install codex`, merge queue, 내장 배포 확인, 체크 설정. 각각의 README 안내(merge queue, 폴더, 배포 확인 스크립트, Codex)를 그 코드를 빼는 PR 에 같이 넣는다.
+3. 쓰이지 않은 것(c)을 뺀다: 위임, done, 폴더, light, `install codex`, merge queue, 내장 배포 확인, 체크 설정. 각각의 README 안내(merge queue, 폴더, 배포 확인 스크립트, Codex)를 그 코드를 빼는 PR 에 같이 넣는다. merge queue 를 뺄 때 `LineIO` 의 `admission`·`enqueue` 도 뺀다.
 4. 겹치는 안전장치를 합친다: 지우기 검사 하나, 배포 뒤 점검은 메시지로. 이 단계가 동작을 바꾸므로 한 릴리스로 따로 낸다.
 5. 스킬을 ~50줄로 다시 쓰고, `workerInstructions`·README 를 맞춘다.
