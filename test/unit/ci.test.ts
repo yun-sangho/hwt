@@ -26,32 +26,14 @@ describe("ciOf: check runs repeated on one commit", () => {
     ["skipped and neutral checks pass", [run("Lint", "SKIPPED", early), run("Docs", "NEUTRAL", early)], "pass"],
     ["a check still running holds it", [run("Lint", "SUCCESS", late), run("CodeRabbit", "", late, { status: "IN_PROGRESS" })], "pending"],
   ])("%s", (_, rollup, ci) => {
-    expect(ciOf(rollup, []).ci as string | null).toBe(ci);
+    expect(ciOf(rollup).ci as string | null).toBe(ci);
   });
 
   test("failing names the checks that failed, once each", () => {
-    expect(ciOf([run("Lint", "SUCCESS", early), run("Lint", "FAILURE", late), run("Test", "TIMED_OUT", early)], [])).toEqual({ ci: "fail", failing: ["Lint", "Test"] });
+    expect(ciOf([run("Lint", "SUCCESS", early), run("Lint", "FAILURE", late), run("Test", "TIMED_OUT", early)])).toEqual({ ci: "fail", failing: ["Lint", "Test"] });
   });
 
-  test("no checks: null (the queue decides with requireChecks)", () => {
-    expect(ciOf([], []).ci).toBeNull();
-  });
-});
-
-describe("ciOf: mergeQueue.ignoreChecks", () => {
-  test("drops a bot check that never finishes", () => {
-    expect(ciOf([run("Lint", "SUCCESS", late), run("CodeRabbit", "", late, { status: "IN_PROGRESS" })], ["CodeRabbit*"]).ci).toBe("pass");
-  });
-
-  test("matches names that contain a slash", () => {
-    expect(ciOf([run("Lint", "SUCCESS", late), run("chart-lint / chart Lint", "", late, { status: "IN_PROGRESS" })], ["chart-lint / *"]).ci).toBe("pass");
-  });
-
-  test("an ignored check that fails doesn't fail the PR", () => {
-    expect(ciOf([run("Lint", "SUCCESS", late), run("CodeRabbit", "FAILURE", late)], ["CodeRabbit"])).toEqual({ ci: "pass", failing: [] });
-  });
-
-  test("every check ignored: no checks", () => {
-    expect(ciOf([run("Lint", "SUCCESS", late)], ["*"]).ci).toBeNull();
+  test("no checks: null (the line waits when the repo has CI workflows)", () => {
+    expect(ciOf([]).ci).toBeNull();
   });
 });

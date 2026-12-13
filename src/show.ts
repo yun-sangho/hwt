@@ -55,17 +55,11 @@ function ghPr(main: string, ref: string): GhPr | null {
   }
 }
 
-/** The push runs on a merge commit (the deploy workflows if mergeLine.deploy lists them) and what they add up to. */
+/** The push runs on a merge commit (every workflow's newest) and what they add up to. */
 function deployOf(main: string, sha: string): NonNullable<Shown["deploy"]> {
   if (!has("gh")) return { result: "unknown", runs: [] };
-  const listed = queueConfig(main).deploy?.workflows;
-  const runs: Run[] = [];
-  for (const w of listed?.length ? listed : [undefined]) {
-    const r = findRuns(main, sha, w);
-    if (r === "error") return { result: "unknown", runs: [] };
-    runs.push(...r.map((x) => ({ ...x, workflowName: x.workflowName ?? w })));
-  }
-  return deployResult(runs);
+  const runs = findRuns(main, sha);
+  return runs === "error" ? { result: "unknown", runs: [] } : deployResult(runs);
 }
 
 /** What a merge commit's runs add up to: none, failure (one finished badly), success (all finished well), running. */
@@ -171,7 +165,7 @@ export function showMerge(main: string, l: Ledger, ref: string, reads: ShowReads
         for (const e of reads.preview()) {
           if (e.id !== item.id) continue;
           const s = e.step;
-          next = s.act === "merge" || s.act === "enqueue" ? "merges on the runner's next pass"
+          next = s.act === "merge" ? "merges on the runner's next pass"
             : s.act === "update" ? `updated with its base on the next pass (${s.why})`
             : s.act === "merged_elsewhere" ? "merged on GitHub; the line records it on its next pass"
             : `${s.act}${"why" in s && s.why ? `: ${s.why}` : ""}`;

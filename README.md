@@ -74,7 +74,7 @@ hwt init --main-session     # …and the main-session workflow
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
-| `mergeLine` | How `hwt line run` drains the line: `method` (squash), `verify` (deploy check), `verifyTimeout`, `cleanup` (true), `gc`, `updateBehind` (false: a PR only behind its base merges without `gh pr update-branch` unless GitHub requires it; true updates it first, when its turn comes), `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `requireChecks` (true with .github/workflows: a PR waits until its checks show up), `ignoreChecks` (globs of check names left out of a PR's CI, for a bot check that is not required and never finishes; a check re-run on the same commit counts by its latest run), `base`, `deploy` (`{ "workflows": ["deploy.yml"], "cancelledOk": false }`: a built-in deploy check in place of a verify script. The push runs on every merged commit must finish with success; a finished run is a finished deploy. `workflows` left out: every push run on the commit, and a commit with none deployed nothing. A run cancelled by a later push fails the check, since its changes may not have shipped, unless `cancelledOk` says the workflow deploys everything since the last deploy), `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). |
+| `mergeLine` | How `hwt line run` drains the line: `method` (squash), `verify` (deploy check: see [Deploy check](#deploy-check)), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `base`, `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). A PR with no CI checks reported yet waits when the repo has `.github/workflows`, and every check counts. |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. It counts every worktree. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
@@ -94,6 +94,40 @@ User defaults go in `~/.config/hwt/config.json` (`root`, `agent`, `lang`). Check
   servers) must be reclaimable after the checkout is gone: name resources after the checkout and give the
   repo a `gc` that removes the ones whose checkout no longer exists. The main session runs it after `rm`.
   This way the cleanup works however a checkout was removed.
+
+### Deploy check
+
+After a merge the line runs `mergeLine.verify` in the main checkout (`sh -c`, up to `verifyTimeout` seconds);
+exit 0 passes, anything else marks the merge `failed`. It gets `HWT_MQ_ID`, `_BRANCH`, `_PR`, `_SHA`, and with
+`batch` every merged commit, oldest first and space-separated, in `HWT_MQ_SHAS` (`_IDS`, `_BRANCHES`, `_PRS`).
+To wait for a GitHub Actions deploy workflow:
+
+```sh
+#!/bin/sh
+# scripts/check-deploy — .hwt.json: "mergeLine": { "verify": "scripts/check-deploy" }
+# Waits for deploy.yml's push run on each merged commit to finish successfully.
+set -e
+for sha in ${HWT_MQ_SHAS:-$HWT_MQ_SHA}; do
+  id=
+  for _ in $(seq 20); do   # up to 5 minutes for the run to appear
+    id=$(gh run list --commit "$sha" --workflow deploy.yml --event push --json databaseId -q '.[0].databaseId')
+    [ -n "$id" ] && break; sleep 15
+  done
+  [ -n "$id" ] || { echo "no deploy run for $sha"; exit 1; }
+  gh run watch "$id" --exit-status   # failed or cancelled: nonzero, and the line marks it failed
+done
+```
+
+A run cancelled by a later push fails the check: its commit's changes may not have shipped. If the workflow
+deploys everything since the last deploy (not only its own push's diff), the script can treat `cancelled` as
+success.
+
+### GitHub merge queue
+
+A base branch that requires GitHub's merge queue works with the line as it is. The line asks for approval as
+usual (`mergeApproval`), then `gh pr merge` hands the PR to GitHub's queue, which does the ordering, base
+updates and CI from there. The line waits (the item stays `merging`, the rest of the line behind it) until
+GitHub has merged it, then runs the deploy check and cleans up.
 
 ## Commands
 
@@ -165,8 +199,8 @@ change, a PR is not asked about again; once its change differs, it is.
 A PR that is only behind the base (no conflict) merges as it is, without an update: `gh pr update-branch` makes a
 new commit and runs its CI from the start. The conflict check (`git merge-tree`) runs against the base as it is right
 before each merge, so a base that moved meanwhile is checked again. It is updated only when GitHub requires branches
-up to date (branch protection says BEHIND), or with `mergeLine.updateBehind: true`, and then only when its turn comes:
-at the head of the line, the next to merge, or as many as a GitHub merge queue builds at once. The rest wait
+up to date (branch protection says BEHIND), and then only when its turn comes:
+at the head of the line, the next to merge. The rest wait
 ("behind; updated when its turn comes"), so each PR is usually updated once, right before it merges, instead of
 after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
 The update is a `[base updated]` record in the working session's own log (`hwt inbox --log` in its worktree),
@@ -215,22 +249,21 @@ that saw it, and goes back only if it is still so. It never merges that way. Unc
 the worktree is on the PR's branch (a session that started its next branch there works on something else), and a
 PR already updated (`gh pr update-branch`, CI running) isn't held or sent back for its worktree.
 
-While a PR waits in the GitHub merge queue, the runner checks the other PRs and sends approval requests.
-It can also submit eligible PRs up to each GitHub merge queue's reported build limit. The runner waits for
-dependencies declared with `--after` and serializes submissions when `mergeLine.verify` or
-`mergeLine.gc` is configured. Use `hwt line next` or `hwt line run --dry-run` to inspect the plan.
+While a PR waits in the GitHub merge queue, the runner checks the other PRs and sends approval requests; it
+merges the next one once that PR has merged. The runner waits for dependencies declared with `--after`. Use
+`hwt line next` or `hwt line run --dry-run` to inspect the plan.
 
 `hwt line show <id|pr|branch>` says where one merge stands: `state` in one word (the ledger's: queued,
 updating, waiting_user, merging, verifying, checking, cleaning, done, returned, failed, dropped; or, from
 GitHub, merged, open, closed), `merged` true or false, and a `line` on what it waits for next, its merge
-commit and its deploy runs. GitHub has the last word on the merge: a PR merged outside the line, or before
+commit and the push runs on it (every workflow). GitHub has the last word on the merge: a PR merged outside the line, or before
 the line recorded it, is `merged`. A main answers the person's "is #340 merged?" by quoting it.
 
 `hwt line daemon` is the same runner as one long-lived process for the whole computer: every round
 (default 60 s) it takes each repo whose ledger hwt has written (remembered in
 `~/.local/state/hwt/repos.json`) and starts a worker process for each repo with work, skipping a repo
 whose line a main's `line run --watch` holds. Repos don't wait for each other: a long deploy check
-(`verify`, `deploy`, up to `verifyTimeout`) holds only its own repo's worker, and a repo gets no second
+(`verify`, up to `verifyTimeout`) holds only its own repo's worker, and a repo gets no second
 worker while one runs, so its merges stay in order (one at a time with a deploy check). A check cut
 off by a daemon restart runs again from the start on the next round; `verifyTimeout` ends the verify
 script's whole process group. `hwt line daemon status` shows each repo's worker and the deploy checks

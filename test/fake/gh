@@ -14,8 +14,6 @@ const git = (...a: string[]) => {
 const count = (range: string) => Number(git("rev-list", "--count", range).out) || 0;
 const arg = (key: string) => args.find((value) => value.startsWith(key + "="))?.slice(key.length + 1);
 const headOid = (pr: FakePr) => pr.mergedHead ?? git("rev-parse", pr.head).out;
-const queueCapacity = (pr: FakePr) => s.nativeQueues?.[pr.base] ?? (pr.mergeQueue ? 1 : null);
-const queueId = (pr: FakePr) => "MQ_" + pr.base;
 const squash = (pr: FakePr) => {
   const tree = git("merge-tree", "--write-tree", pr.base, pr.head);
   if (!tree.ok) process.exit(1);
@@ -47,30 +45,6 @@ else if (args[0] === "api" && args[1] === "graphql") {
   const id = arg("id")?.replace(/^PR_/, "");
   const pr = id ? s.prs?.[id] : null;
   if (!pr || pr.queueReadError) process.exit(1);
-  const head = git("rev-parse", pr.head).out;
-  const capacity = queueCapacity(pr);
-  if (arg("query")?.startsWith("mutation")) {
-    s.calls.push({ cmd: "gh enqueuePullRequest", arg: { n: id, head: arg("head") } });
-    if (arg("head") !== head || capacity === null || capacity <= 0 || pr.state !== "OPEN" || pr.checks !== "pass" || pr.mergeQueue === "queued") {
-      save(s);
-      process.exit(1);
-    }
-    pr.mergeQueue = "queued";
-    save(s);
-    out({ data: { enqueuePullRequest: { mergeQueueEntry: { id: "MQE_" + id } } } });
-    process.exit(0);
-  }
-  if (arg("base")) {
-    out({
-      state: pr.state,
-      baseRefName: pr.base,
-      headRefOid: head,
-      repository: {
-        mergeQueue: capacity === null ? null : { id: queueId(pr), configuration: { maximumEntriesToBuild: capacity } },
-      },
-    });
-    process.exit(0);
-  }
   if (pr.confirming && --pr.confirming === 0) {
     delete pr.confirming;
     squash(pr);
@@ -84,7 +58,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
     state: pr.state,
     headRefOid: headOid(pr),
     mergeCommit: pr.sha ? { oid: pr.sha } : null,
-    mergeQueueEntry: pr.mergeQueue === "queued" ? { id: "MQE_" + id, mergeQueue: { id: queueId(pr) } } : null,
+    mergeQueueEntry: pr.mergeQueue === "queued" ? { id: "MQE_" + id } : null,
     autoMergeRequest: pr.autoMerge ? { enabledAt: "2026-11-26T00:00:00Z" } : null,
   });
 } else if (args[0] === "pr" && args[1] === "list" && flag("--head")) {
@@ -121,7 +95,8 @@ else if (args[0] === "api" && args[1] === "graphql") {
     });
   } else if (sub === "merge") {
     if (pr.state !== "OPEN" || pr.checks !== "pass") process.exit(1);
-    if (queueCapacity(pr) !== null) {
+    // A branch that requires a merge queue: gh pr merge adds the PR to it.
+    if (pr.mergeQueue) {
       pr.mergeQueue = "queued";
       save(s);
       process.exit(0);

@@ -35,7 +35,6 @@ describe("showMerge: in line", () => {
     [{ act: "update", why: "2 commit(s) behind origin/main" }, "updated with its base on the next pass (2 commit(s) behind origin/main)"],
     [{ act: "wait", why: "CI running" }, "wait: CI running"],
     [{ act: "merged_elsewhere" }, "merged on GitHub; the line records it on its next pass"],
-    [{ act: "enqueue" }, "merges on the runner's next pass"],
   ] as const)("next: %o", (step, next) => {
     const s = show(l([m({})]), "M1", reads({ preview: () => [{ id: "M1", branch: "feat/a", state: "queued", step } as PreviewEntry] }));
     expect(s!.line).toEndWith(`next: ${next}`);

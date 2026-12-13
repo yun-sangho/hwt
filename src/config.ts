@@ -1,6 +1,5 @@
 // Settings, in three layers: built-in defaults < user config (~/.config/hwt/config.json) < repo (.hwt.json).
 // Environment variables win over all of them (HWT_ROOT, HWT_AGENT, HWT_LANG).
-import type { DeployConfig } from "./deploy.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -28,11 +27,6 @@ export interface MergeQueueConfig {
   base?: string;
   /** Deploy check run in the main checkout after the merge (sh -c). Exit 0 = passed. Env: HWT_MQ_ID, _BRANCH, _PR, _SHA. */
   verify?: string;
-  /**
-   * The built-in deploy check (deploy.ts): the push runs on every merged commit (of the listed workflows, or of
-   * every workflow) must finish with success; a finished run is a finished deploy. Runs before verify when both are set.
-   */
-  deploy?: DeployConfig;
   /** Seconds the deploy check may take. Default 1800. */
   verifyTimeout?: number;
   /**
@@ -55,28 +49,11 @@ export interface MergeQueueConfig {
    * the usual checks, unless the session is working (then held). 0: never asks. Default 300.
    */
   cleanupAsk?: number;
-  /**
-   * Patterns of check names ("*" and "?" match any characters, "/" included) (a check's name, or a status's context) the runner leaves out of a PR's CI:
-   * a bot check that is not required and never finishes. A check re-run on the same commit counts by its latest run.
-   */
-  ignoreChecks?: string[];
   /** Times the runner brings a PR up to date with its base before returning it. Default 3. */
   maxUpdates?: number;
   /**
-   * Bring a PR that is only behind its base (no conflict) up to date before merging it (gh pr update-branch, which
-   * runs its CI again), one at a time when its turn comes. Default false: it merges as it is, and is updated only
-   * when GitHub requires branches up to date (branch protection), which saves the CI run.
-   */
-  updateBehind?: boolean;
-  /**
-   * A PR with no CI checks reported waits instead of merging. Default: true when the repo has
-   * .github/workflows (right after a push, GitHub shows no checks until CI starts).
-   */
-  requireChecks?: boolean;
-  /**
    * Merge every ready PR first, then run one deploy check for them all (true, or the most to merge at once).
-   * A PR that is only behind its base (no conflict, and GitHub doesn't require it up to date) merges without an
-   * update. The check gets the newest merge in HWT_MQ_SHA/_PR/_ID/_BRANCH and all of them, oldest first, in
+   * The check gets the newest merge in HWT_MQ_SHA/_PR/_ID/_BRANCH and all of them, oldest first, in
    * HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES. Failed: every PR in the batch is failed. Default false (one at a time).
    */
   batch?: boolean | number;
@@ -200,4 +177,22 @@ export function activeLimit(m: unknown): number | null {
     }
   }
   return typeof max === "number" && max > 0 ? max : null;
+}
+
+/** mergeLine settings hwt no longer reads, and what to do instead. */
+const REMOVED_LINE_KEYS: Record<string, string> = {
+  deploy: 'the built-in deploy check is gone: use a mergeLine.verify script (README "Deploy check")',
+  requireChecks: "a PR with no CI checks reported waits when the repo has .github/workflows",
+  ignoreChecks: "every check counts",
+  updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
+};
+let warnedRemoved = false;
+
+/** Warns once per process about mergeLine settings that are no longer read. */
+export function warnRemovedLineKeys(line: object | undefined): void {
+  if (warnedRemoved || !line) return;
+  const found = Object.keys(REMOVED_LINE_KEYS).filter((k) => k in line);
+  if (!found.length) return;
+  warnedRemoved = true;
+  for (const k of found) warn(`.hwt.json mergeLine.${k} is no longer read: ${REMOVED_LINE_KEYS[k]}. Remove it`);
 }

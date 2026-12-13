@@ -147,58 +147,6 @@ describe("merge queue runner", () => {
     expect(existsSync(wt)).toBe(false);
   });
 
-  test("dry-run reserves capacity for the initial native queue submission", () => {
-    work("feat/first", 1);
-    work("feat/second", 2);
-    setFake((s) => { s.nativeQueues = { main: 1 }; });
-
-    expect(run("--dry-run").waiting.map((x: { step: { act: string } }) => x.step.act)).toEqual(["merge", "wait"]);
-    expect(fake().calls.filter((c) => c.cmd === "gh pr merge" || c.cmd === "gh enqueuePullRequest")).toEqual([]);
-    expect(run().waiting.map((x: { state: string }) => x.state)).toEqual(["merging", "queued"]);
-  });
-
-  test("checks later native queues while the first GitHub entry is pending", () => {
-    expect(sh(["git", "push", "-q", "origin", "main:release"]).code).toBe(0);
-    const first = work("feat/first", 1);
-    const second = work("feat/release", 2);
-    setFake((s) => {
-      s.nativeQueues = { main: 1, release: 1 };
-      s.prs![2]!.base = "release";
-    });
-
-    expect(run().waiting.map((x: { state: string }) => x.state)).toEqual(["merging", "merging"]);
-    const sha = completeNativeMerge(2, "feat/release");
-    const settled = run();
-    expect(settled.merged).toEqual(["feat/release"]);
-    expect(item("feat/release")).toMatchObject({ state: "done", sha });
-    expect(settled.waiting).toMatchObject([{ branch: "feat/first", state: "merging", step: { act: "wait" } }]);
-    expect(existsSync(first)).toBe(true);
-    expect(existsSync(second)).toBe(false);
-  });
-
-  test("holds back another queue admission when GitHub's answer can't be read or the PR's head changed (the rules: test/unit/schedule.test.ts)", () => {
-    work("feat/first", 1);
-    work("feat/second", 2);
-    setFake((s) => { s.nativeQueues = { main: 2 }; });
-    const expectSecondWaits = () => {
-      expect(run().waiting.find((x: { branch: string }) => x.branch === "feat/second"))
-        .toMatchObject({ state: "queued", step: { act: "wait" } });
-      expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toEqual([]);
-    };
-
-    setFake((s) => { s.prs![1]!.queueReadError = true; });
-    expectSecondWaits();
-    setFake((s) => {
-      delete s.prs![1]!.queueReadError;
-      s.prs![2]!.head = "feat/first";
-    });
-    expectSecondWaits();
-
-    setFake((s) => { s.prs![2]!.head = "feat/second"; });
-    expect(run().waiting.map((x: { state: string }) => x.state)).toEqual(["merging", "merging"]);
-    expect(fake().calls.filter((c) => c.cmd === "gh enqueuePullRequest")).toHaveLength(1);
-  });
-
   test("watch polls and finishes when the only item is in the GitHub queue", () => {
     const wt = work("feat/native", 1);
     setFake((s) => Object.assign(s.prs![1]!, { mergeQueue: "required", mergeAfterPolls: 2 }));
