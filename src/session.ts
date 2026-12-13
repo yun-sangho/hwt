@@ -1,8 +1,7 @@
 // Main sessions: who they are, which one owns what, and the guard that keeps new/rm in them.
 //
-// A repo can have several main sessions. By default a main works in the main checkout (the session-start hook
-// claims every session there); a working session can also become a main of its own with `hwt claim` in its
-// worktree. Each main owns the worktrees it makes, and those working sessions report to it alone.
+// A repo can have several main sessions, all in the main checkout (the session-start hook claims every session
+// there). Each main owns the worktrees it makes, and those working sessions report to it alone.
 import { basename } from "./util.ts";
 import { mainConfig, langFor } from "./config.ts";
 import { currentBranch, samePath, toplevel } from "./git.ts";
@@ -87,11 +86,14 @@ export function liveTerminal(r: MainRecord | undefined): string {
   return t && herdr.isLive(t) ? t.address : "";
 }
 
-/** The main this caller is, if it claimed one: its id is in the ledger and it works where it claimed. */
+/**
+ * The main this caller is, if it claimed one: its id is in the ledger and it works in the main checkout, where it
+ * claimed (a record an older hwt claimed in a worktree makes no main: that worktree is a working one).
+ */
 export function myMain(main: string, l = readLedger(main)): { id: string; record: MainRecord } | null {
   const id = selfId(l);
   const r = id ? l.mains[id] : undefined;
-  return r && samePath(r.path, workDir()) ? { id, record: r } : null;
+  return r && samePath(r.path, main) && samePath(workDir(), main) ? { id, record: r } : null;
 }
 
 /**
@@ -106,26 +108,19 @@ export interface Claim {
   id: string;
   terminal: string | null;
   path: string;
-  /** A worktree's session became a main: the main that owned the worktree before. */
-  promoted_from: string | null;
   /** Mains that had this terminal before (a new agent session in it): their records came to this one. */
   took_over: string[];
 }
 
 /**
- * Register the caller as a main session: in the project root, or as child <child> (a worktree)
- * whose session becomes a main of its own (it then owns that child record, and its old main is told). Other
- * mains stay mains.
+ * Register the caller as a main session of the main checkout. Other mains stay mains.
  * A main whose terminal this caller now has is gone (one agent per terminal): its worktrees, tasks and notes
  * come to this one, so a new session in the same terminal carries on the same work.
  */
-export function claimMain(main: string, child: string | null, id = mainId()): Claim {
+export function claimMain(main: string, id = mainId()): Claim {
   if (!id) die("no agent session or hc terminal to name this main session by");
   const terminal = herdr.myTerminal() || null;
   if (terminal) herdr.label(terminal, mainLabel(main));
-  const path = child ? (readLedger(main).worktrees[child]?.path ?? die(`no child ${child} in the ledger`)) : main;
-  let promotedFrom: string | null = null;
-  const branch = child ?? "";
   const tookOver: string[] = [];
   updateLedger(main, (l) => {
     l.mains ??= {};
@@ -140,19 +135,9 @@ export function claimMain(main: string, child: string | null, id = mainId()): Cl
     for (const w of Object.values(l.worktrees)) if (moved(w.owner)) w.owner = id;
     for (const t of l.tasks ?? []) if (moved(t.owner)) t.owner = id;
     for (const n of l.notes) if (moved(n.owner)) n.owner = id;
-    const w = child ? l.worktrees[child] : undefined;
-    if (w) {
-      if (w.owner !== id) promotedFrom = w.owner ?? null;
-      w.owner = id;
-      w.self_main = true;
-    }
-    l.mains[id] = { terminal, session: sessionFromEnv() || (id !== terminal ? id : null), path, claimed: stamp() };
+    l.mains[id] = { terminal, session: sessionFromEnv() || (id !== terminal ? id : null), path: main, claimed: stamp() };
   });
-  if (promotedFrom && promotedFrom !== id) {
-    const text = messages(langFor(main)).promoted(basename(path), branch);
-    notifyMain(main, promotedFrom, { branch, path, text, wake: false });
-  }
-  return { id, terminal, path, promoted_from: promotedFrom, took_over: tookOver };
+  return { id, terminal, path: main, took_over: tookOver };
 }
 
 /**
@@ -305,7 +290,7 @@ export function expandAbout(l: Ledger, about: About): { branches: Set<string>; t
   for (const m of l.merges ?? []) if (m.pr && prs.has(m.pr)) branches.add(m.branch);
   for (const t of l.tasks ?? []) if (t.branch && branches.has(t.branch)) tasks.add(t.id);
   for (const m of l.merges ?? []) if (m.pr && branches.has(m.branch)) prs.add(m.pr);
-  // A worktree's folder name stands for its branch too (facts carry both).
+  // A worktree's folder name stands for its branch too.
   for (const [b, w] of Object.entries(l.worktrees)) if (branches.has(b)) branches.add(basename(w.path));
   return { branches, tasks, prs };
 }

@@ -13,7 +13,6 @@ export interface Messages {
     mergeRequest: string;
     decisionShare: string;
     rebaseRequest: string;
-    promoted: string;
     returned: string;
     approval: string;
     baseUpdated: string;
@@ -43,7 +42,6 @@ export interface Messages {
   workerInstructions(self: string): string;
   taskProposal(id: string, title: string, touches: string): string;
   mainOnly(main: string, cmd: string, sessions: string): string;
-  promoted(wt: string, branch: string): string;
   sessionStartMain(repo: string, claimed: boolean): string;
   sessionStartWorker(repo: string, wt: string, branch: string, self: string): string;
 }
@@ -55,7 +53,6 @@ const en: Messages = {
     mergeRequest: "[merge request]",
     decisionShare: "[decision]",
     rebaseRequest: "[rebase request]",
-    promoted: "[now a main]",
     returned: "[merge returned]",
     approval: "[merge approval]",
     baseUpdated: "[base updated]",
@@ -96,16 +93,14 @@ const en: Messages = {
     `${pr ? `PR #${pr}` : branch} is merged into ${base}${sha ? ` as ${sha.slice(0, 12)}` : ""}; this worktree and session stay. ` +
     `You may go on: get the new ${base} (git fetch origin, then git switch -c <new branch> origin/${base}, or git pull on ${base}) and work in a new branch. ` +
     `More commits on ${branch} don't go into the PR`,
-  promoted: (wt, branch) =>
-    `[now a main] ${wt} (${branch}) is a main session of its own now: it owns this worktree and its PR, and no longer reports to you`,
   mainOnly: (main, cmd, now) =>
-    `hwt ${cmd} runs only from a main session: in ${main}, or in a worktree whose session ran hwt claim (this repo's .hwt.json has mainSession).\n` +
+    `hwt ${cmd} runs only from a main session: in ${main} (this repo's .hwt.json has mainSession).\n` +
     `A working session reports with: hwt tell "[worktree request|task proposal|merge request|decision] ..." ` +
     `(merge: hwt line add --pr <n> right after opening the PR, then end your turn; the line messages you if needed)${now ? `  (main session now: ${now})` : ""}`,
   sessionStartMain: (repo, claimed) =>
     `[hwt] This session is a main session of ${repo}${claimed ? " (claimed: the worktrees it makes report here with hwt tell)" : ""}; other mains may have their own. ` +
     `Follow the hwt skill: hand work to working sessions (hwt new), note the person's decisions (hwt note), merge through hwt line, see other sessions with hwt peek (not hc read). ` +
-    `Before saying something isn't done, hwt fact ls --grep <word>. Below is the ledger (hwt status) in short.`,
+    `Before saying something isn't done, hwt note ls --grep <word>. Below is the ledger (hwt status) in short.`,
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] This session is a working session of ${repo} (worktree ${wt}, branch ${branch}). Follow the hwt skill: change only this worktree; ` +
     `don't create or remove worktrees and don't merge; reach the main only with ${self} tell "…" for what it decides. ` +
@@ -119,7 +114,6 @@ const ko: Messages = {
     mergeRequest: "[머지 요청]",
     decisionShare: "[결정 공유]",
     rebaseRequest: "[리베이스 요청]",
-    promoted: "[메인 독립]",
     returned: "[머지 반려]",
     approval: "[머지 승인 요청]",
     baseUpdated: "[베이스 반영]",
@@ -160,16 +154,14 @@ const ko: Messages = {
     `${pr ? `PR #${pr}` : branch} 가 ${base} 에 머지됐다${sha ? `(${sha.slice(0, 12)})` : ""}. 이 워크트리와 세션은 남는다. ` +
     `이어서 해도 된다: 새 ${base} 를 받아(git fetch origin 후 git switch -c <새 브랜치> origin/${base}, 또는 ${base} 에서 git pull) 새 브랜치에서 한다. ` +
     `${branch} 에 더 커밋하면 PR 에 들어가지 않는다`,
-  promoted: (wt, branch) =>
-    `[메인 독립] ${wt} (${branch}) 는 이제 독립된 메인 세션이다: 이 워크트리와 PR 을 스스로 맡고, 더는 이쪽에 보고하지 않는다`,
   mainOnly: (main, cmd, now) =>
-    `hwt ${cmd} 는 메인 세션에서만 돈다: ${main}, 또는 세션이 hwt claim 한 워크트리(.hwt.json 의 mainSession).\n` +
+    `hwt ${cmd} 는 메인 세션에서만 돈다: ${main}(.hwt.json 의 mainSession).\n` +
     `작업 세션은 hwt tell "[워크트리 요청|작업 제안|머지 요청|결정 공유] ..." 로 보고한다 ` +
     `(머지: PR 을 열자마자 hwt line add --pr <n> 하고 턴을 끝낸다. 할 일이 생기면 라인이 메시지를 보낸다)${now ? `  (지금 메인 세션: ${now})` : ""}`,
   sessionStartMain: (repo, claimed) =>
     `[hwt] 이 세션은 ${repo} 의 메인 세션 중 하나다${claimed ? " (hwt claim 완료, 이 세션이 만든 워크트리의 hwt tell 이 여기로 온다)" : ""}. 다른 메인도 자기 작업 세션을 둘 수 있다. ` +
     `hwt 스킬을 따른다: 구현은 작업 세션에 맡기고(hwt new), 사용자 결정은 hwt note, 머지는 hwt line, 다른 세션은 hwt peek 으로 본다(hc read 금지). ` +
-    `"아직 안 했다"고 말하기 전에 hwt fact ls --grep <단어> 를 본다. 아래는 장부(hwt status) 요약이다.`,
+    `"아직 안 했다"고 말하기 전에 hwt note ls --grep <단어> 를 본다. 아래는 장부(hwt status) 요약이다.`,
   sessionStartWorker: (repo, wt, branch, self) =>
     `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). hwt 스킬을 따른다: 자기 워크트리만 고치고, ` +
     `워크트리를 만들거나 지우거나 머지하지 않는다. 메인에는 판단할 것만 ${self} tell "…" 로 보낸다. ` +

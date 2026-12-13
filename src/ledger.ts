@@ -19,7 +19,7 @@ import type { AfterMergeRecord } from "./aftermerge.ts";
 export interface MainRecord {
   terminal: string | null;
   session: string | null;
-  /** Where it works: the main checkout, or a worktree whose working session became a main (hwt claim there). */
+  /** Where it works: the main checkout (an older hwt also wrote a worktree here; such a record makes no main). */
   path: string;
   claimed: string;
 }
@@ -54,9 +54,9 @@ export interface WorktreeRecord {
   name: string | null;
   session: string | null;
   task?: string;
-  /** The main session this worktree reports to. A promoted worktree owns itself. */
+  /** The main session this worktree reports to. */
   owner?: string | null;
-  /** Its session became a main of its own (hwt claim there). */
+  /** Written by an older hwt when its session became a main of its own; no longer read. */
   self_main?: boolean;
   /** What must hold in production once its PR is deployed (hwt new --verify); its merge request carries it. */
   verify?: string[];

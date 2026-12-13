@@ -35,6 +35,19 @@ describe("merge queue runner", () => {
       expect(item("feat/t").state).toBe("done");
     });
 
+    test("a worktree an older hwt marked self_main (its session a main of its own): cleaned up like any other", () => {
+      const wt = session("feat/t", 1, "exited");
+      const f = join(repo, ".git", "hwt", "ledger.json");
+      const l = JSON.parse(readFileSync(f, "utf8"));
+      Object.assign(l.worktrees["feat/t"], { self_main: true, owner: "tw" });
+      l.mains.tw = { terminal: "tw", session: null, path: wt, claimed: "then" };
+      writeFileSync(f, JSON.stringify(l));
+      expect(run().merged).toEqual(["feat/t"]);
+      expect(existsSync(wt)).toBe(false);
+      expect(item("feat/t").state).toBe("done");
+      expect(item("feat/t").why ?? "").not.toContain("worktree kept");
+    });
+
     test("its session open and stopped, nothing left: the worktree and the session go", () => {
       const wt = session("feat/t", 1, "live", "done");
       expect(run().merged).toEqual(["feat/t"]);

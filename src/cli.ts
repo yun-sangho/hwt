@@ -7,7 +7,6 @@ import { cmdMq, cmdTask } from "./commands/queue.ts";
 import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
 import { cmdInstall, cmdUninstall } from "./commands/install.ts";
 import { cmdPeek } from "./commands/peek.ts";
-import { cmdFact } from "./commands/fact.ts";
 import { HwtError } from "./util.ts";
 
 const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
@@ -32,7 +31,6 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
   hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
-  hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep W] [--all] [--limit N]
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
@@ -73,7 +71,6 @@ async function main(argv: string[]): Promise<void> {
     case "inbox": return cmdInbox(args);
     case "ack": return cmdAck(args);
     case "note": return cmdNote(args);
-    case "fact": return cmdFact(args);
     case "status": return cmdStatus(args);
     case "sync": return cmdSync(args);
     case "wait": return cmdWait(args);

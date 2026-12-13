@@ -43,7 +43,7 @@ describe("main-session workflow", () => {
   test("tell from a worktree: inbox first, then the main that made it; ack", () => {
     config({ mainSession: true });
     terminal("t1", repo);
-    expect(json(hwt(["claim"], as("t1")))).toMatchObject({ id: "t1", terminal: "t1", path: repo, promoted_from: null });
+    expect(json(hwt(["claim"], as("t1")))).toMatchObject({ id: "t1", terminal: "t1", path: repo });
     const wt = json(hwt(["new", "feat/w", "--no-space"], as("t1"))).path;
     expect(ledger().worktrees["feat/w"].owner).toBe("t1");
     const r = json(hwt(["tell", "[merge request]", "please"], { cwd: wt, env: { CLAUDE_CODE_SESSION_ID: "abc" } }));
@@ -144,36 +144,18 @@ describe("main-session workflow", () => {
     expect(ledger().worktrees["feat/k"].owner).toBe("s2");
   });
 
-  test("a working session becomes a main of its own with claim in its worktree", () => {
+  test("claim in a working worktree refuses: a working session can't become a main", () => {
     config({ mainSession: true });
     terminal("t1", repo);
     hwt(["claim"], as("t1"));
     const wt = json(hwt(["new", "feat/p", "--no-space"], as("t1"))).path;
     terminal("w1", wt, 2);
-    // Before the claim it is a working session: no worktrees of its own.
-    expect(hwt(["new", "feat/p-sub", "--no-space"], { cwd: wt, ...as("w1") }).code).toBe(1);
-    expect(json(hwt(["claim"], { cwd: wt, ...as("w1") }))).toMatchObject({ id: "w1", path: wt, promoted_from: "t1" });
-    expect(ledger().worktrees["feat/p"].owner).toBe("w1");
-    // Its old main is told, marked as needing nothing: there is nothing for it to decide.
-    const told = fake().sent.filter((m) => m.to === "t1");
-    expect(told).toHaveLength(1);
-    expect(told[0]!.text).toMatch(/^\[now a main\] .*\(FYI, nothing to do and no ack: hwt inbox --log \S+\)$/);
-    expect(hwt(["inbox"], as("t1")).out).toBe("");
-    expect(hwt(["inbox"], as("t1")).out).toBe("");
-    expect(hwt(["inbox", "--log"], as("t1")).out).toContain("[now a main] feat-p (feat/p)");
-    // Now it makes worktrees of its own, off its branch, and their mail comes to it.
-    const sub = json(hwt(["new", "feat/p-sub", "--no-space"], { cwd: wt, ...as("w1") }));
-    expect(sub.owner).toBe("w1");
-    expect(json(hwt(["tell", "[decision] x"], { cwd: sub.path }))).toMatchObject({ main: "w1", delivered: true });
-    expect(hwt(["inbox"], { cwd: wt, ...as("w1") }).out).toContain("[decision] x");
-    expect(hwt(["inbox"], as("t1")).out).not.toContain("[decision] x");
-    // Its own merge request is its own, not t1's.
-    writeFileSync(join(wt, "g"), "g");
-    sh(["git", "add", "."], wt);
-    sh(["git", "commit", "-qm", "g"], wt);
-    hwt(["mq", "add"], { cwd: wt, ...as("w1") });
-    expect(json(hwt(["mq", "next"], as("t1"))).next).toBeNull();
-    expect(json(hwt(["mq", "next"], { cwd: wt, ...as("w1") })).next.branch).toBe("feat/p");
+    const r = hwt(["claim"], { cwd: wt, ...as("w1") });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("a working session can't become a main; ask the main");
+    expect(Object.keys(ledger().mains)).toEqual(["t1"]);
+    expect(ledger().worktrees["feat/p"].owner).toBe("t1");
+    expect(fake().sent).toEqual([]);
   });
 
   test("mains prune: forgets gone mains, keeps ones that own worktrees unless --release", () => {

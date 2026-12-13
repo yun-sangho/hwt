@@ -21,9 +21,9 @@ describe("overLimit", () => {
     expect(overLimit(3, two, "feat/m3", there)).toBeNull();
   });
 
-  test("the worktree being made doesn't count; nor removed, self-main or deleted ones", () => {
+  test("the worktree being made doesn't count; nor removed or deleted ones", () => {
     expect(overLimit(2, wts(["feat/m1"], ["feat/m2"]), "feat/m1", there)).toBeNull();
-    const others = wts(["feat/a"], ["feat/r", { state: "removed" }], ["feat/me", { self_main: true } as Partial<W>], ["feat/gone"]);
+    const others = wts(["feat/a"], ["feat/r", { state: "removed" }], ["feat/gone"]);
     expect(overLimit(2, others, "new", (p) => p !== "/w/feat/gone")).toBeNull();
     expect(overLimit(2, others, "new", there)).not.toBeNull();
   });

@@ -33,7 +33,7 @@ hwt note [--branch B --ask-merge] [--keep] "…"   # the person's decision, the 
 hwt inbox / hwt ack <id>               # what needs your decision; an "(FYI, nothing to do …)" entry needs no ack
 hwt line approve <id>... [--why "…"]   # on the person's yes in this conversation
 hwt rm <worktree> -D [--kill-agents] [--task done|drop]   # on the person's word
-hwt fact ls --grep <word>              # before saying something isn't done
+hwt note ls --grep <word>              # before saying it hasn't been done
 ```
 
 - Past `maxActive`, `hwt new` refuses: `task decide <id> later --why maxActive`, or `--over-limit` when the person said start it now.
@@ -43,8 +43,7 @@ hwt fact ls --grep <word>              # before saying something isn't done
 ## Working session
 
 ```sh
-hwt tell "[decision] …"                # to your main, only what it decides (never hc send)
-hwt fact "what, where"                 # a trace outside this branch (console, production data, where a secret is), or scope the person settled here; wakes no one
+hwt tell "[decision] …"                # to your main (never hc send): only what it decides, and once, what you did outside the branch or what the person settled here (the main notes it)
 hwt line add --pr <n> ["summary"]      # right after opening the PR, then end the turn
 ```
 
@@ -53,4 +52,4 @@ hwt line add --pr <n> ["summary"]      # right after opening the PR, then end th
 
 ## Messages
 
-Tags are free-form except the ones hwt sends itself: `[merge approval]`, `[merged]`, `[merge returned]`, `[rebase request]`, `[deploy failed]`, `[after merge]`, `[unblocked]`, `[task proposal]`, `[now a main]`, and log-only `[merge request]`, `[base updated]`.
+Tags are free-form except the ones hwt sends itself: `[merge approval]`, `[merged]`, `[merge returned]`, `[rebase request]`, `[deploy failed]`, `[after merge]`, `[unblocked]`, `[task proposal]`, and log-only `[merge request]`, `[base updated]`.

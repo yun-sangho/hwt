@@ -20,7 +20,6 @@ import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note, type AskReason } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
-import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type AfterMerge } from "./aftermerge.ts";
 import { basename, die, has, inboxId, pidAlive, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
@@ -894,7 +893,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
 
   /**
    * After a passed (or no) deploy check: remove the worktree, gc, fast-forward, close the task. The worktree stays
-   * when it isn't safe to lose (its session is a main of its own, a hold, work after the merge, a live agent
+   * when it isn't safe to lose (a hold, work after the merge, a live agent
    * session); everything else is still done, and [merged] says why it stayed.
    */
   const cleanUp = (x: Merge): void => {
@@ -908,7 +907,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const l = readLedger(main);
     const notes: string[] = [];
     const w = l.worktrees[x.branch];
-    const ownMain = !!w?.self_main;
     // Work on the branch past the merged head (a push after the merge, a commit or an edit in its worktree) isn't
     // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
     fetch();
@@ -923,8 +921,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         if (y) y.after_merge = { ...after, at: stamp(), ...(told ? { told: afterMergeKey(after) } : {}) };
       });
     }
-    if (ownMain) notes.push("worktree kept: its session is a main of its own");
-    else if (w?.state === "active" && w.hold) {
+    if (w?.state === "active" && w.hold) {
       notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
       tellKept(x, `on hold: ${w.hold}`);
     } else if (w?.state === "active" && unmerged) {
@@ -1072,13 +1069,10 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           // The person's earlier decisions about this branch, task or PR, so the main asks with them in hand.
           const about = { branches: [x.branch], prs: x.pr ? [x.pr] : [] };
           const related = relatedNotes(main, lNow, owner ?? "", about).slice(0, 5);
-          // What its working session did outside the branch (production, consoles, secrets) or settled with the person.
-          const facts = relatedFacts(main, lNow, about, 5);
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt line approve ${x.id}` +
             (checks ? ` (to check in production after the deploy, listed again in [merged]: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
             (reasons.length ? `\n${m.approvalReasons(reasons)}` : "") +
-            (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
-            (facts.length ? `\nfacts: ${facts.join(" | ")}` : "");
+            (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "");
           if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
           else warn(text);
         }
