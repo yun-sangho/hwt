@@ -361,4 +361,3 @@ export async function cmdHook(args: string[]): Promise<void> {
   }
 }
 
-export { mainConfig, gitOut };

@@ -72,6 +72,29 @@ export function stamp(d = new Date()): string {
   );
 }
 
+/** The process <pid> is running (on this host). */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The non-empty, trimmed lines of a multi-line option (one item per line); undefined when the option wasn't given. */
+export const lines = (v: string | undefined): string[] | undefined => v?.split("\n").map((s) => s.trim()).filter(Boolean);
+
+/** <p> is <dir> or a path inside it. */
+export const under = (p: string | undefined, dir: string): boolean => !!p && (p === dir || p.startsWith(dir + "/"));
+
+/** A shortId(<prefix>) that none of <taken> has. Ids are the second and a number under 100: ids drawn in the same second can collide. */
+export function freshId(prefix: string, taken: { id: string }[]): string {
+  let id = shortId(prefix);
+  for (let i = 0; i < 200 && taken.some((x) => x.id === id); i++) id = shortId(prefix);
+  return id;
+}
+
 /** Short ids like T5580917: a prefix, the last five digits of the epoch seconds, two random digits. */
 export function shortId(prefix: string): string {
   const s = String(Math.floor(Date.now() / 1000)).slice(-5);

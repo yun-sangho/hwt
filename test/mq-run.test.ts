@@ -222,7 +222,7 @@ describe("merge queue runner", () => {
     const r = json(hwt(["mq", "daemon", "install", "--interval", "45"], { cwd: dir }));
     const plist = readFileSync(r.plist, "utf8");
     expect(r.plist).toBe(join(dir, "Library", "LaunchAgents", "dev.hwt.mq-daemon.plist"));
-    expect(plist).toContain("<string>mq</string>\n    <string>daemon</string>\n    <string>--interval</string>\n    <string>45</string>");
+    expect(plist).toContain("<string>line</string>\n    <string>daemon</string>\n    <string>--interval</string>\n    <string>45</string>");
     expect(plist).toMatch(/<array>\n    <string>\/[^<]+<\/string>/); // an absolute program path
     expect(readFileSync(join(dir, "launchctl.calls"), "utf8")).toContain("bootstrap gui/");
     expect(json(hwt(["mq", "daemon", "status"], { cwd: dir })).service).toBe(true);

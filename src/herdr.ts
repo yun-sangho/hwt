@@ -1,7 +1,7 @@
 // Herdr: the desktop app (`herdr-app`: spaces, tabs) and its terminal core (`hc`: terminals, messages).
 // hwt requires both. Every JSON shape hwt reads from them is typed here, in one place, so a change in
 // Herdr's output is a change in this file only.
-import { run, runOut, has, sleepMs } from "./util.ts";
+import { run, runOut, has, sleepMs, under } from "./util.ts";
 
 export interface Terminal {
   address: string;
@@ -24,7 +24,7 @@ export interface Space {
   tabs?: { id: string; name?: string | null }[];
 }
 
-export function herdrInstalled(): boolean {
+function herdrInstalled(): boolean {
   return has("herdr-app") && has("hc");
 }
 
@@ -46,8 +46,6 @@ function json<T>(cmd: string[]): T | null {
 export function spaces(): Space[] {
   return json<{ spaces?: Space[] }>(["herdr-app", "ls"])?.spaces ?? [];
 }
-
-const under = (p: string | undefined, dir: string) => !!p && (p === dir || p.startsWith(dir + "/"));
 
 /** Ids of spaces whose folder is <dir> or below it. */
 export function spacesIn(dir: string): string[] {

@@ -14,7 +14,7 @@ import { relatedFacts } from "../facts.ts";
 import { holdAskDays, isTalkHold, parseUntil, UNTIL_USAGE } from "../hold.ts";
 import { talkSinceHeld } from "../talk.ts";
 import { askCleanup, askState, cleanupAskSeconds } from "../cleanup.ts";
-import { basename, die, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
+import { basename, die, lines, pidAlive, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
 const NEW_USAGE = "hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T] [--task-id ID] [--verify CHECK]... [--hold REASON [--until merged|reviewed|DATE|<n>d]] [--resume-from ID [--fork]] [--dir D] [--no-space] [--no-hooks] [--light] [--over-limit]";
 
@@ -82,7 +82,7 @@ export function cmdNew(args: string[]): void {
   let task = a.opt.task ?? "";
   const taskId = a.opt["task-id"];
   // What must hold in production after the deploy: kept in the ledger (worktree, task), checked in [post-deploy check].
-  const verify = a.opt.verify?.split("\n").map((s) => s.trim()).filter(Boolean) ?? [];
+  const verify = lines(a.opt.verify) ?? [];
   if (a.opt.until !== undefined && !a.opt.hold) die(`--until says when a --hold ends: ${NEW_USAGE}`);
   const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
 
@@ -437,15 +437,6 @@ function processesIn(dir: string): number[] {
   return [...new Set(hits)];
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * git worktree remove, and when it fails (a dev server still writing build output into the checkout: "Directory
  * not empty"), stop the processes still working in it and try once more. The checkout was checked clean (or the
@@ -465,7 +456,7 @@ function removeCheckout(main: string, wt: string, force: boolean, killAgents: bo
       process.kill(p, "SIGTERM");
     } catch {}
   }
-  for (let i = 0; i < 30 && pids.some(alive); i++) sleepMs(100);
+  for (let i = 0; i < 30 && pids.some(pidAlive); i++) sleepMs(100);
   if (pids.length) warn(`stopped processes still working in ${wt}: ${pids.join(" ")}`);
   if (remove(true)) return pids;
   // git let go of it but the folder came back (something wrote into it again): the files are leftovers.
@@ -809,4 +800,3 @@ export function cmdTitle(args: string[]): void {
   printJson({ worktree: hit ? (isGit(main) ? basename(hit[1].path) : hit[0]) : target, title: text });
 }
 
-export { mainConfig };

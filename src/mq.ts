@@ -28,7 +28,7 @@ import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type Af
 import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
 import { talkSinceQueued } from "./talk.ts";
 import { askCleanup, askState } from "./cleanup.ts";
-import { basename, die, has, inboxId, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
+import { basename, die, has, inboxId, pidAlive, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
 
@@ -85,6 +85,11 @@ function seqOf(l: Ledger, m: Merge): number {
 /** Priority (high first), then place in line. */
 export function ordered(l: Ledger, items = l.merges ?? []): Merge[] {
   return [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || seqOf(l, a) - seqOf(l, b));
+}
+
+/** The item <id> in <l>, if any. */
+export function mergeById(l: Ledger, id: string): Merge | undefined {
+  return (l.merges ?? []).find((m) => m.id === id);
 }
 
 /** <initial>, or <initial>-2, -3, … : the first that none of <taken> is. */
@@ -544,15 +549,6 @@ export const gitLine = (main: string): LineIO => ({
 
 const STALE_MS = 10 * 60_000;
 
-export function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function leaseLive(x: MqLease | null | undefined): x is MqLease {
   if (!x) return false;
   if (Date.now() - x.beat > STALE_MS) return false;
@@ -683,17 +679,17 @@ function nativeAdmission(main: string, c: Checks): NativeAdmission | null {
   return { ref, head: c.head, queue: key, capacity };
 }
 
-/**
- * Turns at the head of the line in one pass: how many items took one, how many there are (lazily read), and the
- * items already updated (state updating) not yet looked at: they keep their turn even behind an item that moved
- * up in line meanwhile (an approval, a priority), so their update isn't wasted.
- */
 /** What schedule reads of the line's config. */
 export type ScheduleConfig = Pick<ReturnType<typeof queueConfig>, "maxUpdates" | "requireChecks" | "dirtyGrace"> &
   Pick<MergeQueueConfig, "batch" | "updateBehind" | "verify" | "deploy" | "gc">;
 /** Whether the PR can go into a GitHub merge queue now: nativeAdmission, read when schedule needs it. */
 export type Admit = () => NativeAdmission | null;
 
+/**
+ * Turns at the head of the line in one pass: how many items took one, how many there are (lazily read), and the
+ * items already updated (state updating) not yet looked at: they keep their turn even behind an item that moved
+ * up in line meanwhile (an approval, a priority), so their update isn't wasted.
+ */
 export interface Turns {
   held: number;
   capacity?: number;
@@ -857,7 +853,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   /** Change one item in the ledger (under its lock) and log the move. */
   const moveItem = (id: string, to: MergeState, why: string | null, change?: (x: Merge) => void) => {
     updateLedger(main, (l) => {
-      const x = (l.merges ?? []).find((y) => y.id === id);
+      const x = mergeById(l, id);
       if (!x) return;
       const from = x.state;
       change?.(x);
@@ -915,7 +911,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     if (head && !x.merged_head) {
       x.merged_head = head;
       updateLedger(main, (l) => {
-        const y = (l.merges ?? []).find((z) => z.id === id);
+        const y = mergeById(l, id);
         if (y) y.merged_head ??= head;
       });
     }
@@ -964,7 +960,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     return true;
   };
 
-  /** After a passed (or no) deploy check: remove the worktree, gc, fast-forward, close the task. */
   /** Done: the owning main hears it (awake), so it never has to wait or poll for a merge. */
   const done = (x: Merge, why: string | null) => {
     moveItem(x.id, "done", why);
@@ -1002,7 +997,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     if (!giveBack(x, text)) {
       tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: deployed, but no live working session to check it (${checkList(x)}). Resume it (hwt new ${x.branch} --resume-from …) or check yourself, then hwt line release ${x.id} --result "…"`);
       updateLedger(main, (l) => {
-        const y = (l.merges ?? []).find((z) => z.id === x.id);
+        const y = mergeById(l, x.id);
         if (y) y.check_overdue = stamp();
       });
     }
@@ -1017,7 +1012,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const since = Date.parse(x.checking_since ?? "");
     if (!x.check_overdue && Number.isFinite(since) && Date.now() - since > (cfg.checkTimeout ?? 7200) * 1000) {
       updateLedger(main, (l) => {
-        const y = (l.merges ?? []).find((z) => z.id === x.id);
+        const y = mergeById(l, x.id);
         if (y) y.check_overdue = stamp();
       });
       tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: the post-deploy check isn't done after ${Math.round((cfg.checkTimeout ?? 7200) / 60)} min (${checkList(x)}); the worktree stays until hwt line release ${x.id} or hwt line problem ${x.id} "…"`);
@@ -1035,7 +1030,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const tellKept = (x: Merge, why: string) => {
     const t = herdr.agentIn(x.path);
     if (!t) return;
-    const sha = readLedger(main).merges?.find((y) => y.id === x.id)?.sha ?? x.sha ?? null;
+    const sha = mergeById(readLedger(main), x.id)?.sha ?? x.sha ?? null;
     const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, io.base())}`;
     if (!herdr.send(t.address, text)) return;
     appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true, text });
@@ -1046,6 +1041,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     });
   };
 
+  /** After a passed (or no) deploy check: remove the worktree, gc, fast-forward, close the task. */
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
@@ -1067,14 +1063,14 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     // Work on the branch past the merged head (a push after the merge, a commit or an edit in its worktree) isn't
     // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
     fetch();
-    const head = x.merged_head ?? readLedger(main).merges?.find((y) => y.id === id)?.merged_head;
+    const head = x.merged_head ?? mergeById(readLedger(main), id)?.merged_head;
     const after = head ? io.afterMerge({ branch: x.branch, path: w?.state === "active" ? x.path : null, head, base: io.base() }) : null;
     const unmerged = afterMergeFound(after);
     if (unmerged) {
       notes.push(`not in the merge: ${describeAfterMerge(after)}`);
       const told = giveBack(x, `${m.tags.afterMerge} ${id} ${x.branch}: ${m.afterMergeWorker(x.pr, x.branch, after, io.base())}`, false);
       updateLedger(main, (l2) => {
-        const y = (l2.merges ?? []).find((z) => z.id === id);
+        const y = mergeById(l2, id);
         if (y) y.after_merge = { ...after, at: stamp(), ...(told ? { told: afterMergeKey(after) } : {}) };
       });
     }
@@ -1106,7 +1102,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       // A live working session is asked first ([cleanup check]): what it keeps outside the worktree hwt can't see.
       // It answered an earlier ask (hwt rm's) with --ok: no need to ask again.
       const t = cfg.cleanupAsk > 0 ? herdr.agentIn(x.path) : null;
-      const sha = readLedger(main).merges?.find((y) => y.id === id)?.sha ?? x.sha ?? null;
+      const sha = mergeById(readLedger(main), id)?.sha ?? x.sha ?? null;
       if (t && askState(w.cleanup_ask, t, cfg.cleanupAsk) !== "ok" &&
         askCleanup(main, x.branch, x.path, t, m.cleanupMerged(x.pr ?? null, sha, x.branch, io.base()), "line", id)) {
         asking = true;
@@ -1334,7 +1330,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         const since = unsettled(c) ? stamp() : undefined;
         x.dirty_since = since;
         updateLedger(main, (l2) => {
-          const y = (l2.merges ?? []).find((z) => z.id === x.id);
+          const y = mergeById(l2, x.id);
           if (!y) return;
           if (since) y.dirty_since = since;
           else delete y.dirty_since;

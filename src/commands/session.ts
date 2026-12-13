@@ -18,7 +18,7 @@ import { ledgerDrift, syncGitHub } from "../drift.ts";
 import { heldSince } from "../hold.ts";
 import { langFor } from "../config.ts";
 import { messages } from "../messages.ts";
-import { basename, die, has, inboxId, printJson, run, sleepMs, stamp } from "../util.ts";
+import { basename, die, has, inboxId, printJson, run, sleepMs, stamp, under } from "../util.ts";
 import { factLine, myFacts } from "../facts.ts";
 import { anyChild } from "./fact.ts";
 import { cmdDone, doneSummary } from "./done.ts";
@@ -340,7 +340,6 @@ export function cmdStatus(args: string[]): void {
   const l = readLedger(main);
   const me = selfId(l);
   const mine = (owner: string | null | undefined) => owns(me, owner);
-  const under = (p: string | undefined, d: string) => !!p && (p === d || p.startsWith(d + "/"));
   // Notes carry n, the number hwt note --drop takes, so hiding some doesn't shift them.
   const shown = shownNotes(main, l, { all: full, prs });
   const notes = shown.notes;

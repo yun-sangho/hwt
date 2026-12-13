@@ -40,7 +40,6 @@ function doneRm(s: DoneState): string {
 export interface Messages {
   tags: {
     worktreeRequest: string;
-    stopRequest: string;
     taskProposal: string;
     mergeRequest: string;
     decisionShare: string;
@@ -123,7 +122,6 @@ const scopeKo = (d: Delegation) => `위임 ${d.id} (${d.branch ? `${d.branch} �
 const en: Messages = {
   tags: {
     worktreeRequest: "[worktree request]",
-    stopRequest: "[stop request]",
     taskProposal: "[task proposal]",
     mergeRequest: "[merge request]",
     decisionShare: "[decision]",
@@ -274,7 +272,6 @@ const en: Messages = {
 const ko: Messages = {
   tags: {
     worktreeRequest: "[워크트리 요청]",
-    stopRequest: "[종료 요청]",
     taskProposal: "[작업 제안]",
     mergeRequest: "[머지 요청]",
     decisionShare: "[결정 공유]",
