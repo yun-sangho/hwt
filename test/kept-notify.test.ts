@@ -46,7 +46,7 @@ function work(branch: string, n: number, address: string, hold?: string): string
   sh(["git", "push", "-q", "-u", "origin", branch], wt);
   setFake((s) => {
     s.prs = { ...s.prs, [n]: { head: branch, base: "main", state: "OPEN", checks: "pass" } };
-    s.terminals.push({ address, name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
+    s.terminals.push({ address, name: null, agent: "claude-code", status: "working", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
   });
   expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: address } }).code).toBe(0);
   return wt;
@@ -126,7 +126,7 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     sh(["git", "push", "-q", "-u", "origin", "feat/c"], wt);
     setFake((s) => {
       s.prs = { ...s.prs, 1: { head: "feat/c", base: "main", state: "OPEN", checks: "pass" } };
-      s.terminals.push({ address: "tc", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
+      s.terminals.push({ address: "tc", name: null, agent: "claude-code", status: "working", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
     });
     expect(hwt(["line", "add", "--pr", "1", "--post-deploy", "migration ran"], { cwd: wt, env: { HC_TERMINAL_ID: "tc" } }).code).toBe(0);
     // Another runner (the daemon, say), so the owning main hears [merged] too.

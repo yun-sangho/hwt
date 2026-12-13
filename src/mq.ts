@@ -563,7 +563,7 @@ export interface RunOptions {
   dryRun: boolean;
   /** The runner's name in histories and the lease (the main that started it). */
   by: string;
-  /** Removes a worktree (hwt rm -D); passed in so this module doesn't import the commands. */
+  /** Removes a worktree and closes the agent sessions in it (hwt rm -D --kill-agents); passed in so this module doesn't import the commands. The runner checks first (keepSession). */
   remove: (branch: string) => void;
   /** What the runner asks git and GitHub: gitLine(main) unless given (the unit tests give their own). */
   io?: LineIO;
@@ -929,12 +929,16 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       tellKept(x, `on hold: ${w.hold}`);
     } else if (w?.state === "active" && unmerged) {
       notes.push("worktree kept: work after the merge");
-    } else if (w?.state === "active" && herdr.agentIn(x.path)) {
-      // Its agent session is still open: the person may be talking with it, or it keeps something outside the
-      // worktree. Only the person says it can close; the main asks them, then hwt rm -D --kill-agents.
-      notes.push(m.keptLive(basename(x.path)));
-      tellKept(x, "its session is still open");
-    } else if (w?.state === "active") removeNow(x, notes);
+    } else if (w?.state === "active") {
+      // An open agent session that has stopped (hc status not working) with nothing left in its worktree goes with
+      // it. One that is working, has something left, or can't be read stays: the main asks the person, then
+      // hwt rm -D --kill-agents.
+      const why = keepSession(x, w.terminal);
+      if (why) {
+        notes.push(m.keptLive(basename(x.path), why));
+        tellKept(x, `its session is still open (${why})`);
+      } else removeNow(x, notes);
+    }
     if (after?.pushed) notes.push(`origin/${x.branch} kept`);
     else io.deleteRemoteBranch(x.branch);
     if (cfg.gc) gc(notes);
@@ -955,6 +959,25 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const gc = (notes: string[]) => {
     const g = run(["sh", "-c", cfg.gc!], { cwd: main });
     if (!g.ok) notes.push(`gc failed: ${tail(g.err || g.out, 3)}`);
+  };
+
+  /**
+   * Why the open agent session in <x>'s worktree keeps it, or null to remove it (closing the session too).
+   * Null as well when no session is open. hc not answering while the worktree had a terminal: kept.
+   */
+  const keepSession = (x: Merge, terminal: string | null): string | null => {
+    if (herdr.allTerminals() === null) return terminal ? "its session can't be read (hc)" : null;
+    const t = herdr.agentIn(x.path);
+    if (!t) return null;
+    const status = herdr.statusWord(t);
+    if (!status) return "its status can't be read";
+    if (status === "working") return "working";
+    if (gitOut(["status", "--porcelain"], x.path)) return "uncommitted changes";
+    const remote = `refs/remotes/origin/${x.branch}`;
+    if (gitOut(["rev-parse", "--verify", "--quiet", remote], x.path) && Number(gitOut(["rev-list", "--count", `${remote}..HEAD`], x.path) ?? 0) > 0) {
+      return "unpushed commits";
+    }
+    return null;
   };
 
   const removeNow = (x: Merge, notes: string[]) => {

@@ -29,7 +29,7 @@ export interface Messages {
   /** After the runner merged the base into a PR branch: what the working session does. */
   baseUpdated: string;
   /** In [merged] to the main: the worktree stays because its agent session is still open; ask the person, then remove it. */
-  keptLive(wt: string): string;
+  keptLive(wt: string, why: string): string;
   /** To the working session of a worktree cleanup kept (on hold, or its session still open): its PR merged; how to go on. */
   mergedKept(pr: number | null, sha: string | null, branch: string, base: string): string;
   /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
@@ -106,7 +106,7 @@ const en: Messages = {
     `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
   taskProposal: (id, title, touches) =>
     `[task proposal] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — please decide with hwt task ls`,
-  keptLive: (wt) => `worktree kept: its agent session is still open — ask the person whether to close it, then hwt rm -D --kill-agents ${wt}`,
+  keptLive: (wt, why) => `worktree kept: its agent session is still open (${why}) — ask the person whether to close it, then hwt rm -D --kill-agents ${wt}`,
   mergedKept: (pr, sha, branch, base) =>
     `${pr ? `PR #${pr}` : branch} is merged into ${base}${sha ? ` as ${sha.slice(0, 12)}` : ""}; this worktree and session stay. ` +
     `You may go on: get the new ${base} (git fetch origin, then git switch -c <new branch> origin/${base}, or git pull on ${base}) and work in a new branch. ` +
@@ -190,7 +190,7 @@ const ko: Messages = {
     `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
   taskProposal: (id, title, touches) =>
     `[작업 제안] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — hwt task ls 로 판단해 주세요`,
-  keptLive: (wt) => `워크트리를 남겼다: 그 에이전트 세션이 아직 열려 있다 — 사용자에게 그 세션을 닫을지 묻고, 닫으라고 하면 hwt rm -D --kill-agents ${wt}`,
+  keptLive: (wt, why) => `워크트리를 남겼다: 그 에이전트 세션이 아직 열려 있다(${why}) — 사용자에게 그 세션을 닫을지 묻고, 닫으라고 하면 hwt rm -D --kill-agents ${wt}`,
   mergedKept: (pr, sha, branch, base) =>
     `${pr ? `PR #${pr}` : branch} 가 ${base} 에 머지됐다${sha ? `(${sha.slice(0, 12)})` : ""}. 이 워크트리와 세션은 남는다. ` +
     `이어서 해도 된다: 새 ${base} 를 받아(git fetch origin 후 git switch -c <새 브랜치> origin/${base}, 또는 ${base} 에서 git pull) 새 브랜치에서 한다. ` +

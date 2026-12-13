@@ -319,7 +319,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         timeout: Number(a.opt.timeout ?? 3600),
         dryRun: !!a.flag["dry-run"],
         by,
-        remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true }),
+        remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }),
       });
       return printJson(report, true);
     }
