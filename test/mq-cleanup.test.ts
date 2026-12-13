@@ -89,12 +89,15 @@ describe("merge queue runner", () => {
       expect(existsSync(wt)).toBe(false);
     });
 
-    test("hold --release just releases; --person-said-done (from older skills) is accepted and ignored", () => {
+    test("hold --release just releases; --person-said-done is unknown", () => {
       const wt = session("feat/h", 1);
       expect(hwt(["hold", "feat-h", "the person reads it"], t1).code).toBe(0);
-      const r = hwt(["hold", "--release", "feat-h", "--person-said-done", "done"], t1);
+      const gone = hwt(["hold", "--release", "feat-h", "--person-said-done", "done"], t1);
+      expect(gone.code).not.toBe(0);
+      expect(gone.err).toContain("unknown option --person-said-done");
+      expect(ledger().worktrees["feat/h"].hold).toBe("the person reads it");
+      const r = hwt(["hold", "--release", "feat-h"], t1);
       expect(r.code).toBe(0);
-      expect(r.err).toContain("--person-said-done is no longer needed");
       expect(ledger().worktrees["feat/h"].hold).toBeUndefined();
       expect(ledger().worktrees["feat/h"].hold_released).toEqual([expect.objectContaining({ hold: "the person reads it" })]);
       expect(existsSync(wt)).toBe(true);

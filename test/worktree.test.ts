@@ -97,7 +97,7 @@ describe("new / rm", () => {
     expect(argv.at(-1)).toStartWith("do 'it'\n\n");
     expect(argv.at(-1)).toContain("배포 뒤 운영에서 성립해야 할 것");
     expect(argv.at(-1)).toContain("- signup works");
-    expect(argv.at(-1)).toContain("[hwt] 메인 세션에 진행 상황");
+    expect(argv.at(-1)).toContain("[hwt] hwt 스킬을 따른다");
     expect(fake().terminals[0]!.labels["hwt.worktree"]).toBe("feat-y");
     expect(ledger().worktrees["feat/y"]).toMatchObject({ terminal: "t100", name: "feat-y", agent: "claude", title: "Y 작업" });
   });
@@ -152,16 +152,18 @@ describe("new / rm", () => {
     expect(hwt(["new", "feat/m4", "--no-space"]).code).toBe(0);
   });
 
-  test("an old maxActive { code, light } counts every worktree against code, with a warning; --light is ignored", () => {
+  test("an old maxActive { code, light } counts every worktree against code, with a warning; --light is unknown", () => {
     config({ maxActive: { code: 1, light: 2 } });
     const c1 = hwt(["new", "feat/c1", "--no-space"]);
     expect(c1.code).toBe(0);
     expect(c1.err).toContain("light worktrees are no longer counted apart; using code (1)");
-    const r = hwt(["new", "docs/r1", "--no-space", "--light"]);
+    const l = hwt(["new", "docs/r1", "--no-space", "--light"]);
+    expect(l.code).not.toBe(0);
+    expect(l.err).toContain("unknown option --light");
+    const r = hwt(["new", "docs/r1", "--no-space"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("--light no longer does anything; it will be removed");
     expect(r.err).toContain("(.hwt.json maxActive): feat/c1");
-    const o = hwt(["new", "docs/r1", "--no-space", "--light", "--over-limit"]);
+    const o = hwt(["new", "docs/r1", "--no-space", "--over-limit"]);
     expect(o.code).toBe(0);
     expect(json(o).light).toBeUndefined();
     expect(ledger().worktrees["docs/r1"].light).toBeUndefined();

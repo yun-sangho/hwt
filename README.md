@@ -135,8 +135,8 @@ Worktrees
 
 ```
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                 [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
-                 [--no-hooks] [--over-limit]
+                 [--task-id ID] [--verify CHECK]... [--hold REASON [--until U]] [--resume-from ID [--fork]]
+                 [--no-space] [--no-hooks] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
@@ -174,11 +174,12 @@ hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
 hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
 hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
-hwt task add TITLE [--touches p1,p2] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
-hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
+hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
+hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
 hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
 hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt line approve <id>... | --all-waiting [--why T] | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...
 ```
 
 `hwt mq …` is the old name of `hwt line …` and still works as an alias; so does the old `.hwt.json` key `mergeQueue` (when `mergeLine` is there too, `mergeLine` wins and `hwt doctor` says so).
@@ -214,13 +215,15 @@ after a return or failure makes a new request that keeps the place in line, as b
 
 The line doesn't check production itself: the main's criteria (`hwt new --verify`) and the working session's
 risks (`line add --post-deploy`) are listed in the owning main's `[merged]` under "check in production". The main
-checks them, hands them to a session, or records a task.
+checks them, hands them to a session, or records a task. `[merge approval]` lists them too; `hwt line edit <id> --verify … --post-deploy …`
+(a main's) replaces the lists.
 
 Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
 uncommitted changes or unpushed commits (`rm -f` discards them), commits after the merged head (cleanup only:
-`commits_after_merge` below), a hold, or a live agent session in its checkout. A live session
-may still be talking with the person, or keep something outside the worktree that hwt can't see; only the person
-says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
+`commits_after_merge` below), a hold, or a live agent session in its checkout. After a merge, cleanup closes a
+session that has stopped (hc status not `working`) together with its worktree when nothing else above holds it;
+a session that is working, or whose status hc can't read, keeps it: the person may still be talking with it, and
+only the person says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
 fast-forward and task close happen as always, and the owning main's `[merged]` says why it stayed; a live
 session there gets `[merged]` too (the PR, the merge commit, and that it may go on from the new base in a new
 branch). For an open session the main asks the person whether to close it, and only then runs
@@ -337,6 +340,72 @@ the checkout it removes, `hwt rm` leaves your shell in a deleted folder. `eval "
 (or bash / fish) in your shell's rc file adds a wrapper that moves you to the main checkout instead.
 
 stdout is JSON; progress goes to stderr.
+
+## Main-session workflow
+
+The agent skill (`skills/hwt/SKILL.md`) holds the rules a session reads every time. This is the rest.
+
+**Sessions.** A main talks with the person, keeps the task list, makes and removes worktrees and approves
+merges; it doesn't edit files itself. Every agent session in the main checkout is a main (the session-start hook
+claims it). A working session is an agent in one worktree, owned by the main that made it (`owner` in the
+ledger): it reports only to that main, and `hwt new` / `rm` are refused in its worktree until it runs `hwt claim`
+(`HWT_ANYWHERE=1` overrides). A main is known by its agent session id, else its hc terminal: a new session in a
+main's terminal takes over its worktrees, tasks and notes. Yours are the worktrees you made or adopted, with their
+tasks, notes, inbox and merges; records with no owner are every main's. Don't send to, merge or remove another
+main's worktrees: ask the person, or `hwt adopt` them with their OK. A repo without `mainSession`: suggest
+`hwt init --main-session` to the person when parallel work starts there.
+
+**Restarting.** Resumed, or in the same terminal: your records are still yours. `hwt claim`, `hwt status --prs`,
+check your items stuck in `merging`/`verifying`, handle and ack unread messages. An `active` worktree whose session
+has no terminal: `hwt new <branch> --resume-from <session>` (`--fork` while the old terminal is alive). A fresh
+session elsewhere: find the gone main in `status.mains` (`live: false`) and `hwt adopt` the worktrees the person
+wants continued.
+
+**Worktrees.** The space is named after `--title`, and `pr-<n> <title>` after `hwt line add --pr <n>`
+(`hwt title` keeps the `pr-<n>`); its terminals carry the label `hwt.worktree=<worktree>`. Call a working
+session "worktree (title)", never by terminal or session id. One agent per worktree; for a child agent of your
+own use `hc run`. `hwt new` answers `created: false` when it reused a checkout and `reused_space: true` when the
+space was already open (no new agent: `hwt send` it). `hwt rm` takes the branch the worktree is on now and
+records a folder already deleted by hand as removed; never `rm -rf` a worktree or `hc kill` its terminals.
+
+**Tasks.** `hwt task decide <id>`: `now` (no overlap, no dependency), `after:<branch>` (same files or screen
+flow, both change the DB schema, or it needs that PR; the branch may be another main's), `later` (the person set
+the order or the scope is unclear: ask, then `note`). `hwt task ls` shows overlaps: running branches of any main
+touching the same paths. A small follow-up inside a running PR's scope goes to that session with `hwt send`.
+Past `maxActive`, `hwt new` refuses: `decide <id> later --why maxActive`, or `--over-limit` when the person said
+to start it now.
+
+**Merge line steps.** Order: priority, then place in line (`--after` waits for those branches). The runner is
+the daemon (`mq_daemon: "running"` in `hwt status`) or, when that is `"off"`, a main's `hwt line run --watch` in
+the background. Per item, each pass it plans one step:
+
+| step | when | then |
+| --- | --- | --- |
+| merge | CI passed, no conflict, approval not needed or given | `gh pr merge` (`mergeLine.method`), deploy check (`verify`), cleanup: `rm -D` (not a worktree kept as below), remote branch, `gc`, main checkout fast-forwarded, task `done` |
+| update | GitHub requires branches up to date, behind, no conflict, head of the line | `gh pr update-branch`, CI again (up to `maxUpdates`, then return) |
+| wait | CI running, mergeability being computed, worktree dirty or unpushed (up to `dirtyGrace`), behind but not its turn | nothing; looks again |
+| blocked | an `--after` branch hasn't merged | nothing |
+| ask | `mergeApproval` paths or lines, an `--ask-merge` note, branch protection | `waiting_user`, `[merge approval]` to the owning main |
+| return | conflict, CI failed, still dirty after `dirtyGrace`, no PR | `returned`, `[rebase request]` / `[merge returned]` to the working session |
+
+A failed deploy check makes the item `failed`, keeps the worktree and sends the log to the working session, which
+fixes it there and runs `line add` again.
+
+**Messages hwt sends.** Any other tag is free-form text from a session (`hwt tell`).
+
+| tag | to | |
+| --- | --- | --- |
+| `[merge approval]` | owning main | waits for an ack |
+| `[task proposal]` | main (a working session's `hwt task add`) | waits for an ack |
+| `[unblocked]` | main (an `after:` task's branch merged) | waits for an ack |
+| `[merged]` | owning main; the working session when cleanup kept its worktree | what to check in production, why a worktree stayed |
+| `[merge returned]`, `[rebase request]`, `[deploy failed]` | working session (its main: a log line; a failed `batch` check wakes it) | fix and `line add` again |
+| `[after merge]` | working session (its main: a record) | work past the merged head; how to move it to a new PR |
+| `[now a main]` | the old main | a log line |
+| `[merge request]` | owning main, as an FYI log entry (queued again after a return: log only) | a branch joined the line |
+| `[base updated]` | the working session's log only | `git pull` before committing more |
+
+With `"lang": "ko"` the tags are Korean (`src/messages.ts`).
 
 ## Agents
 

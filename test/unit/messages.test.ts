@@ -36,13 +36,12 @@ describe("a working session's words", () => {
     for (const m of [ko, en]) expect(m.mainOnly("/repo", "inbox", "")).not.toContain("gh pr view");
   });
 
-  test("workerInstructions: end the turn after line add, don't poll, how fixes and late commits go", () => {
-    const t = en.workerInstructions("hwt");
-    for (const s of ["After line add, end your turn: don't wait for or poll CI, the merge or the deploy", "don't wait for CI", "--post-deploy", "[rebase request]", "in the PR only if it was pushed before the merge", "[after merge]", "hwt fact"]) {
-      expect(t).toContain(s);
+  test("workerInstructions: follow the skill, tell the main only what it decides, line add then end the turn", () => {
+    for (const [m, words] of [[en, ["Follow the hwt skill", 'hwt tell "…"', "hwt line add --pr <n>", "end your turn"]], [ko, ["hwt 스킬을 따른다", 'hwt tell "…"', "hwt line add --pr <n>", "턴을 끝낸다"]]] as const) {
+      const t = m.workerInstructions("hwt");
+      for (const w of words) expect(t).toContain(w);
+      expect(t.length).toBeLessThan(400);
     }
-    expect(t).not.toContain("--json state");
-    expect(ko.workerInstructions("hwt")).toContain("턴을 끝낸다");
   });
 
   test("verifyInTask: the main's criteria, one per line", () => {
