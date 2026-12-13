@@ -220,9 +220,10 @@ checks them, hands them to a session, or records a task. `[merge approval]` list
 
 Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
 uncommitted changes or unpushed commits (`rm -f` discards them), commits after the merged head (cleanup only:
-`commits_after_merge` below), a hold, or a live agent session in its checkout. A live session
-may still be talking with the person, or keep something outside the worktree that hwt can't see; only the person
-says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
+`commits_after_merge` below), a hold, or a live agent session in its checkout. After a merge, cleanup closes a
+session that has stopped (hc status not `working`) together with its worktree when nothing else above holds it;
+a session that is working, or whose status hc can't read, keeps it: the person may still be talking with it, and
+only the person says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
 fast-forward and task close happen as always, and the owning main's `[merged]` says why it stayed; a live
 session there gets `[merged]` too (the PR, the merge commit, and that it may go on from the new base in a new
 branch). For an open session the main asks the person whether to close it, and only then runs

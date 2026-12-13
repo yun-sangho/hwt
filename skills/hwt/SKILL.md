@@ -37,7 +37,7 @@ hwt fact ls --grep <word>              # before saying something isn't done
 ```
 
 - Past `maxActive`, `hwt new` refuses: `task decide <id> later --why maxActive`, or `--over-limit` when the person said start it now.
-- `[merged]` lists what to check in production and why a worktree stayed. A kept open session: ask the person in one line whether to close it.
+- `[merged]` lists what to check in production and why a worktree stayed. After a merge the line closes a stopped session with nothing left in its worktree; one it kept (working, or something left): ask the person in one line whether to close it.
 - `hwt status` shows `mq_daemon: "off"`: run `hwt line run --watch` in the background, never in the foreground.
 
 ## Working session
