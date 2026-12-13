@@ -105,12 +105,12 @@ export const work = (branch: string, n: number, file = branch.replace("/", "-"),
   sh(["git", "commit", "-qm", branch], wt);
   sh(["git", "push", "-q", "-u", "origin", branch], wt);
   pr(n, branch);
-  expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt }).code).toBe(0);
+  expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt }).code).toBe(0);
   return wt;
 };
 export const originMain = (f: string) => sh(["git", "-C", origin, "show", `main:${f}`]);
 export const originBranch = (branch: string) => sh(["git", "-C", origin, "rev-parse", "--verify", "-q", branch]);
-export const run = (...a: string[]) => json(hwt(["mq", "run", ...a], t1));
+export const run = (...a: string[]) => json(hwt(["line", "run", ...a], t1));
 export const item = (branch: string) => ledger().merges.filter((m: { branch: string; state: string }) => m.branch === branch && m.state !== "dropped").at(-1);
 export const completeNativeMerge = (n: number, branch: string) => {
   const sha = originBranch(branch).out.trim();

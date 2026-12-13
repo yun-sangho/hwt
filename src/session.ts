@@ -175,12 +175,9 @@ export function recipients(main: string, branch: string, l = readLedger(main)): 
   ];
 }
 
-/**
- * Whether a note holds its branch's merge for the person's yes. Only hwt note --branch B --ask-merge does now;
- * a branch note from before 0.4.11 (no ask_merge field) still does, as it did when it was written.
- */
+/** Whether a note holds its branch's merge for the person's yes: hwt note --branch B --ask-merge. */
 export function noteAsksMerge(n: Pick<Note, "branch" | "ask_merge">): boolean {
-  return !!n.branch && n.ask_merge !== false;
+  return !!n.branch && n.ask_merge === true;
 }
 
 /**

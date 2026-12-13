@@ -27,13 +27,13 @@ describe("merge queue runner", () => {
     const stateHome = join(dir, ".local", "state", "hwt");
     expect(JSON.parse(readFileSync(join(stateHome, "repos.json"), "utf8"))).toEqual([repo]);
     const wt = work("feat/d", 1);
-    // A repo that is gone is forgotten; one that isn't listed yet is found from its worktrees.
-    writeFileSync(join(stateHome, "repos.json"), JSON.stringify([join(dir, "gone")]));
-    expect(json(hwt(["mq", "daemon", "status"], { cwd: dir }))).toMatchObject({ running: false, repos: [{ gone: true }] });
+    // A repo that is gone is forgotten.
+    writeFileSync(join(stateHome, "repos.json"), JSON.stringify([join(dir, "gone"), repo]));
+    expect(json(hwt(["line", "daemon", "status"], { cwd: dir }))).toMatchObject({ running: false, repos: [{ gone: true }, { repo }] });
     // A state file left by a daemon that died is taken over, not read as another daemon.
     const dead = Bun.spawnSync(["true"]).pid;
     writeFileSync(join(stateHome, "mq-daemon.json"), JSON.stringify({ pid: dead, host: require("node:os").hostname(), since: "then", beat: Date.now(), interval: 60 }));
-    const r = hwt(["mq", "daemon", "--once"], { cwd: dir });
+    const r = hwt(["line", "daemon", "--once"], { cwd: dir });
     expect(r.code).toBe(0);
     expect(r.err).not.toContain("took over");
     expect(r.err).toContain("merge-line daemon up");
@@ -52,10 +52,10 @@ describe("merge queue runner", () => {
   test("daemon: logs why each item waits, only when the reason changes", () => {
     work("feat/w", 1);
     checks(1, "pending");
-    const first = hwt(["mq", "daemon", "--once"], { cwd: dir });
+    const first = hwt(["line", "daemon", "--once"], { cwd: dir });
     expect(first.err).toMatch(/feat\/w queued waits: CI running/);
     // The reasons kept between rounds (which ones change: test/unit/daemon.test.ts).
-    expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).err).not.toContain("waits:");
+    expect(hwt(["line", "daemon", "--once"], { cwd: dir }).err).not.toContain("waits:");
   });
 
   test("daemon: leaves a queue a live runner holds; one daemon only (items that wait for a person: test/unit/daemon.test.ts)", () => {
@@ -63,18 +63,18 @@ describe("merge queue runner", () => {
     const l = ledger();
     l.mq = { ...(l.mq ?? {}), lease: { holder: "t1", pid: process.pid, host: require("node:os").hostname(), since: "now", beat: Date.now() } };
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    expect(hwt(["mq", "daemon", "--once"], { cwd: dir }).code).toBe(0);
+    expect(hwt(["line", "daemon", "--once"], { cwd: dir }).code).toBe(0);
     expect(item("feat/e")).toMatchObject({ state: "queued" });
     l.mq.lease = null;
     writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
     // Another daemon is up: this one exits without touching anything.
     const f = join(dir, ".local", "state", "hwt", "mq-daemon.json");
     writeFileSync(f, JSON.stringify({ pid: process.pid, host: require("node:os").hostname(), since: "now", beat: Date.now(), interval: 60 }));
-    const second = hwt(["mq", "daemon", "--once"], { cwd: dir });
+    const second = hwt(["line", "daemon", "--once"], { cwd: dir });
     expect(second.code).toBe(0);
     expect(second.err).toContain("another merge-line daemon is running");
     expect(item("feat/e")).toMatchObject({ state: "queued" });
-    expect(json(hwt(["mq", "daemon", "status"]))).toMatchObject({ running: true, pid: process.pid });
+    expect(json(hwt(["line", "daemon", "status"]))).toMatchObject({ running: true, pid: process.pid });
     expect(json(hwt(["status"], t1)).mq_daemon).toBe("running");
     rmSync(f);
     expect(json(hwt(["status"], t1)).mq_daemon).toBe("off");
@@ -89,7 +89,7 @@ describe("merge queue runner", () => {
       }
     };
     // This repo's deploy check runs until the test lets it go (uncommitted config: only this checkout has it).
-    writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeQueue: { verify: 'while [ ! -f "$HOME/go" ]; do sleep 0.2; done' } }));
+    writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { verify: 'while [ ! -f "$HOME/go" ]; do sleep 0.2; done' } }));
     // A second repo, its own main and queue.
     const repo2 = join(dir, "repo2");
     sh(["git", "clone", "-q", origin, repo2], dir);
@@ -101,7 +101,7 @@ describe("merge queue runner", () => {
     expect(hwt(["claim"], t2).code).toBe(0);
     work("feat/slow", 1);
     const daemon = Bun.spawn({
-      cmd: [process.execPath, CLI, "mq", "daemon", "--interval", "5"], cwd: dir, env, stdout: "ignore", stderr: "pipe",
+      cmd: [process.execPath, CLI, "line", "daemon", "--interval", "5"], cwd: dir, env, stdout: "ignore", stderr: "pipe",
     });
     try {
       await until("the slow check", () => !!item("feat/slow")?.deploy_check);
@@ -113,11 +113,11 @@ describe("merge queue runner", () => {
       sh(["git", "commit", "-qm", "quick"], wt2);
       sh(["git", "push", "-q", "-u", "origin", "feat/quick"], wt2);
       pr(2, "feat/quick");
-      expect(hwt(["mq", "add", "--pr", "2"], { cwd: wt2 }).code).toBe(0);
+      expect(hwt(["line", "add", "--pr", "2"], { cwd: wt2 }).code).toBe(0);
       const ledger2 = () => JSON.parse(readFileSync(join(repo2, ".git", "hwt", "ledger.json"), "utf8"));
       await until("the other repo's merge", () => ledger2().merges.at(-1).state === "done");
       expect(item("feat/slow")).toMatchObject({ state: "verifying" });
-      const st = json(hwt(["mq", "daemon", "status"], { cwd: dir }));
+      const st = json(hwt(["line", "daemon", "status"], { cwd: dir }));
       expect(st.running).toBe(true);
       const mine = st.repos.find((r: { repo: string }) => r.repo === repo);
       expect(mine.worker.pid).toBeNumber();
@@ -133,27 +133,26 @@ describe("merge queue runner", () => {
     }
   }, 90_000);
 
-  test("doctor says mergeQueue is ignored when mergeLine is set too (which wins: test/unit/config.test.ts)", () => {
-    config({ mainSession: true, mergeLine: { verify: "exit 9" }, mergeQueue: { verify: "exit 7" } });
-    const rc = json(hwt(["doctor"], t1)).checks.find((c: { name: string }) => c.name === "repo config");
-    expect(rc.ok).toBe(false);
-    expect(rc.detail).toContain('"mergeQueue" (the old name) is ignored');
+  test("a .hwt.json that still has mergeQueue warns once that it is no longer read", () => {
+    config({ mainSession: true, mergeQueue: { verify: "exit 7" } });
+    const r = hwt(["line", "run", "--dry-run"], t1);
+    expect(r.err.split("mergeQueue is no longer read: rename it to mergeLine").length).toBe(2);
   });
 
   test.if(process.platform === "darwin")("daemon install: a launchd agent that runs this hwt; uninstall removes it", () => {
-    const r = json(hwt(["mq", "daemon", "install", "--interval", "45"], { cwd: dir }));
+    const r = json(hwt(["line", "daemon", "install", "--interval", "45"], { cwd: dir }));
     const plist = readFileSync(r.plist, "utf8");
     expect(r.plist).toBe(join(dir, "Library", "LaunchAgents", "dev.hwt.mq-daemon.plist"));
     expect(plist).toContain("<string>line</string>\n    <string>daemon</string>\n    <string>--interval</string>\n    <string>45</string>");
     expect(plist).toMatch(/<array>\n    <string>\/[^<]+<\/string>/); // an absolute program path
     expect(readFileSync(join(dir, "launchctl.calls"), "utf8")).toContain("bootstrap gui/");
-    expect(json(hwt(["mq", "daemon", "status"], { cwd: dir })).service).toBe(true);
-    expect(json(hwt(["mq", "daemon", "uninstall"], { cwd: dir }))).toMatchObject({ removed: true });
+    expect(json(hwt(["line", "daemon", "status"], { cwd: dir })).service).toBe(true);
+    expect(json(hwt(["line", "daemon", "uninstall"], { cwd: dir }))).toMatchObject({ removed: true });
     expect(existsSync(r.plist)).toBe(false);
   });
 
   test("merges, verifies and cleans up; the main checkout follows the base; the task is done", () => {
-    config({ mainSession: true, mergeQueue: { verify: "test -n \"$HWT_MQ_SHA\"", gc: "touch gc-ran" } });
+    config({ mainSession: true, mergeLine: { verify: "test -n \"$HWT_MQ_SHA\"", gc: "touch gc-ran" } });
     sh(["git", "push", "-q", "origin", "main"]);
     const task = json(hwt(["task", "add", "A"], t1)).task;
     const wt = json(hwt(["new", "feat/a", "--no-space", "--task-id", task], t1)).path;
@@ -162,7 +161,7 @@ describe("merge queue runner", () => {
     sh(["git", "commit", "-qm", "a"], wt);
     sh(["git", "push", "-q", "-u", "origin", "feat/a"], wt);
     pr(1, "feat/a");
-    hwt(["mq", "add", "--pr", "1"], { cwd: wt });
+    hwt(["line", "add", "--pr", "1"], { cwd: wt });
     const r = run();
     expect(r.merged).toEqual(["feat/a"]);
     expect(r.events.map((e: { to: string }) => e.to)).toEqual(["merging", "verifying", "cleaning", "done"]);
@@ -172,7 +171,7 @@ describe("merge queue runner", () => {
     expect(existsSync(join(repo, "gc-ran"))).toBe(true);
     expect(readFileSync(join(repo, "a"), "utf8")).toBe("a\n"); // fast-forwarded
     expect(json(hwt(["task", "ls", "--all"], t1))[0].state).toBe("done");
-    expect(json(hwt(["mq", "log", item("feat/a").id])).history.map((h: { to: string }) => h.to)).toEqual(["queued", "merging", "verifying", "cleaning", "done"]);
+    expect(json(hwt(["line", "log", item("feat/a").id])).history.map((h: { to: string }) => h.to)).toEqual(["queued", "merging", "verifying", "cleaning", "done"]);
     expect(ledger().mq.lease).toBeNull();
     // A main that ran the runner itself isn't told again; a daemon run tells the owner (see the daemon tests).
     expect(fake().sent.filter((x) => x.text.startsWith("[merged]"))).toHaveLength(0);
@@ -180,7 +179,7 @@ describe("merge queue runner", () => {
 
   test("batch: ready PRs merge together, one deploy check for them all, then cleanup", () => {
     writeFileSync(join(repo, ".gitignore"), "verify.log\n");
-    config({ mainSession: true, mergeQueue: { batch: 2, verify: 'echo "$HWT_MQ_SHA|$HWT_MQ_SHAS|$HWT_MQ_BRANCHES|$HWT_MQ_PRS" >> verify.log' } });
+    config({ mainSession: true, mergeLine: { batch: 2, verify: 'echo "$HWT_MQ_SHA|$HWT_MQ_SHAS|$HWT_MQ_BRANCHES|$HWT_MQ_PRS" >> verify.log' } });
     sh(["git", "push", "-q", "origin", "main"]);
     setFake((s) => void (s.behindAllowed = true));
     const wa = work("feat/a", 1);
@@ -202,7 +201,7 @@ describe("merge queue runner", () => {
   });
 
   test("batch: a failed check fails every PR in it and wakes the owning main once", () => {
-    config({ mainSession: true, mergeQueue: { batch: true, verify: "echo broken; exit 1" } });
+    config({ mainSession: true, mergeLine: { batch: true, verify: "echo broken; exit 1" } });
     sh(["git", "push", "-q", "origin", "main"]);
     setFake((s) => void (s.behindAllowed = true));
     const wa = work("feat/a", 1);
@@ -219,7 +218,7 @@ describe("merge queue runner", () => {
   });
 
   test("batch: a PR GitHub requires up to date is still updated first", () => {
-    config({ mainSession: true, mergeQueue: { batch: true, verify: "true" } });
+    config({ mainSession: true, mergeLine: { batch: true, verify: "true" } });
     sh(["git", "push", "-q", "origin", "main"]);
     work("feat/a", 1);
     work("feat/b", 2);
@@ -229,7 +228,7 @@ describe("merge queue runner", () => {
   });
 
   describe("mq show: one word for where a merge stands", () => {
-    const show = (ref: string) => hwt(["mq", "show", ref], t1);
+    const show = (ref: string) => hwt(["line", "show", ref], t1);
 
     test("through the CLI: in line, finished, a PR the ledger never had, nothing (every state and line: test/unit/show.test.ts)", () => {
       work("feat/a", 1);
@@ -262,7 +261,7 @@ describe("merge queue runner", () => {
       sh(["git", "commit", "-qm", branch], wt);
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
-      const add = json(hwt(["mq", "add", "--pr", String(n), ...post.flatMap((v) => ["--post-deploy", v])], { cwd: wt }));
+      const add = json(hwt(["line", "add", "--pr", String(n), ...post.flatMap((v) => ["--post-deploy", v])], { cwd: wt }));
       expect(add.code ?? 0).toBe(0);
       return { wt, add };
     };
@@ -274,9 +273,9 @@ describe("merge queue runner", () => {
       expect(a.add.after_deploy).toBe("verify: login works | old data shows; post-deploy: migration ran");
       expect(item("feat/a")).toMatchObject({ verify: ["login works", "old data shows"], post_deploy: ["migration ran"] });
       // A working session doesn't change the main's criteria.
-      expect(hwt(["mq", "edit", item("feat/a").id, "--verify", "nothing"], { cwd: a.wt }).code).toBe(1);
+      expect(hwt(["line", "edit", item("feat/a").id, "--verify", "nothing"], { cwd: a.wt }).code).toBe(1);
       // Another runner (the daemon, say): the owning main hears [merged].
-      expect(json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } })).merged).toEqual(["feat/a"]);
+      expect(json(hwt(["line", "run"], { env: { HC_TERMINAL_ID: "t9" } })).merged).toEqual(["feat/a"]);
       expect(item("feat/a")).toMatchObject({ state: "done" });
       expect(item("feat/a").history.map((h: { to: string }) => h.to)).toEqual(["queued", "merging", "verifying", "cleaning", "done"]);
       expect(existsSync(a.wt)).toBe(false);
@@ -284,7 +283,7 @@ describe("merge queue runner", () => {
       expect(merged).toContain("check in production");
       expect(merged).toContain("- (main's criterion) login works\n- (main's criterion) old data shows\n- (implementation risk) migration ran");
       // The main still changes the lists (say while approving): they are replaced.
-      const e = json(hwt(["mq", "edit", item("feat/a").id, "--post-deploy", "x", "--post-deploy", "y"], t1));
+      const e = json(hwt(["line", "edit", item("feat/a").id, "--post-deploy", "x", "--post-deploy", "y"], t1));
       expect(e.post_deploy).toEqual(["x", "y"]);
     });
 
@@ -297,7 +296,7 @@ describe("merge queue runner", () => {
       const l = ledger();
       Object.assign(l.merges.find((m: { branch: string }) => m.branch === "feat/a"), { state: "checking", sha, checking_since: "then" });
       writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-      json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } }));
+      json(hwt(["line", "run"], { env: { HC_TERMINAL_ID: "t9" } }));
       expect(item("feat/a")).toMatchObject({ state: "done" });
       expect(existsSync(a.wt)).toBe(false);
       expect(inboxTexts().find((t) => t.startsWith("[merged]") && t.includes("feat/a"))).toContain("- (main's criterion) page loads");

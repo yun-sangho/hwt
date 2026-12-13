@@ -124,8 +124,7 @@ const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        line ls [--all] | next | log <id> | show <id|pr|branch>
        line run [--watch] [--interval S] [--timeout S] [--dry-run]
        line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-       line approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
-       (hwt mq ... is the old name, an alias)`;
+       line approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {

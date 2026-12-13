@@ -65,14 +65,9 @@ export function move(m: Merge, to: MergeState, by: string, why: string | null = 
 
 // ---- Order --------------------------------------------------------------------------------
 
-/** Items written before there was a seq get one from their place in the list. */
-function seqOf(l: Ledger, m: Merge): number {
-  return m.seq ?? (l.merges ?? []).indexOf(m) - 1_000_000;
-}
-
 /** Priority (high first), then place in line. */
 export function ordered(l: Ledger, items = l.merges ?? []): Merge[] {
-  return [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || seqOf(l, a) - seqOf(l, b));
+  return [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (a.seq ?? 0) - (b.seq ?? 0));
 }
 
 /** The item <id> in <l>, if any. */
@@ -152,8 +147,8 @@ export function patchId(main: string, base: string, head: string): string | null
 /** An approval holds for the change it was given to: an approval of another change (or none) doesn't. */
 export function approvalHolds(m: Pick<Merge, "approved" | "approved_patch">, c: Pick<Checks, "patch">): boolean {
   if (!m.approved) return false;
-  // Approvals recorded before patch ids, or a patch git couldn't read: as before, the approval stands.
-  return !m.approved_patch || !c.patch || m.approved_patch === c.patch;
+  // A patch git couldn't read now: the approval stands.
+  return !c.patch || m.approved_patch === c.patch;
 }
 
 /** The open PR of a branch, or null when it has none or gh can't say. */
@@ -331,7 +326,7 @@ export function approvalReasons(
   }
   const maxl = cfg.maxLines ?? 0;
   if (maxl > 0 && lines > maxl) reasons.push({ kind: "lines", text: `${lines} lines > ${maxl}` });
-  // A note that holds this branch's merge (--ask-merge, or a branch note from before 0.4.11) is the person's
+  // A note that holds this branch's merge (--ask-merge) is the person's
   // word on it: they say yes before the merge goes ahead. Other branch notes are only notes.
   for (const n of notes) if (n.branch === branch && noteAsksMerge(n)) reasons.push({ kind: "note", text: `note: ${n.text}` });
   return { lines, reasons };
@@ -341,7 +336,7 @@ export function approvalReasons(
  * Checks per item: worktree clean, unpushed commits, commits ahead of the base, behind it, conflicts with it
  * now (git merge-tree), PR state and CI (with gh), and who may merge: "user" when it touches a mergeApproval
  * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note holds
- * its branch (hwt note --branch B --ask-merge; a branch note from before 0.4.11).
+ * its branch (hwt note --branch B --ask-merge).
  */
 export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">, l = readLedger(main)): Checks {
   const prj = m.pr ? prInfo(main, m.pr) : null;

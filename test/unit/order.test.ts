@@ -18,11 +18,6 @@ describe("ordered", () => {
     expect(ordered(l(xs)).map((x) => x.id)).toEqual(["KEPT", "NEW"]);
   });
 
-  test("items from before seq go first, in list order", () => {
-    const xs = [m({ id: "S", seq: 1 }), m({ id: "OLD1" }), m({ id: "OLD2" })];
-    expect(ordered(l(xs)).map((x) => x.id)).toEqual(["OLD1", "OLD2", "S"]);
-  });
-
   test("doesn't reorder the ledger itself", () => {
     const xs = [m({ id: "A", seq: 2 }), m({ id: "B", seq: 1 })];
     ordered(l(xs));

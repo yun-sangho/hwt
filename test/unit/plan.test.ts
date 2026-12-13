@@ -113,7 +113,6 @@ describe("plan: the person's approval", () => {
 
   test.each([
     ["approved for this change: merges", { approved: "now", approved_patch: "p1" }, { act: "merge" }],
-    ["approved before patch ids were kept: the approval stands", { approved: "now" }, { act: "merge" }],
     ["approved for another change: asked again, saying so", { approved: "now", approved_patch: "p0" }, { act: "ask", why: "changed since it was approved; db/**: db/s.sql", patch: "p1", reasons: asks.approval_reasons }],
   ])("%s", (_, m, step) => {
     expect(plan(merge(m), checks(asks), o)).toEqual(step as ReturnType<typeof plan>);

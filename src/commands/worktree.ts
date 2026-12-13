@@ -57,9 +57,6 @@ export function cmdNew(args: string[]): void {
     {
       opts: ["agent", "task", "title", "task-id", "resume-from", "hold", "verify", "until"],
       flags: ["fork", "no-space", "no-hooks", "over-limit"],
-      // Herdr starts every worktree agent on its own (no parent) and can't name a terminal; these are
-      // accepted so old callers keep working. `hc run` is the way to get a child agent.
-      ignored: { name: true, detach: false, attach: false },
     },
     NEW_USAGE,
   );
@@ -451,7 +448,7 @@ function unpushed(wt: string, branch: string): number {
 export function cmdRm(args: string[]): void {
   const a = parse(
     args,
-    { opts: ["task"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
+    { opts: ["task"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" } },
     RM_USAGE,
   );
   const task = a.opt.task;

@@ -22,7 +22,7 @@ describe("merge queue runner", () => {
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
       setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status, state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 }));
-      expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
+      expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
       if (state !== "live") setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state }));
       return wt;
     };
@@ -256,12 +256,12 @@ describe("merge queue runner", () => {
   });
 
   test("rechecks legacy cleanup before removing a worktree or trusting deployment verification", () => {
-    config({ mainSession: true, mergeQueue: { verify: 'printf "%s" "$HWT_MQ_SHA" > verified-sha' } });
+    config({ mainSession: true, mergeLine: { verify: 'printf "%s" "$HWT_MQ_SHA" > verified-sha' } });
     sh(["git", "push", "-q", "origin", "main"]);
     const open = work("feat/open", 1);
     const merged = work("feat/merged", 2);
     for (const branch of ["feat/open", "feat/merged"]) {
-      expect(hwt(["mq", "set", item(branch).id, "cleaning", "--force"], t1).code).toBe(0);
+      expect(hwt(["line", "set", item(branch).id, "cleaning", "--force"], t1).code).toBe(0);
     }
     const sha = completeNativeMerge(2, "feat/merged");
 
@@ -279,15 +279,15 @@ describe("merge queue runner", () => {
     work("feat/a", 1);
     work("feat/b", 2);
     setFake((s) => void (s.prs![1]!.confirmAfterPolls = 2));
-    const r = json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t1", HWT_MQ_SETTLE_MS: "20" } }));
+    const r = json(hwt(["line", "run"], { env: { HC_TERMINAL_ID: "t1", HWT_MQ_SETTLE_MS: "20" } }));
     expect(r.merged).toEqual(["feat/a", "feat/b"]);
   });
 
   test("mq prio puts an item first in line and the runner merges it first (the order itself: test/unit/order.test.ts)", () => {
     work("feat/a", 1);
     work("feat/b", 2);
-    hwt(["mq", "prio", item("feat/b").id, "5"]);
-    const ls = json(hwt(["mq", "ls"]));
+    hwt(["line", "prio", item("feat/b").id, "5"]);
+    const ls = json(hwt(["line", "ls"]));
     expect(ls.map((m: { branch: string; place: number }) => [m.branch, m.place])).toEqual([["feat/b", 1], ["feat/a", 2]]);
     // b merges first; a, now behind, is updated (what follows an update: test/unit/line.test.ts).
     expect(run().merged).toEqual(["feat/b"]);

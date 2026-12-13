@@ -12,18 +12,16 @@
 //             it again from the start.
 //   one only  ~/.local/state/hwt/mq-daemon.json names the live daemon; a second one exits.
 //   service   `hwt line daemon install` keeps it running with launchd (macOS); anywhere, it runs in a terminal.
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { worktreesRoot } from "./config.ts";
-import { gitOut } from "./git.ts";
 import { isGit } from "./project.ts";
 import { readLedger, stateDir, type Ledger } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
 import { IN_FLIGHT, leaseLive, runQueue, type RunReport } from "./mq.ts";
 import { die, pidAlive, run, shellWords, stamp } from "./util.ts";
 import { selfCommand } from "./messages.ts";
-import { forgetRepos, knownRepos, readJson, rememberRepo, stateHome, writeJson } from "./repos.ts";
+import { forgetRepos, knownRepos, readJson, stateHome, writeJson } from "./repos.ts";
 
 const daemonFile = () => join(stateHome(), "mq-daemon.json");
 
@@ -54,34 +52,6 @@ export function hasWork(l: Ledger): boolean {
   return (l.merges ?? []).some(
     (x) => IN_FLIGHT.includes(x.state) || x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && !!x.approved),
   );
-}
-
-/**
- * Repos that have worktrees under the worktrees root (<root>/<repo>/<worktree>) and a ledger, for repos hwt used
- * before it kept repos.json. Their main checkout: the folder above the git common dir.
- */
-export function discoverRepos(): void {
-  const root = worktreesRoot();
-  let repos: string[];
-  try {
-    repos = readdirSync(root);
-  } catch {
-    return;
-  }
-  for (const r of repos) {
-    let wts: string[];
-    try {
-      wts = readdirSync(join(root, r));
-    } catch {
-      continue;
-    }
-    for (const w of wts) {
-      const common = gitOut(["rev-parse", "--path-format=absolute", "--git-common-dir"], join(root, r, w));
-      if (!common) continue;
-      if (existsSync(join(common, "hwt", "ledger.json"))) rememberRepo(dirname(common));
-      break;
-    }
-  }
 }
 
 export interface DaemonOptions {
@@ -222,7 +192,6 @@ export async function runDaemon(o: DaemonOptions): Promise<void> {
   };
   // Past liveDaemon, the file is ours to take: what it names (a daemon that died without clearing it) is gone.
   save(true);
-  discoverRepos();
   log(`merge-line daemon up (pid ${me.pid}, every ${o.interval}s, ${knownRepos().length} repos)`);
   try {
     for (;;) {

@@ -243,7 +243,7 @@ export function cmdNote(args: string[]): void {
   }
   const note: Note = {
     at: stamp(), owner: null, branch, text,
-    // Every branch note says whether it holds the merge, so only notes from before 0.4.11 hold it by default.
+    // Every branch note says whether it holds the merge.
     ...(branch ? { ask_merge: ask } : {}),
     ...(a.flag.keep ? { keep: true } : {}),
     ...(from ? { from_worktree: from } : {}),
