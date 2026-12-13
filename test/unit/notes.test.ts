@@ -1,106 +1,36 @@
-// Unit tests of which notes status shows (noteHidden: replaced, done, old; noteOver: what a note's text points at
-// is over), what an action touches (expandAbout), similar notes (similarNotes), approval-like text
-// (looksLikeApproval).
+// Unit tests of which notes status shows (shownNotes: nothing hidden for being over or old, only a cap on the
+// non---keep ones) and approval-like text (looksLikeApproval).
 import { describe, expect, test } from "bun:test";
-import type { Ledger, Merge, MergeState, Note } from "../../src/ledger.ts";
-import { expandAbout, looksLikeApproval, noteHidden, noteIsOver, noteOver, similarNotes } from "../../src/session.ts";
+import type { Ledger, Merge, Note } from "../../src/ledger.ts";
+import { looksLikeApproval } from "../../src/session.ts";
+import { SHOWN_NOTES, shownNotes } from "../../src/commands/session.ts";
 
-const NOW = Date.parse("2026-12-12T00:00:00Z");
-const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
-const merge = (branch: string, state: MergeState, pr: number | null = null): Merge =>
-  ({ id: `M-${branch}`, branch, pr, path: `/w/${branch}`, from: "t1", note: "", requested: "then", state, why: null, seq: 1 }) as Merge;
-const wt = (path: string, state: "active" | "removed", owner: string | null = null) => ({ path, state, owner, created: "then" });
-const task = (id: string, state: string, branch: string | null = null) => ({ id, title: id, state, branch });
-const ledger = (x: { worktrees?: Record<string, unknown>; merges?: Merge[]; tasks?: unknown[] } = {}) =>
-  ({ mains: {}, notes: [], worktrees: x.worktrees ?? {}, merges: x.merges ?? [], tasks: x.tasks ?? [] }) as unknown as Ledger;
-const note = (text: string, x: Partial<Note> = {}): Note => ({ at: daysAgo(1), branch: null, text, ...x });
-const hidden = (l: Ledger, n: Note, days = 14, prs?: { number: number; state: string }[]) => noteHidden(l, n, { days, now: NOW, prs });
+const note = (text: string, x: Partial<Note> = {}): Note => ({ at: "2026-12-01T10:00:00+0900", owner: null, branch: null, text, ...x });
+const ledger = (notes: Note[], x: { worktrees?: Record<string, unknown>; merges?: Merge[] } = {}) =>
+  ({ mains: {}, notes, worktrees: x.worktrees ?? {}, merges: x.merges ?? [], tasks: [] }) as unknown as Ledger;
 
-describe("noteIsOver: a branch note's work is over", () => {
-  test("removed worktree, or a done merge; never while the worktree is open", () => {
-    expect(noteIsOver(ledger({ worktrees: { "feat/a": wt("/w/feat-a", "removed") } }), "feat/a")).toBe(true);
-    expect(noteIsOver(ledger({ merges: [merge("feat/a", "done")] }), "feat/a")).toBe(true);
-    expect(noteIsOver(ledger({ worktrees: { "feat/a": wt("/w/feat-a", "active") }, merges: [merge("feat/a", "done")] }), "feat/a")).toBe(false);
-    expect(noteIsOver(ledger({ merges: [merge("feat/a", "queued")] }), "feat/a")).toBe(false);
-    expect(noteIsOver(ledger(), null)).toBe(false);
-  });
-});
-
-describe("noteOver: everything a note's text points at is over", () => {
-  const l = ledger({
-    worktrees: { "feat/gone": wt("/w/feat-gone", "removed"), "research/global-market": wt("/w/research-global-market", "removed"), "feat/live": wt("/w/feat-live", "active"), docs: wt("/w/docs", "removed") },
-    merges: [merge("feat/gone", "done", 7), merge("feat/drop", "dropped", 9), merge("feat/live", "queued", 8)],
-    tasks: [task("T1", "done"), task("T2", "running")],
+describe("shownNotes", () => {
+  test("a note is not hidden when its branch merges, its worktree is gone or it is old", () => {
+    const l = ledger(
+      [note("feat/a waits for the API", { branch: "feat/a", ask_merge: false, at: "2025-01-01T10:00:00+0900" }), note("#7 next")],
+      {
+        worktrees: { "feat/a": { path: "/w/feat-a", state: "removed", created: "then" } },
+        merges: [{ id: "M1", branch: "feat/a", pr: 7, path: "/w/feat-a", from: "", note: "", requested: "then", state: "done", why: null } as Merge],
+      },
+    );
+    const r = shownNotes(l, { all: false, me: "" });
+    expect(r.notes.map((x) => x.n)).toEqual([1, 2]);
+    expect(r.omitted).toBe(0);
   });
 
-  test.each([
-    ["PR merged by the line", "the person approved PR #7 merge", true],
-    ["a PR whose every request was dropped", "#9 waits", true],
-    ["one PR still open", "#7 and #8 go together", false],
-    ["a branch named in the text", "feat/gone waits for the API", true],
-    ["a worktree folder named for its branch", "the person reads research-global-market before deciding", true],
-    ["a task done", "order: T1 goes first", true],
-    ["a task still running", "T2 after T1", false],
-    ["no refs: never over by refs", "standing rule with no refs", false],
-    ["a plain word is not a branch, even one the ledger has", "docs need a pass", false],
-    ["a name inside a longer one is not it", "feat/gone-v2 is next", false],
-  ])("%s", (_, text, over) => {
-    expect(noteOver(l, note(text))).toBe(over);
-  });
-
-  test("its branch over is enough; GitHub's PR state over the ledger's", () => {
-    expect(noteOver(l, note("anything", { branch: "feat/gone" }))).toBe(true);
-    expect(noteOver(l, note("#8 next"), [{ number: 8, state: "MERGED" }])).toBe(true);
-    expect(noteOver(l, note("#7 next"), [{ number: 7, state: "OPEN" }])).toBe(false);
-  });
-});
-
-describe("noteHidden: why status leaves a note out", () => {
-  const l = ledger({ worktrees: { "feat/live": wt("/w/feat-live", "active") }, merges: [merge("feat/gone", "done", 7)] });
-
-  test("replaced first; --keep never for done or age", () => {
-    expect(hidden(l, note("x", { replaced: "now", keep: true }))).toBe("replaced");
-    expect(hidden(l, note("#7 done", { keep: true, at: daysAgo(90) }))).toBeNull();
-  });
-
-  test("done before old; old past the days; 0 days never old", () => {
-    expect(hidden(l, note("#7 done", { at: daysAgo(90) }))).toBe("done");
-    expect(hidden(l, note("old general", { at: daysAgo(15) }))).toBe("old");
-    expect(hidden(l, note("recent", { at: daysAgo(13) }))).toBeNull();
-    expect(hidden(l, note("old general", { at: daysAgo(400) }), 0)).toBeNull();
-  });
-
-  test("a live branch's --ask-merge holds its merge: never hidden for age; a plain branch note is", () => {
-    expect(hidden(l, note("ask me", { branch: "feat/live", ask_merge: true, at: daysAgo(90) }))).toBeNull();
-    expect(hidden(l, note("before 0.4.11", { branch: "feat/live", at: daysAgo(90) }))).toBeNull();
-    expect(hidden(l, note("fyi", { branch: "feat/live", ask_merge: false, at: daysAgo(90) }))).toBe("old");
-  });
-});
-
-describe("expandAbout: what an action touches, widened", () => {
-  test("a task brings its branch, a PR its branch, a branch its tasks, PRs and worktree folder", () => {
-    const l = ledger({ worktrees: { "feat/a": wt("/w/feat-a", "active") }, merges: [merge("feat/a", "queued", 4)], tasks: [task("T1", "running", "feat/a")] });
-    for (const about of [{ tasks: ["T1"] }, { prs: [4] }, { branches: ["feat/a"] }]) {
-      const x = expandAbout(l, about);
-      expect([...x.branches].sort()).toEqual(["feat-a", "feat/a"]);
-      expect([...x.tasks]).toEqual(["T1"]);
-      expect([...x.prs]).toEqual([4]);
-    }
-    expect(expandAbout(l, {}).branches.size).toBe(0);
-  });
-});
-
-describe("similarNotes", () => {
-  const notes = [
-    { n: 1, text: "사용자 결정(12-05): 하단 탭 순서 = 홈 · 포트폴리오 · 리밸런싱 · 계좌" },
-    { n: 2, text: "사용자 결정(12-05): 배포는 금요일에 하지 않는다" },
-  ];
-  test("alike past the leading label; unlike or too short: none", () => {
-    expect(similarNotes("사용자 결정(12-09): 하단 탭 순서 = 홈 · 자산 · 포트폴리오 · 리밸런싱", notes).map((x) => x.n)).toEqual([1]);
-    expect(similarNotes("사용자 결정(12-09): iOS 최소 버전은 16.2", notes)).toEqual([]);
-    expect(similarNotes("ab", notes)).toEqual([]);
-    // The label every note has doesn't make two notes alike.
-    expect(similarNotes("사용자 결정(12-05): 다크 모드", notes)).toEqual([]);
+  test("every --keep note and the newest others; the rest counted, all with --all", () => {
+    const notes = [note("rule", { keep: true }), ...Array.from({ length: SHOWN_NOTES + 3 }, (_, i) => note(`n${i}`))];
+    const r = shownNotes(ledger(notes), { all: false, me: "" });
+    expect(r.omitted).toBe(3);
+    expect(r.notes[0]!.text).toBe("rule");
+    expect(r.notes[1]!.n).toBe(5);
+    expect(r.notes).toHaveLength(SHOWN_NOTES + 1);
+    expect(shownNotes(ledger(notes), { all: true, me: "" }).notes).toHaveLength(notes.length);
   });
 });
 

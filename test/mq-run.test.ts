@@ -9,26 +9,6 @@ describe("merge queue runner", () => {
   queueRepo();
 
 
-  test("a merge approval request and mq approve bring the notes about the branch, its task and its PR", () => {
-    const id = json(hwt(["task", "add", "notify cards"], t1)).task;
-    work("feat/n", 2);
-    hwt(["note", "--branch", "feat/n", "--ask-merge", "the person approves this one"], t1);
-    hwt(["note", `${id}: cards go out after 9am`], t1);
-    hwt(["note", "PR #2 ships with the docs change"], t1);
-    hwt(["note", "unrelated rule"], t1);
-    const l = ledger();
-    l.tasks.find((t: { id: string }) => t.id === id).branch = "feat/n";
-    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    run();
-    const ask = hwt(["inbox"], t1).out;
-    expect(ask).toContain("[merge approval]");
-    expect(ask).toContain("notes about it: [1] the person approves this one | [2]");
-    expect(ask).toContain("[3] PR #2 ships with the docs change");
-    expect(ask).not.toContain("unrelated rule");
-    const r = json(hwt(["mq", "approve", item("feat/n").id], t1));
-    expect(r.results[0].related_notes.map((x: { n: number }) => x.n)).toEqual([1, 2, 3]);
-  });
-
   test("a merge approval request says why it asks: mergeApproval lines, a --ask-merge note", () => {
     config({ mainSession: true, mergeApproval: { paths: ["db/**"], maxLines: 2 } });
     sh(["git", "push", "-q", "origin", "main"]);

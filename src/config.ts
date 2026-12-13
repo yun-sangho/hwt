@@ -69,20 +69,6 @@ export interface RepoConfig {
   maxActive?: number;
   /** Language of the instructions hwt gives agents and of its message tags. */
   lang?: Lang;
-  notes?: NotesConfig;
-  holds?: HoldsConfig;
-}
-
-/** When a hold comes up again for the person (see hold.ts). */
-export interface HoldsConfig {
-  /** A hold with no date (no --until, or merged/reviewed not yet met) is listed as hold_over after this many days. 0: never. Default 7. */
-  askAfterDays?: number;
-}
-
-/** What hwt status shows of the notes. Notes are never deleted for this: hidden ones are counted. */
-export interface NotesConfig {
-  /** Notes older than this many days are left out of status (not --keep ones, nor ones holding a live merge). 0: never. Default 14. */
-  hideAfterDays?: number;
 }
 
 /** ~/.config/hwt/config.json */
@@ -119,9 +105,31 @@ export function repoConfig(raw: RepoConfig | null): RepoConfig {
   return raw;
 }
 
+/** Settings hwt no longer reads ("group.key"), and why. */
+const REMOVED_KEYS: Record<string, string> = {
+  "notes.hideAfterDays": "notes are no longer hidden; the briefing carries the --keep notes and the newest others (hwt note --drop <n> the ones no longer true)",
+  "holds.askAfterDays": "a hold lasts until hwt hold --release or hwt rm --release-hold",
+};
+let warnedKeys = false;
+
+/** Warns once per process about .hwt.json settings that are no longer read. */
+function warnRemovedKeys(raw: Record<string, unknown> | null): void {
+  if (warnedKeys || !raw) return;
+  const found = Object.keys(REMOVED_KEYS).filter((k) => {
+    const [g, key] = k.split(".") as [string, string];
+    const v = raw[g];
+    return !!v && typeof v === "object" && key in v;
+  });
+  if (!found.length) return;
+  warnedKeys = true;
+  for (const k of found) warn(`.hwt.json ${k} is no longer read: ${REMOVED_KEYS[k]}. Remove it`);
+}
+
 /** The main checkout's .hwt.json. Only this copy decides mainSession and mergeApproval. */
 export function mainConfig(main: string): RepoConfig {
-  return repoConfig(readJson<RepoConfig>(join(main, ".hwt.json")));
+  const raw = readJson<RepoConfig>(join(main, ".hwt.json"));
+  warnRemovedKeys(raw as Record<string, unknown> | null);
+  return repoConfig(raw);
 }
 
 /** A checkout's own .hwt.json if it has one, else the main checkout's (for setup). */

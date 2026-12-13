@@ -312,8 +312,7 @@ describe("merge queue runner", () => {
     ]);
     expect(o.approved_count).toBe(2);
     const all = json(hwt(["mq", "approve", "--all-waiting"], t1));
-    // feat/c's --ask-merge note comes back with it.
-    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true, related_notes: [{ n: 3, text: "ask me" }] }]);
+    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true }]);
     expect(item("feat/other")).toMatchObject({ state: "waiting_user" });
     expect(json(hwt(["mq", "approve", "--all-waiting"], t1)).results).toEqual([]);
   });

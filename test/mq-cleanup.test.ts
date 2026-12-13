@@ -195,15 +195,17 @@ describe("merge queue runner", () => {
       if (push) sh(["git", "push", "-q", "origin", "HEAD"], wt);
     };
     const toTw = () => fake().sent.filter((x) => x.to === "tw" && x.text.startsWith("[after merge]"));
-    const drift = () => (json(hwt(["status"], t1)).ledger_drift ?? []).map((d: { kind: string; branch: string; commits?: number }) => [d.kind, d.branch, d.commits]);
+    const drift = () => (json(hwt(["status"], t1)).ledger_drift ?? []).map((d: { kind: string; branch: string }) => [d.kind, d.branch]);
 
-    test("a push after the merge: the branch and worktree stay, the session hears how to make a new PR, the main sees it; a new PR from there clears it", () => {
+    test("a commit after the merged head: cleanup keeps the branch and worktree and says not in the merge; the session hears how to make a new PR", () => {
       const { wt, head } = mergedThere("feat/late", 1);
       commit(wt, "late");
       expect(run().merged).toEqual(["feat/late"]);
       const x = item("feat/late");
-      expect(x).toMatchObject({ state: "done", merged_head: head, after_merge: { merged_head: head, commits: 1, pushed: true, dirty: false } });
+      expect(x).toMatchObject({ state: "done", merged_head: head });
+      expect(x.after_merge).toBeUndefined();
       expect(x.why).toContain("not in the merge: 1 commit(s) after the merged head");
+      expect(x.why).toContain("worktree kept: work after the merge");
       expect(x.why).not.toContain("hwt rm failed");
       // Nothing is lost: the worktree, its branch and origin's branch stay.
       expect(existsSync(wt)).toBe(true);
@@ -211,42 +213,34 @@ describe("merge queue runner", () => {
       expect(toTw()).toHaveLength(1);
       expect(toTw()[0]!.text).toContain(`git rebase --onto origin/main ${head.slice(0, 7)}`);
       expect(toTw()[0]!.text).toContain("Don't say they are in PR #1");
-      expect(drift()).toEqual([["commits_after_merge", "feat/late", 1]]);
-      // Seen again: nothing new, nothing said again.
-      expect(json(hwt(["sync"], t1)).after_merge).toEqual([{ branch: "feat/late", pr: 1, commits: 1, pushed: true, dirty: false }]);
-      expect(toTw()).toHaveLength(1);
-      // The session puts it in a new PR from the same worktree: no longer drift.
+      expect(drift()).toEqual([]);
+      // The session moves to a new branch for its next PR: nothing is said about the old PR's merge.
       sh(["git", "switch", "-qc", "feat/late-2"], wt);
-      sh(["git", "rebase", "-q", "--onto", "origin/main", head], wt);
-      sh(["git", "push", "-q", "-u", "origin", "feat/late-2"], wt);
-      pr(2, "feat/late-2");
-      expect(hwt(["mq", "add", "--pr", "2"], { cwd: wt }).code).toBe(0);
-      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
-      expect(item("feat/late").after_merge).toBeUndefined();
+      commit(wt, "next");
+      expect(hwt(["tell", "next PR on feat/late-2"], { cwd: wt }).code).toBe(0);
+      expect(ledger().worktrees["feat/late-2"]).toMatchObject({ path: wt });
+      const r = json(hwt(["sync"], t1));
+      expect(r.after_merge).toBeUndefined();
+      expect(toTw()).toHaveLength(1);
       expect(drift()).toEqual([]);
     });
 
-    test("uncommitted changes after the merge: kept without an rm failure; a later push to the deleted branch is found by sync", () => {
+    test("uncommitted changes after the merge: kept without an rm failure", () => {
       const { wt } = mergedThere("feat/edit", 1);
       writeFileSync(join(wt, "more"), "more\n");
       expect(run().merged).toEqual(["feat/edit"]);
       const x = item("feat/edit");
-      expect(x.after_merge).toMatchObject({ commits: 0, dirty: true });
-      expect(x.why).toContain("uncommitted changes in the worktree");
+      expect(x.why).toContain("not in the merge: uncommitted changes in the worktree");
       expect(x.why).not.toContain("hwt rm failed");
       expect(existsSync(wt)).toBe(true);
       // Nothing was pushed after the merge: origin's branch goes as usual.
       expect(originBranch("feat/edit").code).not.toBe(0);
       expect(toTw()).toHaveLength(1);
-      expect(drift()).toEqual([["dirty_after_merge", "feat/edit", undefined]]);
-      // The session commits and pushes it to the same branch: origin has the branch again, with work not in PR #1.
+      // Found once, at cleanup: a later push is not looked for; sync only marks the open worktree's PR merged.
       commit(wt, "more");
-      const r = json(hwt(["sync"], t1));
-      expect(r.after_merge).toEqual([{ branch: "feat/edit", pr: 1, commits: 1, pushed: true, dirty: false }]);
-      expect(toTw()).toHaveLength(2);
-      const inbox = readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-      expect(inbox.filter((e) => e.to === "t1" && !e.wake && e.text.startsWith("[after merge] feat/edit PR #1: 1 commit(s) (pushed) after the merge not in it"))).toHaveLength(1);
-      expect(drift()).toEqual([["commits_after_merge", "feat/edit", 1]]);
+      hwt(["sync"], t1);
+      expect(toTw()).toHaveLength(1);
+      expect(drift()).toEqual([["worktree_merged", "feat/edit"]]);
     });
 
     test("a merge with nothing after it records the merged head and nothing else", () => {
@@ -255,11 +249,9 @@ describe("merge queue runner", () => {
       setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state: "exited" }));
       expect(run().merged).toEqual(["feat/clean"]);
       expect(item("feat/clean").merged_head).toBe(head);
-      expect(item("feat/clean").after_merge).toBeUndefined();
+      expect(item("feat/clean").why ?? "").not.toContain("not in the merge");
       expect(existsSync(wt)).toBe(false);
-      expect(json(hwt(["sync"], t1)).after_merge).toEqual([]);
       expect(toTw()).toEqual([]);
-      // The branch name taken again by a new worktree is new work: test/unit/release.test.ts (sameWorktree).
     });
   });
 

@@ -63,8 +63,7 @@ hwt init --main-session     # …and the main-session workflow
   "mergeApproval": { "paths": ["db/migrations/**", ".github/workflows/**"], "maxLines": 400, "ignore": ["**/*.test.ts", "**/__snapshots__/**", "*.lock", "pnpm-lock.yaml"] },
   "mergeLine": { "method": "squash", "verify": "scripts/check-deploy", "gc": "make gc" },
   "agent": "claude",
-  "lang": "en",
-  "notes": { "hideAfterDays": 14 }
+  "lang": "en"
 }
 ```
 
@@ -77,8 +76,8 @@ hwt init --main-session     # …and the main-session workflow
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. It counts every worktree. |
 | `agent` | Default agent command for `hwt new`. |
 | `lang` | `en` or `ko`: the instructions hwt gives agents and its message tags. |
-| `notes` | `hideAfterDays` (14; 0 = never): notes older than this leave `hwt status` (counted in `notes_hidden`), except `--keep` ones and ones holding a live branch's merge. |
-| `holds` | `askAfterDays` (7; 0 = never): a hold with no date (no `--until`, or `merged`/`reviewed` not met yet) shows up as `hold_over` in `ledger_drift` after this many days. |
+
+`notes.hideAfterDays` and `holds.askAfterDays` are no longer read (hwt warns once when a `.hwt.json` still has them).
 
 User defaults go in `~/.config/hwt/config.json` (`root`, `agent`, `lang`). Checkouts go where Herdr's own
 *New worktree* puts them (`worktrees.directory` in Herdr's settings, default `~/.herdr/worktrees`), or
@@ -134,10 +133,10 @@ Worktrees
 
 ```
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                 [--task-id ID] [--verify CHECK]... [--hold REASON [--until U]] [--resume-from ID [--fork]]
+                 [--task-id ID] [--verify CHECK]... [--hold REASON] [--resume-from ID [--fork]]
                  [--no-space] [--no-hooks] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
-hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch>
+hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
 hwt peek <worktree|terminal> --screen [--lines N] [--json]
@@ -171,7 +170,7 @@ Main-session workflow
 hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
-hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
+hwt note [--branch B [--ask-merge]] [--keep] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
 hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
 hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -217,8 +216,8 @@ checks them, hands them to a session, or records a task. `[merge approval]` list
 (a main's) replaces the lists.
 
 Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
-uncommitted changes or unpushed commits (`rm -f` discards them), commits after the merged head (cleanup only:
-`commits_after_merge` below), a hold, or a live agent session in its checkout. After a merge, cleanup closes a
+uncommitted changes or unpushed commits (`rm -f` discards them), work after the merged head (cleanup only: see
+below), a hold, or a live agent session in its checkout. After a merge, cleanup closes a
 session that has stopped (hc status not `working`) together with its worktree when nothing else above holds it;
 a session that is working, or whose status hc can't read, keeps it: the person may still be talking with it, and
 only the person says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
@@ -228,14 +227,15 @@ branch). For an open session the main asks the person whether to close it, and o
 `hwt rm -D --kill-agents <wt>`; `rm` refuses a live agent session without `--kill-agents`. Anything a working
 session keeps outside its worktree (a scratchpad patch, a plan) is not protected: it commits it or tells the main.
 
-A hold says when it ends: `hwt hold <wt> "<why>" --until merged|reviewed|<date>` (also `hwt new --hold … --until`).
-`merged`: its branch merged (in the line, or outside it as `hwt sync` found). `reviewed`: its session reported to
-the main after the hold (`hwt tell`) and the main acked every such report. A date (`YYYY-MM-DD`, or `3d` from now):
-that day came. A hold with no date is also over after `holds.askAfterDays` (7) from when it was set, so none is
-forgotten. hwt never releases a hold by itself: an over one is `hold_over` in `ledger_drift` (status and the
-briefing), and its fix is to ask the person in one line whether it can go (`rm --release-hold`), or hold it
-again with a new `--until`. `hold --release` and `rm --release-hold` release it and record it in the ledger
-(`hold_released`).
+A hold (`hwt hold <wt> "<why>"`, or `hwt new --hold "<why>"`) lasts until the person says it can go:
+`hold --release` or `rm --release-hold` releases it and records it in the ledger (`hold_released`). hwt never
+releases one by itself. (`--until` is gone: given by an older skill, it is ignored with a warning.)
+
+Work on a merged branch that isn't in the merge: a squash merge takes the PR's head at that moment. The line
+records the head it merged, and its cleanup compares the branch (local and origin's) and the worktree with it,
+once. Commits past it, or uncommitted changes, keep the worktree and that branch (no `hwt rm` failure, nothing
+deleted), `[merged]` says "not in the merge: …", and a live working session there hears `[after merge]` with how
+to move them to a new PR (`git switch -c`, `git rebase --onto origin/<base> <head>`). Nothing looks again later.
 
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeLine.dirtyGrace` seconds (300) from the first pass
@@ -272,35 +272,26 @@ after changing `PATH`.
 Notes (`hwt note`) are the person's decisions and permissions a main must not lose. A merge approval is not
 one: it goes in `hwt line approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note
 holds that branch's merge for the person's yes only with `--ask-merge`; branch notes written before 0.4.11 (no
-`ask_merge` in the ledger) still hold it, as they did. `hwt status` leaves out notes that are over (their branch,
-or every `#PR` and branch their text names, merged or dropped) and notes older than `notes.hideAfterDays`
-(14), and counts them in `notes_hidden` / `notes_hidden_by`. Never a `--keep` note (the person's standing rule:
-only `--drop` or `--replaces` takes one out), nor one holding a live merge.
-Nothing is deleted: `hwt status --full` and `hwt note ls --all` show every note.
+`ask_merge` in the ledger) still hold it, as they did. A note stays until `hwt note --drop <n>`: none is hidden
+for being old or about finished work. `--keep` marks a lasting rule. `hwt status` and `hwt note ls` list every
+`--keep` note and the 20 newest others (the rest counted in `notes_omitted`); `hwt status --full` and
+`hwt note ls --all` show every note, `hwt note ls --grep WORD` searches them all.
 
 The session-start briefing a main gets (`hwt hook session-start`) stays under 9,000 characters: Claude Code puts
 at most 10,000 characters of hook output into the session and keeps only the first 2,000 of anything longer.
 Tasks, merges, unread messages and worktrees come first; notes come last. **Every `--keep` note goes in, whole**
 (up to 1,000 characters each): to make room the summary's lists are cut (`<list>_omitted`). Of the other notes
 only the 5 newest go in; the rest are counted in `notes_omitted` and read when needed (`hwt note ls`,
-`hwt note ls --grep WORD`). The notes about what an action touches come with it: `hwt new`, `hwt task decide`
-and `hwt line approve` list them in `related_notes`, and a `[merge approval]` request ends with them (notes on the
-branch, or naming it, its task, its PR or its worktree folder). `hwt note --keep` warns past 5,000 characters of
-`--keep` notes.
-
-A note is also over when every task id and worktree folder name its text names is over (the task done or
-dropped, the worktree removed), as with PRs and branches. A `--keep` note stays; when what it names is over,
-`ledger_drift` lists it (`keep_note_over`) for the main to ask the person whether it still holds. A decision that changes an
-earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`notes_hidden_by.replaced`), not
-deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
-stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
+`hwt note ls --grep WORD`). `hwt note --keep` warns past 5,000 characters of `--keep` notes. Over 30 notes, the
+briefing asks for a review in `notes_hint`: a decision that changes an earlier one goes in as a new note, and the
+old one is dropped (`hwt note --drop <n>`).
 
 A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) tells its
 main once with `hwt tell "<what came of it>"`: nothing else would ever clean up its worktree. The main asks the
 person before it removes the worktree, and a held worktree keeps its hold rule.
 
 A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
-keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
+keeps `from_worktree`, and status and the briefing show it as `(via <worktree>)`, so it isn't taken
 for something the person said to the main. The same goes for what a working session did that left a trace
 outside its branch (a console, a production database, a store, a secret, an outside account) or what the person
 settled with it on its screen: it tells its main once with `hwt tell`, and the main notes it with
@@ -310,18 +301,12 @@ before saying something isn't done. (Older hwt kept these in `facts.jsonl`; it i
 The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
 no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge
 on the way (merged by hand, or given up). `worktree_gone`: an active worktree whose folder was deleted.
-`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub (a held worktree is `hold_over`'s instead).
-`hold_over`: a hold whose `--until` is met, or held past `holds.askAfterDays`. `hwt sync` asks GitHub about every running
+`task_pr_closed` / `worktree_merged`: what `hwt sync` found on GitHub (a held worktree isn't listed: it stays
+until the person releases it). `hwt sync` asks GitHub about every running
 task and open worktree the line isn't handling: a PR merged outside the line closes its task (`done`); a closed
 PR, or a merged one whose worktree is still open, is left for the person, as drift. It never removes a worktree
 or drops a task. The line daemon runs it every 10 minutes. `hwt rm --task done|drop` closes the branch's task as it
 removes the worktree; without it, `rm` says the task is still running (the line closes it after its own merge).
-`commits_after_merge` / `dirty_after_merge`: work on a merged branch that isn't in the merge, because a squash
-merge takes the PR's head at that moment. The line records the head it merged; its cleanup, and `hwt sync`
-after it, compare the branch (local and origin's) and the worktree with it. Commits past it, or uncommitted
-changes, keep the worktree and that branch (no `hwt rm` failure, nothing deleted), the working session hears
-`[after merge]` with how to move them to a new PR (`git switch -c`, `git rebase --onto origin/<base> <head>`),
-and the main gets a record. It clears once that work is gone, or the same worktree queues a new PR.
 
 Setup: `hwt init`, `hwt doctor`, `hwt install` / `uninstall`, `hwt hook session-start`.
 
@@ -390,7 +375,7 @@ fixes it there and runs `line add` again.
 | `[unblocked]` | main (an `after:` task's branch merged) | waits for an ack |
 | `[merged]` | owning main; the working session when cleanup kept its worktree | what to check in production, why a worktree stayed |
 | `[merge returned]`, `[rebase request]`, `[deploy failed]` | working session (its main: a log line; a failed `batch` check wakes it) | fix and `line add` again |
-| `[after merge]` | working session (its main: a record) | work past the merged head; how to move it to a new PR |
+| `[after merge]` | working session, at cleanup (its main reads it in `[merged]`) | work past the merged head; how to move it to a new PR |
 | `[merge request]` | owning main, as an FYI log entry (queued again after a return: log only) | a branch joined the line |
 | `[base updated]` | the working session's log only | `git pull` before committing more |
 
