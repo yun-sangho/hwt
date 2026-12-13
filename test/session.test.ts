@@ -88,14 +88,14 @@ describe("main-session workflow", () => {
       sh(["git", "add", "."], w);
       sh(["git", "commit", "-qm", "f"], w);
     }
-    const a1 = json(hwt(["mq", "add"], { cwd: w1 }));
+    const a1 = json(hwt(["line", "add"], { cwd: w1 }));
     expect(a1.next).toStartWith("end your turn");
     const m1 = a1.merge;
-    const m2 = json(hwt(["mq", "add"], { cwd: w2 })).merge;
-    expect(json(hwt(["mq", "next"], as("t2"))).next.id).toBe(m2);
-    expect(json(hwt(["mq", "next"], as("t1"))).next.id).toBe(m1);
-    hwt(["mq", "set", m2, "merging"], as("t2"));
-    expect(json(hwt(["mq", "next"], as("t1"))).busy.id).toBe(m2);
+    const m2 = json(hwt(["line", "add"], { cwd: w2 })).merge;
+    expect(json(hwt(["line", "next"], as("t2"))).next.id).toBe(m2);
+    expect(json(hwt(["line", "next"], as("t1"))).next.id).toBe(m1);
+    hwt(["line", "set", m2, "merging"], as("t2"));
+    expect(json(hwt(["line", "next"], as("t1"))).busy.id).toBe(m2);
     const st = json(hwt(["status"], as("t1")));
     expect(st.mains.map((x: { id: string; me: boolean }) => [x.id, x.me])).toEqual([["t1", true], ["t2", false]]);
     expect(st.worktrees.map((x: { branch: string; mine: boolean }) => [x.branch, x.mine])).toEqual([["feat/a", true], ["feat/b", false]]);
@@ -191,19 +191,19 @@ describe("main-session workflow", () => {
     writeFileSync(join(wt, "db", "schema.sql"), "x\n");
     sh(["git", "add", "."], wt);
     sh(["git", "commit", "-qm", "schema"], wt);
-    const add = json(hwt(["mq", "add", "schema", "change"], { cwd: wt }));
+    const add = json(hwt(["line", "add", "schema", "change"], { cwd: wt }));
     expect(add).toMatchObject({ branch: "feat/m", state: "queued" });
-    let n = json(hwt(["mq", "next"])).next;
+    let n = json(hwt(["line", "next"])).next;
     expect(n.checks).toMatchObject({ approval: "user", approval_why: ["db/**: db/schema.sql"], ahead: 1, behind: 0, conflict: false, ready: true });
     expect(n.may_merge).toBe(false);
-    hwt(["mq", "set", add.merge, "waiting_user", "--why", "schema"]);
-    expect(json(hwt(["mq", "next"])).waiting_user[0]).toMatchObject({ id: add.merge });
-    hwt(["mq", "approve", add.merge]);
-    n = json(hwt(["mq", "next"])).next;
+    hwt(["line", "set", add.merge, "waiting_user", "--why", "schema"]);
+    expect(json(hwt(["line", "next"])).waiting_user[0]).toMatchObject({ id: add.merge });
+    hwt(["line", "approve", add.merge]);
+    n = json(hwt(["line", "next"])).next;
     expect(n.may_merge).toBe(true);
-    hwt(["mq", "set", add.merge, "merging"]);
-    expect(json(hwt(["mq", "next"])).busy.id).toBe(add.merge);
-    expect(hwt(["mq", "set", add.merge, "bogus"]).code).toBe(1);
+    hwt(["line", "set", add.merge, "merging"]);
+    expect(json(hwt(["line", "next"])).busy.id).toBe(add.merge);
+    expect(hwt(["line", "set", add.merge, "bogus"]).code).toBe(1);
   });
 
   test("inbox, ack and wait are the main's: refused in a working worktree", () => {
@@ -224,15 +224,16 @@ describe("main-session workflow", () => {
     expect(r.code).toBe(0);
     expect(r.out).toStartWith("usage: hwt task add");
     expect(json(hwt(["task", "ls", "--all"]))).toEqual([]);
-    for (const cmd of [["task", "add", "--help"], ["mq", "add", "-h"], ["new", "--help"], ["line", "--help"]]) {
+    for (const cmd of [["task", "add", "--help"], ["line", "add", "-h"], ["new", "--help"], ["line", "--help"]]) {
       const out = hwt(cmd, { cwd: dir }); // outside any git repo (what brew test does)
       expect(out.code).toBe(0);
       expect(out.out).toStartWith("usage:");
     }
-    // hwt line is the name; hwt mq is the old one, still read.
-    const line = hwt(["line", "--help"], { cwd: dir }).out;
-    expect(line).toContain("hwt line add");
-    expect(line).toContain("hwt mq ... is the old name");
+    expect(hwt(["line", "--help"], { cwd: dir }).out).toContain("hwt line add");
+    // hwt mq was the old name: gone, and it says what to run instead.
+    const mq = hwt(["mq", "add"], { cwd: dir });
+    expect(mq.code).toBe(2);
+    expect(mq.err).toContain("unknown command mq: hwt mq is now hwt line");
   });
 
   test("note: --help and stray options write nothing; --drop removes a wrong note", () => {

@@ -57,8 +57,6 @@ export interface RepoConfig {
   mainSession?: boolean;
   mergeApproval?: MergeApproval;
   mergeLine?: MergeQueueConfig;
-  /** The old name of mergeLine, still read when mergeLine isn't there (mergeLine wins when both are; hwt doctor says so). */
-  mergeQueue?: MergeQueueConfig;
   /** Default agent command for `hwt new` in this repo. */
   agent?: string;
   /**
@@ -98,13 +96,6 @@ export function userConfig(): UserConfig {
   return readJson<UserConfig>(userConfigPath()) ?? {};
 }
 
-/** A .hwt.json as hwt uses it: the old mergeQueue key stands in for mergeLine when mergeLine isn't there. */
-export function repoConfig(raw: RepoConfig | null): RepoConfig {
-  if (!raw) return {};
-  if (raw.mergeLine === undefined && raw.mergeQueue !== undefined) return { ...raw, mergeLine: raw.mergeQueue };
-  return raw;
-}
-
 /** Settings hwt no longer reads ("group.key"), and why. */
 const REMOVED_KEYS: Record<string, string> = {
   "notes.hideAfterDays": "notes are no longer hidden; the briefing carries the --keep notes and the newest others (hwt note --drop <n> the ones no longer true)",
@@ -120,22 +111,25 @@ function warnRemovedKeys(raw: Record<string, unknown> | null): void {
     const v = raw[g];
     return !!v && typeof v === "object" && key in v;
   });
-  if (!found.length) return;
+  // The merge line's settings were "mergeQueue" before: unread, a repo would merge with none of them.
+  const oldLine = "mergeQueue" in raw;
+  if (!found.length && !oldLine) return;
   warnedKeys = true;
   for (const k of found) warn(`.hwt.json ${k} is no longer read: ${REMOVED_KEYS[k]}. Remove it`);
+  if (oldLine) warn(`.hwt.json mergeQueue is no longer read: rename it to mergeLine`);
 }
 
 /** The main checkout's .hwt.json. Only this copy decides mainSession and mergeApproval. */
 export function mainConfig(main: string): RepoConfig {
   const raw = readJson<RepoConfig>(join(main, ".hwt.json"));
   warnRemovedKeys(raw as Record<string, unknown> | null);
-  return repoConfig(raw);
+  return raw ?? {};
 }
 
 /** A checkout's own .hwt.json if it has one, else the main checkout's (for setup). */
 export function checkoutConfig(wt: string, main: string): RepoConfig {
   const own = readJson<RepoConfig>(join(wt, ".hwt.json"));
-  return own ? repoConfig(own) : mainConfig(main);
+  return own ?? mainConfig(main);
 }
 
 /** Herdr's own New worktree destination, so hwt checkouts land next to the ones made in the app. */

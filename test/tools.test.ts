@@ -40,12 +40,12 @@ describe("tools", () => {
     expect(own.err).not.toContain("from");
   });
 
-  test("doctor reports required tools and a leftover teardown", () => {
-    config({ teardown: "x" });
+  test("doctor reports required tools and the repo config", () => {
+    config({ mainSession: true });
     const r = hwt(["doctor"]);
     const d = json(r);
     expect(d.ok).toBe(true);
-    expect(d.checks.find((c: { name: string }) => c.name === "repo config").ok).toBe(false);
+    expect(d.checks.find((c: { name: string }) => c.name === "repo config")).toMatchObject({ ok: true });
   });
 
   test("hook session-start: main and worker briefings, silent elsewhere", () => {
@@ -115,21 +115,19 @@ describe("install / uninstall", () => {
   const sessionStart = () => settings().hooks.SessionStart.flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command));
   const changes = (r: { actions: { change: string }[] }) => r.actions.map((x) => x.change);
 
-  test("claude: skill + hook, idempotent, keeps other settings, replaces the old script hook", () => {
+  test("claude: skill + hook, idempotent, keeps other settings", () => {
     sh(["mkdir", "-p", claude()]);
     writeFileSync(
       join(claude(), "settings.json"),
       JSON.stringify({
         model: "opus",
         hooks: {
-          SessionStart: [{ hooks: [{ type: "command", command: "~/.claude/skills/herdr-worktree/scripts/hwt-session-start", timeout: 20 }] }],
           Stop: [{ hooks: [{ type: "command", command: "say done" }] }],
         },
       }),
     );
     const r = json(hwt(["install", "claude", "--lang", "ko"]));
     expect(changes(r)).toEqual(["create", "update", "update"]);
-    expect(r.actions[1].note).toContain("replaced the old hook");
     expect(r.actions[2]).toMatchObject({ what: "PreToolUse hook" });
     expect(settings().hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: "hwt hook pre-tool-use", timeout: 10 }] }]);
     expect(readFileSync(join(claude(), "skills", "hwt", "SKILL.md"), "utf8")).toContain("name: hwt\ndescription: git 워크트리를");

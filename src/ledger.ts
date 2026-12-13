@@ -7,7 +7,6 @@
 // A repo can have several main sessions. Each owns the worktrees it made (worktree.owner = its id), and the
 // tasks, notes, inbox messages and merge requests that come with them. Records with no owner (made before
 // there were owners, or by no session at all) belong to every main.
-// The format is the one the original zsh hwt wrote, so both can read the same ledger.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stateDirFor } from "./project.ts";
@@ -29,9 +28,8 @@ export interface Note {
   branch: string | null;
   text: string;
   /**
-   * A note on a branch holds its merge for the person's yes (hwt note --branch B --ask-merge). Notes written
-   * before 0.4.11 have no field: a branch note then still holds the merge, as it always did. Notes written since
-   * carry it, true or false, so only an explicit --ask-merge holds.
+   * A note on a branch holds its merge for the person's yes (hwt note --branch B --ask-merge). Branch notes
+   * carry it, true or false; only true holds.
    */
   ask_merge?: boolean;
   /** hwt note --keep: a standing rule, in every session-start briefing. */
@@ -188,8 +186,6 @@ export interface MqLease {
 
 export interface Ledger {
   mains: Record<string, MainRecord>;
-  /** The single main of ledgers written before there could be several; read for nothing now. */
-  main?: unknown;
   notes: Note[];
   worktrees: Record<string, WorktreeRecord>;
   tasks?: Task[];

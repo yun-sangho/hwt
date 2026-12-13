@@ -8,8 +8,6 @@ export interface Spec {
   flags?: string[];
   /** -f → --force */
   alias?: Record<string, string>;
-  /** Accepted and dropped (old options), with whether they take a value. */
-  ignored?: Record<string, boolean>;
 }
 
 export interface Parsed {
@@ -46,10 +44,6 @@ export function parse(args: string[], spec: Spec, usage: string): Parsed {
     if (eq >= 0) {
       value = name.slice(eq + 1);
       name = name.slice(0, eq);
-    }
-    if (spec.ignored && name in spec.ignored) {
-      if (spec.ignored[name] && value === undefined) i++;
-      continue;
     }
     if (opts.has(name)) {
       if (value === undefined) {

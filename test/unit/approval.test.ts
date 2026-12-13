@@ -56,9 +56,9 @@ describe("approvalReasons: branch notes", () => {
     expect(approvalReasons({}, [], "", notes, "feat/a").reasons).toEqual([{ kind: "note", text: "note: hold until Friday" }]);
   });
 
-  test("a branch note without --ask-merge is only a note; one from before 0.4.11 (no field) still asks", () => {
+  test("a branch note without --ask-merge is only a note", () => {
     expect(approvalReasons({}, [], "", [note("feat/a", "uses the new API", false)], "feat/a").reasons).toEqual([]);
-    expect(approvalReasons({}, [], "", [note("feat/a", "the person merges this one")], "feat/a").reasons).toEqual([{ kind: "note", text: "note: the person merges this one" }]);
+    expect(approvalReasons({}, [], "", [note("feat/a", "no field")], "feat/a").reasons).toEqual([]);
   });
 
   test("paths, lines and notes together, in that order", () => {
@@ -71,7 +71,7 @@ describe("noteAsksMerge", () => {
   test.each([
     ["a branch note with --ask-merge", note("feat/a", "x", true), true],
     ["a branch note without it", note("feat/a", "x", false), false],
-    ["a branch note from before 0.4.11", note("feat/a", "x"), true],
+    ["a branch note with no field", note("feat/a", "x"), false],
     ["a note on no branch", note(null, "x"), false],
   ])("%s", (_, n, want) => {
     expect(noteAsksMerge(n)).toBe(want);

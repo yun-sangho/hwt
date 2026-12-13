@@ -38,7 +38,6 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
                    (one process per computer that drains every repo's line; install = launchd, macOS)
   hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
   hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...   (a main's: what [merged] lists to check in production)
-  hwt mq ...       the old name of hwt line (an alias)
 
 Setup
   hwt init [--main-session] [--setup CMD] [--lang en|ko]
@@ -73,8 +72,7 @@ async function main(argv: string[]): Promise<void> {
     case "sync": return cmdSync(args);
     case "wait": return cmdWait(args);
     case "task": return cmdTask(args);
-    case "line":
-    case "mq": return cmdMq(args); // mq: the old name, kept as an alias
+    case "line": return cmdMq(args);
     case "init": return cmdInit(args);
     case "doctor": return cmdDoctor();
     case "shell-init": return cmdShellInit(args);
@@ -92,7 +90,7 @@ async function main(argv: string[]): Promise<void> {
       process.stdout.write(HELP);
       return;
     default:
-      process.stderr.write(`hwt: unknown command ${cmd}\n\n${HELP}`);
+      process.stderr.write(`hwt: unknown command ${cmd}${cmd === "mq" ? ": hwt mq is now hwt line" : ""}\n\n${HELP}`);
       process.exitCode = 2;
   }
 }

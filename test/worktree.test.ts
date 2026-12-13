@@ -16,7 +16,7 @@ describe("new / rm", () => {
     expect(o).toMatchObject({ branch: "feat/x", created: true, space: null, setup: "ok" });
     expect(readFileSync(join(o.path, "setup.out"), "utf8")).toBe("SETUP\n");
     expect(ledger().worktrees["feat/x"].state).toBe("active");
-    const rm = hwt(["rm", "feat/x", "-D", "--no-hooks"]);
+    const rm = hwt(["rm", "feat/x", "-D"]);
     expect(rm.code).toBe(0);
     expect(json(rm)).toMatchObject({ branch: "feat/x", branch_deleted: true });
     expect(json(rm).teardown).toBeUndefined();
@@ -80,7 +80,7 @@ describe("new / rm", () => {
 
   test("with Herdr: one space.new, setup before the agent, task last, worktree label", () => {
     config({ setup: "pnpm install", mainSession: true, lang: "ko" });
-    const r = hwt(["new", "feat/y", "--title", "Y 작업", "--task", "do 'it'", "--verify", "signup works", "--name", "old", "--detach"]);
+    const r = hwt(["new", "feat/y", "--title", "Y 작업", "--task", "do 'it'", "--verify", "signup works"]);
     expect(r.code).toBe(0);
     const o = json(r);
     expect(o).toMatchObject({ terminal: "t100", name: "feat-y", parent: null, setup: "in-space" });
@@ -214,7 +214,7 @@ describe("new / rm", () => {
     const o = json(hwt(["new", "feat/p", "--title", "P work", "--task", "do p"]));
     const name = () => fake().spaces.find((x) => x.folder === o.path)?.name;
     expect(name()).toBe("P work");
-    expect(hwt(["mq", "add", "--pr", "7"], { cwd: o.path }).code).toBe(0);
+    expect(hwt(["line", "add", "--pr", "7"], { cwd: o.path }).code).toBe(0);
     expect(name()).toBe("pr-7 P work");
     expect(ledger().worktrees["feat/p"].pr).toBe(7);
     hwt(["title", "feat/p", "P2"]);

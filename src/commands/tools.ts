@@ -128,18 +128,8 @@ export function cmdDoctor(): void {
     let ok = true;
     if (existsSync(f)) {
       try {
-        const c = JSON.parse(readFileSync(f, "utf8")) as RepoConfig & { teardown?: string };
+        const c = JSON.parse(readFileSync(f, "utf8")) as RepoConfig;
         detail = `${f}: ${c.mainSession ? "main-session workflow" : "worktrees only"}${c.setup ? `, setup: ${c.setup}` : ""}`;
-        if (c.teardown) {
-          ok = false;
-          detail += `; "teardown" is ignored (hwt rm doesn't run it): reclaim with the repo's gc after rm`;
-        }
-        if (c.mergeQueue !== undefined && c.mergeLine !== undefined) {
-          ok = false;
-          detail += `; both "mergeLine" and "mergeQueue" are set: "mergeQueue" (the old name) is ignored, move what it has into "mergeLine" and remove it`;
-        } else if (c.mergeQueue !== undefined) {
-          detail += `; "mergeQueue" is the old name of "mergeLine" (still read): rename it when convenient`;
-        }
       } catch (e) {
         ok = false;
         detail = `${f}: ${e}`;

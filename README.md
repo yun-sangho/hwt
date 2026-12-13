@@ -176,8 +176,6 @@ hwt line approve <id>... | --all-waiting [--why T] | drop <id> [--why T] | prio 
 hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...
 ```
 
-`hwt mq …` is the old name of `hwt line …` and still works as an alias; so does the old `.hwt.json` key `mergeQueue` (when `mergeLine` is there too, `mergeLine` wins and `hwt doctor` says so).
-
 The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
 returns it to its working session without a question, and CI still running waits, so an approval is never
 followed by a return for CI. Being behind the base doesn't hold the question back: the PR is asked about as it

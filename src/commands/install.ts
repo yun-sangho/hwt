@@ -43,12 +43,10 @@ interface HookSpec {
   sub: HookSub;
   matcher?: string;
   timeout: number;
-  /** An older hook this one replaces. */
-  legacy?: RegExp;
 }
 
 const HOOKS: HookSpec[] = [
-  { event: "SessionStart", sub: "session-start", timeout: 20, legacy: /hwt-session-start/ },
+  { event: "SessionStart", sub: "session-start", timeout: 20 },
   // Turns `hc read` of an agent terminal into `hwt peek` (the input box is an unsent draft).
   { event: "PreToolUse", sub: "pre-tool-use", matcher: "Bash", timeout: 10 },
 ];
@@ -56,7 +54,6 @@ const HOOKS: HookSpec[] = [
 const hookWhat = (h: HookSpec) => `${h.event} hook`;
 const isOurs = (c: unknown, sub: HookSub) =>
   typeof c === "string" && (c.includes(`hwt hook ${sub}`) || new RegExp(`/hwt['"]? hook ${sub}`).test(c));
-const isOursOrLegacy = (c: unknown, h: HookSpec) => isOurs(c, h.sub) || (!!h.legacy && h.legacy.test(String(c ?? "")));
 
 function write(path: string, text: string, dry: boolean, backup: boolean): void {
   if (dry) return;
@@ -111,16 +108,15 @@ function readSettings(path: string): Settings {
 }
 
 /** Make <s> hold exactly one of hwt's <h> hooks, in a group with the right matcher. True when it changed. */
-function placeHook(s: Settings, h: HookSpec): { changed: boolean; note?: string } {
+function placeHook(s: Settings, h: HookSpec): boolean {
   const want = hookCommand(h.sub);
   const hooks = (s.hooks ??= {});
   const groups = (hooks[h.event] ??= []);
   let found = false;
   let changed = false;
-  let note: string | undefined;
   for (const g of groups) {
     for (const e of g.hooks ?? []) {
-      if (!isOursOrLegacy(e.command, h)) continue;
+      if (!isOurs(e.command, h.sub)) continue;
       // A duplicate, or one under another matcher (it would run for the wrong tools): dropped below.
       if (found || (h.matcher !== undefined && g.matcher !== h.matcher)) {
         e.command = undefined;
@@ -128,7 +124,6 @@ function placeHook(s: Settings, h: HookSpec): { changed: boolean; note?: string 
         continue;
       }
       found = true;
-      if (h.legacy?.test(e.command ?? "")) note = `replaced the old hook ${e.command}`;
       if (e.command !== want || e.type !== "command") {
         e.type = "command";
         e.command = want;
@@ -143,20 +138,20 @@ function placeHook(s: Settings, h: HookSpec): { changed: boolean; note?: string 
     hooks[h.event]!.push({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: "command", command: want, timeout: h.timeout }] });
     changed = true;
   }
-  return { changed, note };
+  return changed;
 }
 
-/** Ensure hwt's hooks are each there exactly once (replacing the old herdr-worktree script hook); one write. */
+/** Ensure hwt's hooks are each there exactly once; one write. */
 export function syncClaudeHooks(dry: boolean): Action[] {
   const path = join(claudeDir(), "settings.json");
   const existed = existsSync(path);
   const s = readSettings(path);
   const actions = HOOKS.map((h): Action => {
-    const r = placeHook(s, h);
-    return { target: "claude", what: hookWhat(h), path, change: !r.changed ? "unchanged" : existed ? "update" : "create", note: r.note };
+    const changed = placeHook(s, h);
+    return { target: "claude", what: hookWhat(h), path, change: !changed ? "unchanged" : existed ? "update" : "create" };
   });
   if (actions.some((a) => a.change !== "unchanged")) write(path, JSON.stringify(s, null, 2) + "\n", dry, true);
-  return actions.map((a) => (a.note ? a : { target: a.target, what: a.what, path: a.path, change: a.change }));
+  return actions;
 }
 
 export function removeClaudeHooks(dry: boolean): Action[] {
@@ -190,7 +185,7 @@ export function claudeHooksMissing(): string[] {
   try {
     if (existsSync(path)) s = JSON.parse(readFileSync(path, "utf8")) as Settings;
   } catch {}
-  return HOOKS.filter((h) => !(s.hooks?.[h.event] ?? []).some((g) => (g.hooks ?? []).some((e) => isOursOrLegacy(e.command, h)))).map(hookWhat);
+  return HOOKS.filter((h) => !(s.hooks?.[h.event] ?? []).some((g) => (g.hooks ?? []).some((e) => isOurs(e.command, h.sub)))).map(hookWhat);
 }
 
 // ---- Commands -----------------------------------------------------------------------------
