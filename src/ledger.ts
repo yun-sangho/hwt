@@ -254,7 +254,7 @@ export interface Merge {
 
 /** One runner at a time drains the line, whichever main started it. */
 export interface DeployCheckRun {
-  /** "deploy" (mergeLine.deploy, the push runs) or "script" (mergeLine.verify). */
+  /** "script" (mergeLine.verify); "deploy" was the built-in deploy check, gone, in older ledgers. */
   kind: "deploy" | "script";
   since: string;
   pid: number;

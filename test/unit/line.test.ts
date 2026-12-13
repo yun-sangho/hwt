@@ -37,8 +37,8 @@ class GitHub {
   behindAllowed = false;
   /** After a merge the other open PRs read UNKNOWN this many times (GitHub recomputing). */
   unknownAfterMerge = 0;
-  /** The base's GitHub merge queue builds this many at once; null: no merge queue. */
-  capacity: number | null = null;
+  /** The base requires a GitHub merge queue: gh pr merge adds the PR to it instead of merging. */
+  mergeQueue = false;
   /** Worktrees by path: the branch each is on, and whether it has uncommitted changes. */
   worktrees = new Map<string, { branch: string; dirty: boolean }>();
   private wt: WorktreeRead = {
@@ -56,7 +56,6 @@ class GitHub {
     if (this.unknownAfterMerge) for (const p of this.prs.values()) if (p.state === "OPEN") p.unknownViews = this.unknownAfterMerge;
   }
   io(): LineIO {
-    const queue = "github.com/MQ_main";
     const pr = (n: number | null) => this.prs.get(n ?? -1)!;
     return {
       fetch: () => {},
@@ -83,27 +82,15 @@ class GitHub {
       status: (n) => {
         const p = pr(n);
         if (p.state === "MERGED") return { kind: "merged", sha: p.sha!, head: p.mergedHead! };
-        return p.queued ? { kind: "queued", queue } : { kind: "open" };
-      },
-      admission: (c) => {
-        if (this.capacity === null || !c.head) return null;
-        return { ref: c.pr!.ref!, head: c.head, queue, capacity: this.capacity };
+        return p.queued ? { kind: "pending" } : { kind: "open" };
       },
       merge: (n) => {
         this.calls.push({ cmd: "merge", n: n! });
         const p = pr(n);
         if (p.state !== "OPEN" || p.ci !== "pass") return { ok: false, code: 1, out: "", err: "not mergeable" };
-        if (this.capacity !== null) p.queued = true;
+        if (this.mergeQueue) p.queued = true;
         else this.squash(n!, p);
         return { ok: true, code: 0, out: "", err: "" };
-      },
-      enqueue: (a) => {
-        const n = Number(a.ref.id.replace(/^PR_/, ""));
-        this.calls.push({ cmd: "enqueue", n, head: a.head });
-        const p = pr(n);
-        const ok = a.head === p.head && this.capacity !== null && p.state === "OPEN" && p.ci === "pass" && !p.queued;
-        if (ok) p.queued = true;
-        return { ok, code: ok ? 0 : 1, out: "", err: "" };
       },
       updateBranch: (n) => {
         this.calls.push({ cmd: "update-branch", n: n! });
@@ -267,27 +254,23 @@ describe("the line over runs", () => {
     expect(item("feat/db").history!.filter((h) => h.to === "waiting_user")).toHaveLength(1);
   });
 
-  test("admits independent PRs up to the GitHub merge queue's build capacity", () => {
+  test("a GitHub merge queue: gh pr merge hands the PR to it; the line waits, the rest behind it, until it merged", () => {
     queue("feat/first", 1);
-    gh.capacity = 3;
-    expect(line().merged).toEqual([]);
     queue("feat/second", 2);
-    queue("feat/third", 3);
-    queue("feat/fourth", 4);
-    // The first went to GitHub's queue with gh pr merge; two more fit next to it, the fourth waits.
-    expect(line(true).waiting.map((x) => [x.branch, x.step.act]))
-      .toEqual([["feat/first", "wait"], ["feat/second", "enqueue"], ["feat/third", "enqueue"], ["feat/fourth", "wait"]]);
-    expect(item("feat/second").state).toBe("queued");
-    expect(calls("enqueue")).toEqual([]);
-
+    gh.mergeQueue = true;
     expect(line().merged).toEqual([]);
-    expect(line().waiting.map((x) => x.state)).toEqual(["merging", "merging", "merging", "queued"]);
+    expect(line().waiting.map((x) => [x.branch, x.state, x.step.act]))
+      .toEqual([["feat/first", "merging", "wait"], ["feat/second", "queued", "wait"]]);
     expect(calls("merge")).toHaveLength(1);
-    expect(calls("enqueue")).toEqual([
-      { cmd: "enqueue", n: 2, head: "feat/second@0" },
-      { cmd: "enqueue", n: 3, head: "feat/third@0" },
-    ]);
     expect(removed).toEqual([]);
+
+    // GitHub's queue merged it: the line records it, cleans up, and the next one goes ahead (updated first: behind).
+    const first = gh.prs.get(1)!;
+    Object.assign(first, { state: "MERGED", sha: "merge-1", mergedHead: first.head, queued: false });
+    gh.version++;
+    expect(line().merged).toEqual(["feat/first"]);
+    expect(item("feat/first").state).toBe("done");
+    expect(item("feat/second").state).toBe("updating");
   });
 
   test("a worktree that moved to another branch (git switch -c) doesn't hold its merged-ready PR back; on the branch it does", () => {

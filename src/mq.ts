@@ -9,19 +9,18 @@
 //   checking  an item with verify (the main's criteria, hwt new --verify) or post_deploy (the working session's,
 //             line add --post-deploy) waits after its deploy for the working session to check production and
 //             release it (hwt line release) or report a problem (hwt line problem). It holds only its worktree:
-//             the line goes on. A commit that deployed nothing (every deploy run skipped) skips it.
+//             the line goes on.
 //   cleanup_asked  merged and finished but for its worktree: its live working session was asked ([cleanup check],
 //             cleanup.ts) whether anything of its work is kept outside it. Like checking, it holds only its worktree;
 //             each pass looks at the answer (hwt cleanup --ok | --keep) or the time (mergeLine.cleanupAsk).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
+import { langFor, mainConfig, warnRemovedLineKeys, type MergeApproval, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, dirtyOn, git, gitOut } from "./git.ts";
 import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note, type AskReason } from "./ledger.ts";
 import { messages } from "./messages.ts";
-import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type AfterMerge } from "./aftermerge.ts";
@@ -179,21 +178,14 @@ export function prHeadBranch(main: string, pr: number): string | null {
   return has("gh") ? nonemptyString(readGhJson(main, ["pr", "view", String(pr), "--json", "headRefName"])?.headRefName) : null;
 }
 
-/** mergeLine.ignoreChecks: "*" and "?" match any characters, "/" included (check names read "workflow / job"). */
-export function checkNameMatcher(globs: string[]): (name: string) => boolean {
-  const res = globs.map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`));
-  return (name) => res.some((re) => re.test(name));
-}
-
 /**
- * Where a PR's CI stands, from gh's statusCheckRollup: null with no checks (ignoreChecks aside), else fail (with
+ * Where a PR's CI stands, from gh's statusCheckRollup: null with no checks, else fail (with
  * the failing checks' names), pass, or pending. A check re-run on the same head repeats in the rollup; only its
  * latest run counts.
  */
-export function ciOf(rollup: Record<string, unknown>[], ignoreChecks: string[]): Pick<PrInfo, "ci" | "failing"> {
+export function ciOf(rollup: Record<string, unknown>[]): Pick<PrInfo, "ci" | "failing"> {
   const word = (x: Record<string, unknown>) => nonemptyString(x.conclusion) ?? nonemptyString(x.state) ?? "";
   const label = (x: Record<string, unknown>) => nonemptyString(x.name) ?? nonemptyString(x.context) ?? "?";
-  const ignored = checkNameMatcher(ignoreChecks);
   const latest = new Map<string, Record<string, unknown>>();
   for (const x of rollup) {
     const key = nonemptyString(x.context) ?? `${nonemptyString(x.workflowName) ?? ""}\0${label(x)}`;
@@ -205,7 +197,7 @@ export function ciOf(rollup: Record<string, unknown>[], ignoreChecks: string[]):
     const prev = latest.get(key);
     if (!prev || at(x) >= at(prev)) latest.set(key, x);
   }
-  const checks = [...latest.values()].filter((x) => !ignored(label(x)));
+  const checks = [...latest.values()];
   const failing = checks
     .filter((x) => ["FAILURE", "CANCELLED", "TIMED_OUT", "ERROR", "ACTION_REQUIRED"].includes(word(x)))
     .map(label);
@@ -225,7 +217,7 @@ export function prInfo(main: string, pr: number): PrInfo | null {
   if (!v || typeof v.state !== "string" || typeof v.mergeable !== "string") return null;
   const rollup: unknown = v.statusCheckRollup ?? [];
   if (!Array.isArray(rollup) || !rollup.every(isObject)) return null;
-  const { ci, failing } = ciOf(rollup, queueConfig(main).ignoreChecks ?? []);
+  const { ci, failing } = ciOf(rollup);
   return {
     state: v.state,
     mergeable: v.mergeable,
@@ -240,7 +232,6 @@ export function prInfo(main: string, pr: number): PrInfo | null {
 
 export type MergeStatus =
   | { kind: "merged"; sha: string; head: string | null }
-  | { kind: "queued"; queue: string }
   | { kind: "closed" | "open" | "pending" | "unknown" };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -253,11 +244,6 @@ function pullRequestRef(pr: Record<string, unknown>): PullRequestRef | null {
   const host = typeof pr.url === "string" ? URL.parse(pr.url)?.hostname : null;
   const id = nonemptyString(pr.id);
   return host && id ? { id, host } : null;
-}
-
-function queueKey(host: string, queue: unknown): string | null {
-  const id = isObject(queue) ? nonemptyString(queue.id) : null;
-  return id ? `${host}/${id}` : null;
 }
 
 function readGhJson(main: string, args: string[]): Record<string, unknown> | null {
@@ -292,21 +278,18 @@ function mergeStatus(main: string, number: number | null): MergeStatus {
 
   const current = readGhJson(main, [
     "api", "graphql", "--hostname", ref.host, "-f", `id=${ref.id}`,
-    "-f", "query=query($id:ID!){node(id:$id){...on PullRequest{state headRefOid mergeCommit{oid} mergeQueueEntry{id mergeQueue{id}} autoMergeRequest{enabledAt}}}}",
+    "-f", "query=query($id:ID!){node(id:$id){...on PullRequest{state headRefOid mergeCommit{oid} mergeQueueEntry{id} autoMergeRequest{enabledAt}}}}",
     "--jq", ".data.node",
   ]);
-  return liveMergeStatus(current, ref.host);
+  return liveMergeStatus(current);
 }
 
 /** What GitHub's PR node (state, merge commit, merge queue entry, auto-merge) says about a merge on its way. */
-export function liveMergeStatus(current: Record<string, unknown> | null, host: string): MergeStatus {
+export function liveMergeStatus(current: Record<string, unknown> | null): MergeStatus {
   const observed = mergeState(current);
   if (observed.kind !== "open" || !current) return observed;
   if (current.mergeQueueEntry === null && current.autoMergeRequest === null) return observed;
-  if (isObject(current.mergeQueueEntry) && nonemptyString(current.mergeQueueEntry.id)) {
-    const queue = queueKey(host, current.mergeQueueEntry.mergeQueue);
-    return queue ? { kind: "queued", queue } : { kind: "pending" };
-  }
+  if (isObject(current.mergeQueueEntry) && nonemptyString(current.mergeQueueEntry.id)) return { kind: "pending" };
   if (isObject(current.autoMergeRequest) && typeof current.autoMergeRequest.enabledAt === "string") return { kind: "pending" };
   return { kind: "unknown" };
 }
@@ -409,7 +392,7 @@ type QueueStep =
   | { act: "merged_elsewhere" }
   | { act: "drop"; why: string };
 
-export type Step = QueueStep | { act: "enqueue" };
+export type Step = QueueStep;
 
 export const BEHIND_WAIT = "behind; updated when its turn comes";
 export const COMPUTING_WAIT = "GitHub is still computing whether it can merge";
@@ -424,7 +407,7 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
  * The next step for an item in line. Pure: the runner does what it says.
  *
  * A branch that is merely behind (no conflict) merges without an update, which would start its CI over; it is
- * updated only when GitHub requires it (mergeStateStatus BEHIND) or with updateBehind (mergeLine.updateBehind).
+ * updated only when GitHub requires it (mergeStateStatus BEHIND).
  *
  * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is to be
  * updated updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
@@ -437,8 +420,7 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
 export function plan(
   m: Merge, c: Checks,
   o: {
-    maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; batch?: boolean | number; updateBehind?: boolean;
-    turn?: boolean; settling?: boolean;
+    maxUpdates: number; blockedBy: string[]; requireChecks?: boolean; turn?: boolean; settling?: boolean;
   },
 ): QueueStep {
   if (o.blockedBy.length) return { act: "blocked", why: `after ${o.blockedBy.join(", ")}` };
@@ -463,9 +445,9 @@ export function plan(
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
   const ask = c.approval === "user" && !approvalHolds(m, c);
   // A PR that is only behind merges as it is (no update, so no new CI run), unless GitHub requires branches up to
-  // date (BEHIND) or mergeLine.updateBehind asks for it (not when batching). The conflict check above runs
-  // against the base as it is now, so a base that moved is checked again before the merge.
-  if (!ask && (c.pr.mergeStateStatus === "BEHIND" || (c.behind > 0 && !!o.updateBehind && !o.batch))) {
+  // date (BEHIND). The conflict check above runs against the base as it is now, so a base that moved is checked
+  // again before the merge.
+  if (!ask && c.pr.mergeStateStatus === "BEHIND") {
     if (o.turn === false) return { act: "wait", why: BEHIND_WAIT };
     if ((m.updates ?? 0) >= o.maxUpdates) {
       return { act: "return", why: `still behind ${c.base} after ${m.updates} update(s): rebase and push`, rebase: true };
@@ -495,7 +477,7 @@ export function plan(
 
 /**
  * Every git and gh call of runQueue and previewQueue, so that the line's flow can run without them (the unit tests
- * give an in-memory GitHub). The deploy check (mergeLine.deploy, verify), gc and Herdr are not in it.
+ * give an in-memory GitHub). The deploy check (mergeLine.verify), gc and Herdr are not in it.
  */
 export interface LineIO {
   /** git fetch --prune origin, when there is an origin. */
@@ -504,10 +486,7 @@ export interface LineIO {
   base(): string;
   checks(m: Merge, l: Ledger): Checks;
   status(pr: number | null): MergeStatus;
-  /** Whether (and into which GitHub merge queue, of what build capacity) the PR can be enqueued now. */
-  admission(c: Checks): NativeAdmission | null;
   merge(pr: number | null, method: string): RunResult;
-  enqueue(a: NativeAdmission): RunResult;
   updateBranch(pr: number | null): RunResult;
   /** git merge-base --is-ancestor a b */
   isAncestor(a: string, b: string): boolean;
@@ -526,9 +505,7 @@ export const gitLine = (main: string): LineIO => ({
   base: () => baseBranch(main),
   checks: (m, l) => mqChecks(main, m, l),
   status: (pr) => mergeStatus(main, pr),
-  admission: (c) => nativeAdmission(main, c),
   merge: (pr, method) => run(["gh", "pr", "merge", String(pr), `--${method}`], { cwd: main }),
-  enqueue: (a) => enqueue(main, a),
   updateBranch: (pr) => run(["gh", "pr", "update-branch", String(pr)], { cwd: main }),
   isAncestor: (a, b) => run(["git", "merge-base", "--is-ancestor", a, b], { cwd: main }).ok,
   fastForward: () => {
@@ -620,32 +597,30 @@ export interface RunReport {
   dry_run?: boolean;
 }
 
-export type PendingMerge =
-  | { kind: "native"; queue: string; why: string }
-  | { kind: "serial"; why: string; confirming?: true };
+/** A merge on its way (submitted, in GitHub's merge queue or auto-merge, or not readable): the line waits for it. */
+export type PendingMerge = { why: string; confirming?: true };
 
 export type PendingMerges = Map<string, PendingMerge>;
 type Progress = "next" | "restart" | PendingMerge;
 
-export interface NativeAdmission {
-  ref: PullRequestRef;
-  head: string;
-  queue: string;
-  capacity: number;
+/**
+ * mergeLine with its defaults. requireChecks is not a setting: a PR with no CI checks reported waits when the repo
+ * has .github/workflows (right after a push, GitHub shows no checks until CI starts).
+ */
+export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "dirtyGrace" | "cleanupAsk">> & MergeQueueConfig & { requireChecks: boolean } {
+  const line = mainConfig(main).mergeLine;
+  warnRemovedLineKeys(line);
+  return {
+    method: "squash",
+    dirtyGrace: 300,
+    cleanupAsk: 300,
+    verifyTimeout: 1800,
+    cleanup: true,
+    maxUpdates: 3,
+    ...line,
+    requireChecks: existsSync(join(main, ".github", "workflows")),
+  };
 }
-
-export type ScheduledStep = QueueStep | { act: "enqueue"; admission: NativeAdmission };
-
-export const queueConfig = (main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "requireChecks" | "dirtyGrace" | "cleanupAsk">> & MergeQueueConfig => ({
-  method: "squash",
-  dirtyGrace: 300,
-  cleanupAsk: 300,
-  verifyTimeout: 1800,
-  cleanup: true,
-  maxUpdates: 3,
-  requireChecks: existsSync(join(main, ".github", "workflows")),
-  ...mainConfig(main).mergeLine,
-});
 
 /** Uncommitted changes or unpushed commits in the item's worktree. */
 const unsettled = (c: Checks) => c.dirty === true || c.unpushed > 0;
@@ -660,92 +635,41 @@ export function settling(x: Pick<Merge, "dirty_since">, c: Checks, grace: number
   return Number.isFinite(since) && now - since < grace * 1000;
 }
 
-function nativeAdmission(main: string, c: Checks): NativeAdmission | null {
-  const pr = c.pr;
-  if (!pr?.ref || !pr.base || !c.head || c.head !== pr.head) return null;
-  const ref = pr.ref;
-  const current = readGhJson(main, [
-    "api", "graphql", "--hostname", ref.host, "-f", `id=${ref.id}`, "-f", `base=${pr.base}`,
-    "-f", "query=query($id:ID!,$base:String!){node(id:$id){...on PullRequest{state baseRefName headRefOid repository{mergeQueue(branch:$base){id configuration{maximumEntriesToBuild}}}}}}",
-    "--jq", ".data.node",
-  ]);
-  if (current?.state !== "OPEN" || current.baseRefName !== pr.base || current.headRefOid !== c.head) return null;
-  const queue = isObject(current.repository) ? current.repository.mergeQueue : null;
-  if (!isObject(queue) || !isObject(queue.configuration)) return null;
-  const key = queueKey(ref.host, queue);
-  const capacity = queue.configuration.maximumEntriesToBuild;
-  if (!key || typeof capacity !== "number" || !Number.isSafeInteger(capacity) || capacity <= 0) return null;
-  return { ref, head: c.head, queue: key, capacity };
-}
-
 /** What schedule reads of the line's config. */
-export type ScheduleConfig = Pick<ReturnType<typeof queueConfig>, "maxUpdates" | "requireChecks" | "dirtyGrace"> &
-  Pick<MergeQueueConfig, "batch" | "updateBehind" | "verify" | "deploy" | "gc">;
-/** Whether the PR can go into a GitHub merge queue now: nativeAdmission, read when schedule needs it. */
-export type Admit = () => NativeAdmission | null;
+export type ScheduleConfig = Pick<ReturnType<typeof queueConfig>, "maxUpdates" | "requireChecks" | "dirtyGrace">;
 
 /**
- * Turns at the head of the line in one pass: how many items took one, how many there are (lazily read), and the
- * items already updated (state updating) not yet looked at: they keep their turn even behind an item that moved
- * up in line meanwhile (an approval, a priority), so their update isn't wasted.
+ * The turn at the head of the line in one pass: how many items took it, and the items already updated (state
+ * updating) not yet looked at: they keep their turn even behind an item that moved up in line meanwhile (an
+ * approval, a priority), so their update isn't wasted.
  */
 export interface Turns {
   held: number;
-  capacity?: number;
   reserved: Set<string>;
 }
 
 export const newTurns = (items: Merge[]): Turns => ({ held: 0, reserved: new Set(items.filter((x) => x.state === "updating").map((x) => x.id)) });
 
 /**
- * Whether the head of the line has room for one more: one at a time, or with a GitHub merge queue (and no deploy
- * check or gc, which take merges one by one) as many as it builds at once.
- */
-function turnFree(cfg: ScheduleConfig, turns: Turns, admit: Admit): boolean {
-  const taken = turns.held + turns.reserved.size;
-  if (taken === 0) return true;
-  turns.capacity ??= cfg.verify || cfg.deploy || cfg.gc ? 1 : (admit()?.capacity ?? 1);
-  return taken < turns.capacity;
-}
-
-/**
  * The step for an item in line, given what is already on its way to merge (pending) and the turns taken this pass.
- * Pure but for admit: whether (and into which GitHub merge queue, of what build capacity) the PR can be enqueued,
- * which the runner reads from GitHub (nativeAdmission) when it is asked.
+ * Pure. One merge at a time: while one is on its way (a GitHub merge queue included), the rest wait.
  */
-export function schedule(
-  x: Merge, c: Checks, l: Ledger, cfg: ScheduleConfig, pending: PendingMerges, turns: Turns, admit: Admit,
-): ScheduledStep {
+export function schedule(x: Merge, c: Checks, l: Ledger, cfg: ScheduleConfig, pending: PendingMerges, turns: Turns): QueueStep {
   turns.reserved.delete(x.id);
   const o = { ...cfg, blockedBy: blockedBy(l, x), settling: settling(x, c, cfg.dirtyGrace) };
   let next = plan(x, c, o);
   // Only behind: updated when its turn comes, not while another item ahead of it is on its way to merge.
-  if (next.act === "update" && !turnFree(cfg, turns, admit)) next = plan(x, c, { ...o, turn: false });
+  if (next.act === "update" && turns.held + turns.reserved.size > 0) next = plan(x, c, { ...o, turn: false });
   if (holdsTurn(next)) turns.held++;
   if (!pending.size) return next;
-  const wait: QueueStep = { act: "wait", why: "waiting for in-flight merges" };
-  if (next.act === "update" || next.act === "merged_elsewhere") return wait;
-  if (next.act !== "merge") return next;
-  const waits = [...pending.values()];
-  if (cfg.verify || cfg.deploy || cfg.gc || waits.some((entry) => entry.kind === "serial")) return wait;
-  const admission = admit();
-  if (!admission) return wait;
-  const used = waits.filter((entry) => entry.kind === "native" && entry.queue === admission.queue).length;
-  if (used >= admission.capacity) return { act: "wait", why: "GitHub merge queue is at its build capacity" };
-  return { act: "enqueue", admission };
+  if (next.act === "update" || next.act === "merged_elsewhere" || next.act === "merge") return { act: "wait", why: "waiting for in-flight merges" };
+  return next;
 }
 
-export function pendingMerge(status: MergeStatus, mayOverlap: boolean): PendingMerge {
-  if (status.kind === "queued" && mayOverlap) return { kind: "native", queue: status.queue, why: "waiting for the GitHub merge queue" };
-  if (status.kind === "queued" || status.kind === "pending") return { kind: "serial", why: "waiting for the GitHub merge queue or auto-merge" };
-  return { kind: "serial", why: "can't confirm PR merge status (gh)" };
-}
-
-function enqueue(main: string, { ref, head }: NativeAdmission): RunResult {
-  return run([
-    "gh", "api", "graphql", "--hostname", ref.host, "-f", `id=${ref.id}`, "-f", `head=${head}`,
-    "-f", "query=mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}",
-  ], { cwd: main });
+/** A merge on its way: in GitHub's merge queue or auto-merge (gh pr merge put it there), or its status unreadable. */
+export function pendingMerge(status: MergeStatus): PendingMerge {
+  if (status.kind === "pending") return { why: "waiting for the GitHub merge queue or auto-merge" };
+  return { why: "can't confirm PR merge status (gh)" };
 }
 
 export type PreviewEntry = RunReport["waiting"][number] & { checks?: Checks };
@@ -759,9 +683,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges,
   const turns = newTurns(items);
   for (const x of inFlight) {
     const status = observed ? null : io.status(x.pr);
-    const entry: PendingMerge = pending.get(x.id) ?? (status
-      ? pendingMerge(status, x.state === "merging")
-      : { kind: "serial", why: `${x.state}: resumes here` });
+    const entry: PendingMerge = pending.get(x.id) ?? (status ? pendingMerge(status) : { why: `${x.state}: resumes here` });
     pending.set(x.id, entry);
     const step: Step = status?.kind === "merged"
       ? { act: "merged_elsewhere" }
@@ -785,13 +707,7 @@ export function* previewQueue(main: string, l: Ledger, observed?: PendingMerges,
       continue;
     }
     const checks = io.checks(x, l);
-    const step = schedule(x, checks, l, cfg, pending, turns, () => io.admission(checks));
-    yield { ...row, step: step.act === "enqueue" ? { act: "enqueue" } : step, checks };
-    if (step.act !== "enqueue" && step.act !== "merge") continue;
-    const admission = step.act === "enqueue" ? step.admission : io.admission(checks);
-    if (admission) {
-      pending.set(x.id, { kind: "native", queue: admission.queue, why: "scheduled for the GitHub merge queue" });
-    }
+    yield { ...row, step: schedule(x, checks, l, cfg, pending, turns), checks };
   }
 }
 
@@ -842,12 +758,10 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const m = messages(langFor(main));
   // Batching only changes anything with a deploy check: without one, each merge is cleaned up as it lands.
   const batchMax = cfg.batch === true ? Infinity : typeof cfg.batch === "number" && cfg.batch > 1 ? cfg.batch : 0;
-  const checked = !!(cfg.verify || cfg.deploy);
+  const checked = !!cfg.verify;
   const batching = batchMax > 0 && checked;
   const report: RunReport = { events: [], merged: [], waiting: [], unblocked_tasks: [] };
   if (o.dryRun) report.dry_run = true;
-  // Merge commits whose deploy runs were all skipped: nothing went live, so no post-deploy check.
-  const undeployed = new Set<string>();
 
   /** Change one item in the ledger (under its lock) and log the move. */
   const moveItem = (id: string, to: MergeState, why: string | null, change?: (x: Merge) => void) => {
@@ -891,11 +805,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   /** The deploy check for these merges (oldest first): null when it passed, else why and the log's tail. */
   const verify = (xs: Merge[]): { why: string; log: string } | null => {
     try {
-      if (cfg.deploy) {
-        markCheck(xs, "deploy");
-        const failed = checkDeploy(main, cfg.deploy, xs.map((y) => ({ sha: y.sha ?? "", branch: y.branch, pr: y.pr })), cfg.verifyTimeout, undeployed);
-        if (failed || !cfg.verify) return failed;
-      }
       markCheck(xs, "script");
       return verifyScript(main, cfg.verify!, xs, cfg.verifyTimeout);
     } finally {
@@ -1044,7 +953,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
-    if (!verified && x.state !== "checking" && checksAfterDeploy(x) && !(x.sha && undeployed.has(x.sha))) {
+    if (!verified && x.state !== "checking" && checksAfterDeploy(x)) {
       startCheck(x);
       return;
     }
@@ -1197,35 +1106,32 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           return "next";
         }
         return "restart";
-      case "queued":
       case "pending":
       case "unknown":
-        return pendingMerge(status, x.state === "merging" || !!submission);
+        // gh pr merge on a branch that requires a merge queue hands the PR to GitHub's queue (or turns on
+        // auto-merge): it waits here, in merging, until GitHub has merged it.
+        return pendingMerge(status);
       case "closed":
         giveBackMerge(x, "PR closed before merging");
         return "next";
       case "open":
-        if (submission?.result.ok) return { kind: "serial", why: "waiting for GitHub to confirm the merge request", confirming: true };
+        if (submission?.result.ok) return { why: "waiting for GitHub to confirm the merge request", confirming: true };
         if (submission) moveItem(x.id, "queued", `${submission.command} failed: ${tail(submission.result.err || submission.result.out, 3)}`);
         else giveBackMerge(x, "PR is open with no pending GitHub merge request");
         return "next";
     }
   };
 
-  const step = (x: Merge, s: ScheduledStep): Progress => {
+  const step = (x: Merge, s: QueueStep): Progress => {
     switch (s.act) {
       case "merge": {
         moveItem(x.id, "merging", null);
         const r = io.merge(x.pr, cfg.method);
         return reconcile(x, { result: r, command: "gh pr merge" });
       }
-      case "enqueue": {
-        moveItem(x.id, "merging", null);
-        return reconcile(x, { result: io.enqueue(s.admission), command: "GitHub merge queue admission" });
-      }
       case "merged_elsewhere": {
         const status = io.status(x.pr);
-        if (status.kind !== "merged") return { kind: "serial", why: "can't confirm PR merge status (gh)" };
+        if (status.kind !== "merged") return { why: "can't confirm PR merge status (gh)" };
         if (finish(x, status.sha, "merged outside the line", status.head) === "deferred") {
           fetch();
           return "next";
@@ -1328,7 +1234,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           else delete y.dirty_since;
         });
       }
-      let s = schedule(x, c, readLedger(main), cfg, pending, turns, () => io.admission(c));
+      let s = schedule(x, c, readLedger(main), cfg, pending, turns);
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "wait" && s.computing) computing = true;
       if (s.act === "merge") merges++;
@@ -1370,7 +1276,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       // A merge in this run left another item waiting while GitHub recomputes its mergeability, or a merge just
       // submitted isn't confirmed yet (it holds the line): look again in a few seconds, so one round merges every
       // item that is ready, not only those GitHub had already computed.
-      const confirming = [...pending.values()].some((p) => p.kind === "serial" && p.confirming);
+      const confirming = [...pending.values()].some((p) => p.confirming);
       if (((computing && mergedSeen > 0) || confirming) && looks < SETTLE_LOOKS) {
         looks++;
         sleepMs(settleMs());

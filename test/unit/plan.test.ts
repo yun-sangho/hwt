@@ -84,22 +84,13 @@ describe("plan: a PR that is only behind", () => {
     expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), o)).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
   });
 
-  test("batching: GitHub requiring it up to date still updates it", () => {
-    expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), { ...o, batch: true })).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
-  });
-
-  test("mergeLine.updateBehind: updated; not when batching", () => {
-    expect(plan(merge(), behind, { ...o, updateBehind: true })).toEqual({ act: "update", why: "2 commit(s) behind origin/main" });
-    expect(plan(merge(), behind, { ...o, updateBehind: true, batch: true })).toEqual({ act: "merge" });
-  });
-
   test("not its turn: waits, to be updated when its turn comes", () => {
-    expect(plan(merge(), behind, { ...o, updateBehind: true, turn: false })).toEqual({ act: "wait", why: BEHIND_WAIT });
+    expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), { ...o, turn: false })).toEqual({ act: "wait", why: BEHIND_WAIT });
   });
 
   test("after maxUpdates updates: back for a rebase", () => {
-    expect(plan(merge({ updates: 3 }), behind, { ...o, updateBehind: true })).toEqual({ act: "return", why: "still behind origin/main after 3 update(s): rebase and push", rebase: true });
-    expect(plan(merge({ updates: 2 }), behind, { ...o, updateBehind: true }).act).toBe("update");
+    expect(plan(merge({ updates: 3 }), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), o)).toEqual({ act: "return", why: "still behind origin/main after 3 update(s): rebase and push", rebase: true });
+    expect(plan(merge({ updates: 2 }), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), o).act).toBe("update");
   });
 });
 

@@ -376,24 +376,6 @@ describe("merge queue runner", () => {
       const e = json(hwt(["mq", "edit", item("feat/a").id, "--post-deploy", "x", "--post-deploy", "y"], t1));
       expect(e.post_deploy).toEqual(["x", "y"]);
     });
-
-    test("mergeLine.deploy through the runner: no run yet fails; all skipped deployed nothing, so no check (the rules: test/unit/deploy.test.ts)", () => {
-      config({ mainSession: true, mergeQueue: { deploy: { workflows: ["deploy.yml"] } } });
-      const env = { env: { HWT_CHILD: "", HC_TERMINAL_ID: "t1", HWT_DEPLOY_POLL_MS: "50", HWT_DEPLOY_APPEAR_MS: "400" } };
-      sh(["git", "push", "-q", "origin", "main"]);
-      checked("feat/a", 1, ["page loads"], []);
-      json(hwt(["mq", "run"], env));
-      expect(item("feat/a")).toMatchObject({ state: "failed" }); // no run appeared yet
-      expect(item("feat/a").why).toContain("no deploy run appeared: deploy.yml for feat/a");
-      setFake((s) => {
-        s.runs = [{ databaseId: 1, workflow: "deploy.yml", sha: item("feat/a").sha, status: "completed", conclusion: "skipped", completeAfter: 0, then: "skipped" }];
-      });
-      const l = ledger();
-      for (const m of l.merges) if (m.branch === "feat/a") Object.assign(m, { state: "verifying" });
-      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-      json(hwt(["mq", "run"], env));
-      expect(item("feat/a")).toMatchObject({ state: "done" });
-    });
   });
 
 

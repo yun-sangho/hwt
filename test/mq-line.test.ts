@@ -118,11 +118,17 @@ describe("merge queue runner", () => {
       ({ __typename: "CheckRun", workflowName: "lint", name, conclusion, status: "COMPLETED", startedAt, ...extra });
     const rollup = (...entries: object[]) => setFake((s) => void (s.prs![1]!.rollup = entries as Record<string, unknown>[]));
 
-    test("mergeQueue.ignoreChecks drops a bot check that never finishes", () => {
-      config({ mainSession: true, mergeQueue: { ignoreChecks: ["CodeRabbit*"] } });
+    test("removed settings (ignoreChecks, updateBehind, requireChecks, deploy) are not read: every check counts, and hwt warns once", () => {
+      config({ mainSession: true, mergeQueue: { ignoreChecks: ["CodeRabbit*"], updateBehind: true, requireChecks: false, deploy: { workflows: ["deploy.yml"] } } });
       work("feat/bot", 1);
       rollup(run1("Lint", "SUCCESS", "2026-12-01T08:31:36Z"), run1("CodeRabbit", "", "2026-12-01T08:31:40Z", { status: "IN_PROGRESS" }));
-      expect(run().merged).toEqual(["feat/bot"]);
+      const r = hwt(["mq", "run"], t1);
+      expect(json(r).merged).toEqual([]);
+      expect(item("feat/bot").state).toBe("queued");
+      for (const k of ["ignoreChecks", "updateBehind", "requireChecks", "deploy"]) {
+        expect(r.err.split(`mergeLine.${k} is no longer read`).length - 1).toBe(1);
+      }
+      expect(r.err).toContain('README "Deploy check"');
     });
   });
 

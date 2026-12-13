@@ -25,7 +25,6 @@ export interface FakeState {
   sent: { to: string; text: string }[];
   calls: { cmd: string; arg: Record<string, unknown> }[];
   prs?: Record<string, FakePr>;
-  nativeQueues?: Record<string, number>;
   sendFailures?: number;
   /** Branch protection doesn't require PRs up to date: a behind PR reports CLEAN, not BEHIND. */
   behindAllowed?: boolean;
