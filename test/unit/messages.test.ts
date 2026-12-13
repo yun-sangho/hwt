@@ -1,5 +1,5 @@
 // Unit tests of the message texts in both languages (messages(lang)): a kept merge, a
-// cleanup check, a main-only refusal and a working session's instructions tell their reader to do.
+// worktree kept for its open session, a main-only refusal and a working session's instructions tell their reader to do.
 import { describe, expect, test } from "bun:test";
 import { messages } from "../../src/messages.ts";
 
@@ -22,14 +22,9 @@ describe("after the merge", () => {
     expect(en.mergedKept(null, null, "docs/k", "main")).toStartWith("docs/k is merged into main; this worktree and session stay.");
   });
 
-  test("cleanupAsk: what was merged, the two answers, how long", () => {
-    for (const m of [ko, en]) {
-      const t = m.cleanupAsk(m.cleanupMerged(1, null, "feat/ko", "main"), 300);
-      expect(t).toContain("hwt cleanup --ok");
-      expect(t).toContain("hwt cleanup --keep");
-      expect(t).toContain("300");
-    }
-    expect(ko.cleanupAsk(ko.cleanupMerged(1, null, "feat/ko", "main"), 300)).toStartWith("PR #1 가 main 에 머지됐다.");
+  test("keptLive: the worktree stays for its open session; ask the person, then rm --kill-agents", () => {
+    for (const m of [ko, en]) expect(m.keptLive("feat-a")).toEndWith("hwt rm -D --kill-agents feat-a");
+    expect(en.keptLive("feat-a")).toContain("ask the person whether to close it");
   });
 });
 

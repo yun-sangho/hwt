@@ -1,4 +1,4 @@
-// End-to-end tests of the merge queue runner: cleanup and a session the person still talks with, work after a merge.
+// End-to-end tests of the merge queue runner: cleanup and a live agent session, work after a merge.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,120 +8,80 @@ sandbox();
 describe("merge queue runner", () => {
   queueRepo();
 
-  describe("cleanup and a session the person still talks with (the turn rules themselves: test/talk.test.ts)", () => {
-    // These are about the checks hwt makes itself: the session isn't asked first (test/cleanup-ask.test.ts).
+  describe("cleanup and a live agent session", () => {
     beforeEach(() => {
-      config({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeLine: { cleanupAsk: 0 } });
+      config({ mainSession: true, mergeApproval: { paths: ["db/**"] } });
       sh(["git", "push", "-q", "origin", "main"]);
     });
-    /** A worktree with its agent terminal tw (status, turn) that queues its PR from that terminal. */
-    const talking = (branch: string, n: number, status: string, turn?: number) => {
+    /** A worktree with its agent terminal tw (live, or exited) that queues its PR from that terminal. */
+    const session = (branch: string, n: number, state = "live") => {
       const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
       writeFileSync(join(wt, "f"), "f\n");
       sh(["git", "add", "."], wt);
       sh(["git", "commit", "-qm", branch], wt);
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
-      setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status, state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2, ...(turn === undefined ? {} : { turn }) }));
+      setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 }));
       expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
+      if (state !== "live") setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state }));
       return wt;
     };
-    const tw = (status: string, turn: number) => setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { status, turn }));
     const twState = () => fake().terminals.find((t) => t.address === "tw")!.state;
-    const held = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x)).filter((x) => x.text.startsWith("[cleanup held]"));
 
-    test("the turn it queued in ended and nothing more: cleaned up", () => {
-      const wt = talking("feat/t", 1, "working", 3);
-      expect(item("feat/t").talk).toEqual({ terminal: "tw", turn: 4 });
-      tw("done", 4);
+    test("its session closed: cleaned up", () => {
+      const wt = session("feat/t", 1, "exited");
       expect(run().merged).toEqual(["feat/t"]);
       expect(existsSync(wt)).toBe(false);
-      expect(twState()).toBe("exited");
-      expect(held()).toEqual([]);
-      // mergeLine.cleanupAsk 0 (this group's config): the session isn't asked first.
-      expect(fake().sent.filter((x) => x.to === "tw" && x.text.startsWith("[cleanup check]"))).toEqual([]);
+      expect(item("feat/t").state).toBe("done");
     });
 
-    test("more turns since: merged and closed out, but the worktree and its session stay on hold; the main is woken", () => {
-      const wt = talking("feat/t", 1, "working", 3);
-      // Queued again while in line: the mark stays where it was.
-      tw("working", 5);
-      expect(json(hwt(["mq", "add", "--pr", "1"], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } })).already_in_line).toBe(true);
-      expect(item("feat/t").talk).toEqual({ terminal: "tw", turn: 4 });
-      tw("done", 6);
+    test("its session open: merged and closed out, the worktree and session stay; rm needs --kill-agents", () => {
+      const wt = session("feat/t", 1);
       expect(run().merged).toEqual(["feat/t"]);
       expect(item("feat/t").state).toBe("done");
-      expect(item("feat/t").why).toContain("still talking after the merge (turn 4→6)");
+      expect(item("feat/t").why).toContain("worktree kept: its agent session is still open — ask the person whether to close it, then hwt rm -D --kill-agents feat-t");
       expect(existsSync(wt)).toBe(true);
       expect(twState()).toBe("live");
-      expect(ledger().worktrees["feat/t"]).toMatchObject({ state: "active", hold: "still talking after the merge (turn 4→6)" });
+      expect(ledger().worktrees["feat/t"].state).toBe("active");
+      expect(ledger().worktrees["feat/t"].hold).toBeUndefined();
+      // Everything else is done: the remote branch is gone, the main checkout is fast-forwarded.
       expect(originBranch("feat/t").code).not.toBe(0);
-      const h = held();
-      expect(h).toHaveLength(1);
-      expect(h[0].wake).toBe(true);
-      expect(h[0].text).toContain("PR #1");
-      expect(h[0].text).toContain("hwt hold --release feat-t --person-said-done");
-      // Once the person says the talk is over: released and removed as usual.
-      expect(hwt(["rm", "feat/t", "-D", "--kill-agents", "--release-hold"], t1).code).toBe(0);
-      expect(existsSync(wt)).toBe(false);
-    });
-
-    test("hwt send to a queued session counts its turn as the main's", () => {
-      talking("feat/s", 1, "working", 3);
-      expect(json(hwt(["send", "feat-s", "one more thing"], t1)).sent).toBe(true);
-      // hwt send counts the turn as the main's (what that means at cleanup: test/unit/talk.test.ts).
-      expect(item("feat/s").talk).toEqual({ terminal: "tw", turn: 4, sent: 1 });
-    });
-
-    /** Merged and held as "still talking" at turn 6, idle. */
-    const heldTalking = (branch: string) => {
-      const wt = talking(branch, 1, "working", 3);
-      tw("done", 6);
-      expect(run().merged).toEqual([branch]);
-      expect(ledger().worktrees[branch]).toMatchObject({ hold: "still talking after the merge (turn 4→6)", hold_talk: { terminal: "tw", turn: 6, working: false } });
-      return wt;
-    };
-
-    test("the person talked since the hold: release and rm refuse until --person-said-done carries their words", () => {
-      const wt = heldTalking("feat/h");
-      // The terminals can't be read: refused too (a restarted or exited session: test/unit/talk.test.ts).
-      const down = hwt(["hold", "--release", "feat-h"], { env: { HC_TERMINAL_ID: "t1", HWT_FAKE_HC_DOWN: "1" } });
-      expect(down.code).not.toBe(0);
-      expect(down.err).toContain("can't be read");
-      tw("done", 7);
-      const r = hwt(["hold", "--release", "feat-h"], t1);
-      expect(r.code).not.toBe(0);
-      expect(r.err).toContain("turn 6→7");
-      expect(r.err).toContain("--person-said-done");
-      const rm = hwt(["rm", "feat/h", "-D", "--kill-agents", "--release-hold"], t1);
+      expect(existsSync(join(repo, "f"))).toBe(true);
+      // Its session heard the merge and how to go on.
+      expect(fake().sent.find((x) => x.to === "tw" && x.text.startsWith("[merged]"))!.text).toContain("its session is still open");
+      // rm refuses while the session is open; once the person said to close it, --kill-agents.
+      const rm = hwt(["rm", "feat/t", "-D"], t1);
       expect(rm.code).not.toBe(0);
-      expect(rm.err).toContain("Ask the person");
-      // A new reason doesn't make it an ordinary hold.
-      expect(hwt(["hold", "feat-h", "something else"], t1).code).toBe(0);
-      expect(hwt(["hold", "--release", "feat-h"], t1).code).not.toBe(0);
-      expect(hwt(["hold", "--release", "feat-h", "--person-said-done", " "], t1).code).not.toBe(0);
+      expect(rm.err).toContain("ask the person whether to close them");
       expect(existsSync(wt)).toBe(true);
-      expect(ledger().worktrees["feat/h"].hold).toBe("something else");
-
-      expect(hwt(["rm", "feat/h", "-D", "--kill-agents", "--person-said-done", "다 끝났어, 지워도 돼"], t1).code).toBe(0);
+      expect(hwt(["rm", "feat/t", "-D", "--kill-agents"], t1).code).toBe(0);
       expect(existsSync(wt)).toBe(false);
-      const w = ledger().worktrees["feat/h"];
-      expect(w.state).toBe("removed");
-      expect(w.hold).toBeUndefined();
-      expect(w.hold_released).toEqual([expect.objectContaining({ hold: "something else", person_said: "다 끝났어, 지워도 돼" })]);
+      expect(twState()).toBe("exited");
     });
 
-    test("only the main's own hwt sends since the hold: released without the person's words", () => {
-      const wt = heldTalking("feat/m");
-      expect(hwt(["send", "feat-m", "wrap up"], t1).code).toBe(0);
-      expect(ledger().worktrees["feat/m"].hold_talk.sent).toBe(1);
-      tw("working", 6);
-      expect(hwt(["hold", "--release", "feat-m"], t1).code).toBe(0); // working on the send
-      expect(ledger().worktrees["feat/m"].hold_released[0].talk).toBe("no talk since the hold");
-      expect(hwt(["rm", "feat/m", "-D", "--kill-agents"], t1).code).toBe(0);
+    test("rm refuses unpushed commits unless -f", () => {
+      const wt = session("feat/u", 1, "exited");
+      writeFileSync(join(wt, "g"), "g\n");
+      sh(["git", "add", "."], wt);
+      sh(["git", "commit", "-qm", "local"], wt);
+      const r = hwt(["rm", "feat/u", "-D"], t1);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("1 commit(s) not pushed to origin/feat/u");
+      expect(existsSync(wt)).toBe(true);
+      expect(hwt(["rm", "feat/u", "-D", "-f"], t1).code).toBe(0);
       expect(existsSync(wt)).toBe(false);
     });
 
+    test("hold --release just releases; --person-said-done (from older skills) is accepted and ignored", () => {
+      const wt = session("feat/h", 1);
+      expect(hwt(["hold", "feat-h", "the person reads it"], t1).code).toBe(0);
+      const r = hwt(["hold", "--release", "feat-h", "--person-said-done", "done"], t1);
+      expect(r.code).toBe(0);
+      expect(r.err).toContain("--person-said-done is no longer needed");
+      expect(ledger().worktrees["feat/h"].hold).toBeUndefined();
+      expect(ledger().worktrees["feat/h"].hold_released).toEqual([expect.objectContaining({ hold: "the person reads it" })]);
+      expect(existsSync(wt)).toBe(true);
+    });
   });
 
   test("an accepted GitHub merge queue entry preserves the worktree until the PR merges", () => {
@@ -179,9 +139,8 @@ describe("merge queue runner", () => {
   });
 
   describe("work on a branch after its merge", () => {
-    // These are about the checks hwt makes itself: the session isn't asked first (test/cleanup-ask.test.ts).
     beforeEach(() => {
-      config({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeLine: { cleanupAsk: 0 } });
+      config({ mainSession: true, mergeApproval: { paths: ["db/**"] } });
       sh(["git", "push", "-q", "origin", "main"]);
     });
     /** A PR in a GitHub merge queue, merged there at its head; its session's agent terminal is tw. */
@@ -259,6 +218,8 @@ describe("merge queue runner", () => {
 
     test("a merge with nothing after it records the merged head and nothing else", () => {
       const { wt, head } = mergedThere("feat/clean", 1);
+      // Its session closed (an open one keeps the worktree: "cleanup and a live agent session" above).
+      setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state: "exited" }));
       expect(run().merged).toEqual(["feat/clean"]);
       expect(item("feat/clean").merged_head).toBe(head);
       expect(item("feat/clean").after_merge).toBeUndefined();

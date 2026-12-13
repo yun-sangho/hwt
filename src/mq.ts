@@ -10,9 +10,9 @@
 //             line add --post-deploy) waits after its deploy for the working session to check production and
 //             release it (hwt line release) or report a problem (hwt line problem). It holds only its worktree:
 //             the line goes on.
-//   cleanup_asked  merged and finished but for its worktree: its live working session was asked ([cleanup check],
-//             cleanup.ts) whether anything of its work is kept outside it. Like checking, it holds only its worktree;
-//             each pass looks at the answer (hwt cleanup --ok | --keep) or the time (mergeLine.cleanupAsk).
+//   cleanup  removes the worktree unless something in it isn't safe to lose: a hold, work after the merged head,
+//             or a live agent session (the main asks the person whether to close it). Kept or not, everything else
+//             (remote branch, gc, fast-forward, task) is done, and [merged] says why a worktree stayed.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
@@ -24,8 +24,6 @@ import { messages } from "./messages.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type AfterMerge } from "./aftermerge.ts";
-import { talkSinceQueued } from "./talk.ts";
-import { askCleanup, askState } from "./cleanup.ts";
 import { basename, die, has, inboxId, pidAlive, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
 
 // ---- States -------------------------------------------------------------------------------
@@ -37,8 +35,7 @@ export const MOVES: Record<MergeState, MergeState[]> = {
   merging: ["verifying", "queued", "returned"],
   verifying: ["checking", "cleaning", "done", "failed", "returned"],
   checking: ["cleaning", "done", "failed", "dropped"],
-  cleaning: ["verifying", "cleanup_asked", "done", "returned"],
-  cleanup_asked: ["done", "dropped"],
+  cleaning: ["verifying", "done", "returned"],
   returned: ["queued", "dropped"],
   // A person may fix a failed deploy by hand and call it done.
   failed: ["queued", "done", "dropped"],
@@ -51,7 +48,7 @@ export const WAITING: MergeState[] = ["queued", "updating", "waiting_user"];
 /** Requests submitted to GitHub or being finalized locally. */
 export const IN_FLIGHT: MergeState[] = ["merging", "verifying", "cleaning"];
 /** Shown by default (not finished). */
-export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "checking", "cleanup_asked", "returned"];
+export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "checking", "returned"];
 
 /** What the working session checks in production after the deploy, if anything. */
 export const checksAfterDeploy = (m: Pick<Merge, "verify" | "post_deploy">) => (m.verify?.length ?? 0) + (m.post_deploy?.length ?? 0) > 0;
@@ -572,7 +569,7 @@ export interface RunOptions {
   dryRun: boolean;
   /** The runner's name in histories and the lease (the main that started it). */
   by: string;
-  /** Removes a worktree (hwt rm -D --kill-agents); passed in so this module doesn't import the commands. */
+  /** Removes a worktree (hwt rm -D); passed in so this module doesn't import the commands. */
   remove: (branch: string) => void;
   /** What the runner asks git and GitHub: gitLine(main) unless given (the unit tests give their own). */
   io?: LineIO;
@@ -607,13 +604,12 @@ type Progress = "next" | "restart" | PendingMerge;
  * mergeLine with its defaults. requireChecks is not a setting: a PR with no CI checks reported waits when the repo
  * has .github/workflows (right after a push, GitHub shows no checks until CI starts).
  */
-export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "dirtyGrace" | "cleanupAsk">> & MergeQueueConfig & { requireChecks: boolean } {
+export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "dirtyGrace">> & MergeQueueConfig & { requireChecks: boolean } {
   const line = mainConfig(main).mergeLine;
   warnRemovedLineKeys(line);
   return {
     method: "squash",
     dirtyGrace: 300,
-    cleanupAsk: 300,
     verifyTimeout: 1800,
     cleanup: true,
     maxUpdates: 3,
@@ -874,7 +870,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     announce(x, why);
   };
 
-  /** [merged] to the owning main (awake): at done, or when cleanup asked its session first (the worktree goes later). */
+  /** [merged] to the owning main (awake), at done. */
   const announce = (x: Merge, why: string | null) => {
     const owner = ownerOf(readLedger(main), x.branch);
     const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}` +
@@ -928,12 +924,9 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     return false;
   };
 
-  const stillTalking = (x: Merge): string | null => (x.talk ? talkSinceQueued(x.talk, herdr.agentIn(x.path)) : null);
-
   /**
-   * A worktree cleanup kept (on hold, still talking): its live working session hears that its PR merged, and how to
-   * go on, also in its own log (hwt inbox --log there). That turn isn't the person's: the hold's talk mark counts it
-   * as a notice (hwt status leaves it out of talk_since_hold). No live session: nothing sent.
+   * A worktree cleanup kept (on hold, its session still open): its live working session hears that its PR merged,
+   * and how to go on, also in its own log (hwt inbox --log there). No live session: nothing sent.
    */
   const tellKept = (x: Merge, why: string) => {
     const t = herdr.agentIn(x.path);
@@ -942,14 +935,13 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, io.base())}`;
     if (!herdr.send(t.address, text)) return;
     appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true, text });
-    updateLedger(main, (l) => {
-      const w = l.worktrees[x.branch];
-      if (w?.state !== "active") return;
-      for (const h of [w.hold_talk, w.hold_mark]) if (h?.terminal === t.address) h.notified = (h.notified ?? 0) + 1;
-    });
   };
 
-  /** After a passed (or no) deploy check: remove the worktree, gc, fast-forward, close the task. */
+  /**
+   * After a passed (or no) deploy check: remove the worktree, gc, fast-forward, close the task. The worktree stays
+   * when it isn't safe to lose (its session is a main of its own, a hold, work after the merge, a live agent
+   * session); everything else is still done, and [merged] says why it stayed.
+   */
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
@@ -966,8 +958,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const notes: string[] = [];
     const w = l.worktrees[x.branch];
     const ownMain = !!w?.self_main;
-    let talking: string | null = null;
-    let asking = false;
     // Work on the branch past the merged head (a push after the merge, a commit or an edit in its worktree) isn't
     // in the merge: its branch and worktree stay, and its session hears how to put it in a new PR.
     fetch();
@@ -986,40 +976,17 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     else if (w?.state === "active" && w.hold) {
       notes.push(`worktree kept: on hold (${w.hold}); hwt rm --release-hold once the person says so`);
       tellKept(x, `on hold: ${w.hold}`);
-    }
-    else if (w?.state === "active" && (talking = stillTalking(x))) {
-      // The person is still talking with its session: the merge is done, the talk isn't. Kept on hold until
-      // they say it is over (the owning main asks them).
-      const wt = basename(x.path);
-      const why = m.stillTalking(talking);
-      // Where the talk stands now: hold --release and rm --release-hold compare against it.
-      const t = herdr.agentIn(x.path);
-      updateLedger(main, (l2) => {
-        const y = l2.worktrees[x.branch];
-        if (y?.state !== "active") return;
-        y.hold = why;
-        y.hold_at = stamp();
-        if (t) y.hold_talk = { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: herdr.statusWord(t) === "working", at: stamp() };
-      });
-      notes.push(`worktree kept: ${why}`);
-      tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(wt, why)}`);
-      tellKept(x, why);
     } else if (w?.state === "active" && unmerged) {
       notes.push("worktree kept: work after the merge");
-    } else if (w?.state === "active") {
-      // A live working session is asked first ([cleanup check]): what it keeps outside the worktree hwt can't see.
-      // It answered an earlier ask (hwt rm's) with --ok: no need to ask again.
-      const t = cfg.cleanupAsk > 0 ? herdr.agentIn(x.path) : null;
-      const sha = mergeById(readLedger(main), id)?.sha ?? x.sha ?? null;
-      if (t && askState(w.cleanup_ask, t, cfg.cleanupAsk) !== "ok" &&
-        askCleanup(main, x.branch, x.path, t, m.cleanupMerged(x.pr ?? null, sha, x.branch, io.base()), "line", id)) {
-        asking = true;
-        notes.push(m.cleanupAskNote(cfg.cleanupAsk));
-      } else removeNow(x, notes);
-    }
+    } else if (w?.state === "active" && herdr.agentIn(x.path)) {
+      // Its agent session is still open: the person may be talking with it, or it keeps something outside the
+      // worktree. Only the person says it can close; the main asks them, then hwt rm -D --kill-agents.
+      notes.push(m.keptLive(basename(x.path)));
+      tellKept(x, "its session is still open");
+    } else if (w?.state === "active") removeNow(x, notes);
     if (after?.pushed) notes.push(`origin/${x.branch} kept`);
     else io.deleteRemoteBranch(x.branch);
-    if (cfg.gc && !asking) gc(notes);
+    if (cfg.gc) gc(notes);
     fastForward();
     const previouslyUnblocked = report.unblocked_tasks.length;
     updateLedger(main, (l2) => {
@@ -1031,11 +998,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     for (const t of report.unblocked_tasks.slice(previouslyUnblocked).filter((t) => t.owner)) {
       notifyMain(main, t.owner!, { branch: x.branch, path: main, text: `${m.tags.unblocked} ${t.id} ${t.title} (after:${x.branch} merged)`, wake: true });
     }
-    if (asking) {
-      // Everything but the worktree is done; the main hears it now. The worktree waits for the answer (tendAsk).
-      moveItem(id, "cleanup_asked", m.cleanupAskNote(cfg.cleanupAsk));
-      announce(x, notes.join("; ") || null);
-    } else done(x, notes.join("; ") || null);
+    done(x, notes.join("; ") || null);
   };
 
   const gc = (notes: string[]) => {
@@ -1049,47 +1012,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     } catch (e) {
       notes.push(`hwt rm failed: ${(e as Error).message}`);
     }
-  };
-
-  /**
-   * An item in cleanup_asked: its worktree goes once its session answered --ok, or the time ran out with the
-   * session idle (or gone); --keep (a hold) or the time running out while it works keeps it. False while it waits.
-   * The main heard [merged] when it was asked; here it hears only what needs it ([cleanup held], a failed rm).
-   */
-  const tendAsk = (x: Merge): boolean => {
-    const w = readLedger(main).worktrees[x.branch];
-    if (w?.state !== "active") {
-      moveItem(x.id, "done", "worktree already removed");
-      return true;
-    }
-    if (w.hold) {
-      moveItem(x.id, "done", `worktree kept: on hold (${w.hold})`);
-      return true;
-    }
-    const t = herdr.agentIn(x.path);
-    const st = askState(w.cleanup_ask, t, cfg.cleanupAsk);
-    if (st === "waiting") return false;
-    const notes: string[] = [];
-    if (st === "over_working") {
-      // Like a session still talking after the merge: held until the person says it's over.
-      const why = m.cleanupNoAnswer(cfg.cleanupAsk);
-      updateLedger(main, (l2) => {
-        const y = l2.worktrees[x.branch];
-        if (y?.state !== "active") return;
-        y.hold = why;
-        y.hold_at = stamp();
-        if (t) y.hold_talk = { terminal: t.address, turn: typeof t.turn === "number" ? t.turn : -1, working: true, at: stamp() };
-      });
-      tellOwner(x, `${m.tags.cleanupHeld} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.cleanupHeld(basename(x.path), why)}`);
-      moveItem(x.id, "done", `worktree kept: ${why}`);
-      return true;
-    }
-    removeNow(x, notes);
-    if (cfg.gc) gc(notes);
-    const how = st === "ok" ? "its session answered hwt cleanup --ok" : st === "gone" ? "its session is gone" : `no answer in ${cfg.cleanupAsk} s`;
-    moveItem(x.id, "done", [`worktree removed: ${how}`, ...notes].join("; "));
-    if (notes.length) tellOwner(x, `${m.tags.merged} ${x.id} ${x.branch}: ${notes.join("; ")}`);
-    return true;
   };
 
   const giveBackMerge = (x: Merge, why: string, rebase = false) => {
@@ -1208,7 +1130,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const pending: PendingMerges = new Map();
     let finalized = false;
     for (const x of ordered(l).filter((y) => y.state === "checking")) if (tendCheck(x)) finalized = true;
-    for (const x of ordered(readLedger(main)).filter((y) => y.state === "cleanup_asked")) if (tendAsk(x)) finalized = true;
     l = readLedger(main);
     for (const x of ordered(l).filter((y) => IN_FLIGHT.includes(y.state))) {
       const progress = reconcile(x);
@@ -1283,7 +1204,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         continue;
       }
       const l = readLedger(main);
-      const inLine = (l.merges ?? []).some((x) => x.state === "queued" || x.state === "updating" || x.state === "cleanup_asked" || (x.state === "waiting_user" && x.approved));
+      const inLine = (l.merges ?? []).some((x) => x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && x.approved));
       if (!o.watch || (!pending.size && !inLine) || Date.now() >= end) break;
       sleepMs(Math.min(o.interval * 1000, Math.max(0, end - Date.now())));
     }

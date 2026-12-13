@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { afterMerge, afterMergeFound, afterMergeKey, type AfterMerge, type AfterMergeRecord } from "./aftermerge.ts";
 import { langFor } from "./config.ts";
-import { holdAskDays, holdOver, isTalkHold, reviewedFrom } from "./hold.ts";
+import { holdAskDays, holdOver, reviewedFrom } from "./hold.ts";
 import * as herdr from "./herdr.ts";
 import { readLedger, updateLedger, type Ledger, type Merge } from "./ledger.ts";
 import { messages } from "./messages.ts";
@@ -77,9 +77,7 @@ export function ledgerDrift(l: Ledger, me: string, o: { main?: string; now?: num
     const why = holdOver(b, w, check);
     if (!why) continue;
     const wt = basename(w.path);
-    const fix = isTalkHold(w)
-      ? `ask the person in one line whether they are done talking with ${wt}'s session; yes: hwt rm --release-hold --person-said-done "<their words>" -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until <date>`
-      : `ask the person in one line whether ${wt} can go; yes: hwt rm --release-hold -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until merged|reviewed|<date>`;
+    const fix = `ask the person in one line whether ${wt} can go; yes: hwt rm --release-hold -D --kill-agents ${wt}; no: hwt hold ${wt} "<reason>" --until merged|reviewed|<date>`;
     out.push({ kind: "hold_over", branch: b, hold: w.hold.slice(0, 160), why, fix });
   }
   const after = afterMergeRecords(l);

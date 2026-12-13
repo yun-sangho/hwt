@@ -43,12 +43,6 @@ export interface MergeQueueConfig {
    * likely still at it) before it goes back. It never merges like that. 0: back at once. Default 300.
    */
   dirtyGrace?: number;
-  /**
-   * Seconds cleanup waits for a live working session's answer to [cleanup check] (hwt cleanup --ok | --keep) before
-   * removing its worktree (the merge line's cleanup, and hwt rm --kill-agents). No answer by then: removed after
-   * the usual checks, unless the session is working (then held). 0: never asks. Default 300.
-   */
-  cleanupAsk?: number;
   /** Times the runner brings a PR up to date with its base before returning it. Default 3. */
   maxUpdates?: number;
   /**
@@ -185,6 +179,7 @@ const REMOVED_LINE_KEYS: Record<string, string> = {
   requireChecks: "a PR with no CI checks reported waits when the repo has .github/workflows",
   ignoreChecks: "every check counts",
   updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
+  cleanupAsk: "cleanup no longer asks the working session ([cleanup check]); a worktree whose agent session is still open stays, and the main asks the person",
 };
 let warnedRemoved = false;
 

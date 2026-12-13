@@ -137,8 +137,8 @@ Worktrees
 hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                  [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
                  [--no-hooks] [--over-limit]
-hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold [--person-said-done TEXT]] [--task done|drop]
-hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
+hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
+hwt hold <worktree|branch> REASON [--until merged|reviewed|YYYY-MM-DD|<n>d] | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
 hwt peek <worktree|terminal> --screen [--lines N] [--json]
@@ -217,22 +217,16 @@ waiting: `hwt line release --result "…" --defer "<what to check, and when>"` (
 into a task of the owning main (`queued`, titled `post-deploy check (<branch> PR #n): …`), and the worktree is
 cleaned up as usual. The main's `[merged]` lists the deferred tasks; it closes each with `hwt task done` once checked.
 
-Cleanup after a merge leaves a working session the person is still talking with. `line add` (and `line release`)
-records the agent terminal's hc turn, counting the turn it runs in as its own (hc counts a turn when it ends).
-If at cleanup that terminal has finished more turns, or is working past that turn, the worktree and its
-terminal stay, on hold ("still talking after the merge (turn a→b)"); the merge, deploy check, remote branch
-removal, gc, fast-forward and task close happen as always, and the owning main gets `[cleanup held]`, awake: it
-asks the person, then `hwt hold --release <wt> --person-said-done "<their words>"` and `hwt rm -D --kill-agents <wt>`.
-Without a turn to read (no hc, Herdr off) cleanup goes on as before.
-
-The tool holds the main to that, since a rule alone wasn't kept. Such a hold records where the talk stood
-(`hold_talk`: terminal, turn, working). `hold --release` and `rm --release-hold` read the terminal again and
-refuse while the person may still be talking: a turn finished since, beyond the main's own `hwt send`s (each
-counted in `hold_talk.sent`; a send counts the same way against a queued item's talk mark), or working now (a
-turn running when it was held is the person's too). What can't be read counts as maybe: hc not answering, a
-restarted session, no turn, or a hold written before 0.4.18 (only its reason) while the session is live.
-`--person-said-done "<their words>"` releases it anyway and is kept in the ledger (`hold_released`, with every
-release); a session no longer live is released without it. A new `hwt hold` reason on such a hold keeps it one.
+Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
+uncommitted changes or unpushed commits (`rm -f` discards them), commits after the merged head (cleanup only:
+`commits_after_merge` below), a hold, or a live agent session in its checkout. A live session
+may still be talking with the person, or keep something outside the worktree that hwt can't see; only the person
+says it can close. When cleanup keeps a worktree, the merge, deploy check, remote branch removal, gc,
+fast-forward and task close happen as always, and the owning main's `[merged]` says why it stayed; a live
+session there gets `[merged]` too (the PR, the merge commit, and that it may go on from the new base in a new
+branch). For an open session the main asks the person whether to close it, and only then runs
+`hwt rm -D --kill-agents <wt>`; `rm` refuses a live agent session without `--kill-agents`. Anything a working
+session keeps outside its worktree (a scratchpad patch, a plan) is not protected: it commits it or tells the main.
 
 A hold says when it ends: `hwt hold <wt> "<why>" --until merged|reviewed|<date>` (also `hwt new --hold … --until`).
 `merged`: its branch merged (in the line, or outside it as `hwt sync` found). `reviewed`: its session reported to
@@ -240,8 +234,8 @@ the main after the hold (`hwt tell`) and the main acked every such report. A dat
 that day came. A hold with no date is also over after `holds.askAfterDays` (7) from when it was set, so none is
 forgotten. hwt never releases a hold by itself: an over one is `hold_over` in `ledger_drift` (status and the
 briefing), and its fix is to ask the person in one line whether it can go (`rm --release-hold`), or hold it
-again with a new `--until`. A still-talking hold ends when the person says so: it takes only a date, and its fix
-asks for their words (`--person-said-done`).
+again with a new `--until`. `hold --release` and `rm --release-hold` release it and record it in the ledger
+(`hold_released`).
 
 A worktree with uncommitted changes or unpushed commits is most likely still being worked on: the PR waits
 ("uncommitted changes in the worktree; waiting") for `mergeLine.dirtyGrace` seconds (300) from the first pass
@@ -414,7 +408,7 @@ Don't `git init` the folder unless the person asks for it; once it is a git repo
 
 ```sh
 bun run test       # every test file in its own bun test, HWT_TEST_JOBS at a time, default 2 (bun test: one process)
-bun test test/unit # the pure decisions alone (merge line plan, CI rollup, talk rules): under a second
+bun test test/unit # the pure decisions alone (merge line plan, CI rollup, holds): under a second
 bun run typecheck
 bun run build      # or: bun scripts/build.ts --all
 ```

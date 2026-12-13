@@ -95,21 +95,6 @@ describe("ledger stays true", () => {
     expect(ledger().worktrees["docs/r"].hold_at).toBeUndefined();
   });
 
-  test("a still-talking hold: only a date fits; when over, the fix asks for the person's words", () => {
-    config({ mainSession: true });
-    json(hwt(["new", "feat/st", "--no-space"]));
-    const l = ledger();
-    Object.assign(l.worktrees["feat/st"], { hold: "still talking after the merge (turn 4→6)", hold_talk: { terminal: "tw", turn: 6, working: false, at: "2020-01-01T00:00:00+0900" } });
-    writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
-    const d = status().ledger_drift;
-    expect(d).toEqual([expect.objectContaining({ kind: "hold_over", branch: "feat/st" })]);
-    expect(d[0].fix).toContain('hwt rm --release-hold --person-said-done "<their words>" -D --kill-agents feat-st');
-    expect(hwt(["hold", "feat-st", "still talking", "--until", "merged"]).err).toContain("Give a date");
-    expect(hwt(["hold", "feat-st", "still talking after the merge (turn 4→6)", "--until", "2099-01-01"]).code).toBe(0);
-    expect(ledger().worktrees["feat/st"]).toMatchObject({ hold_until: "2099-01-01", hold_talk: { terminal: "tw" } });
-    expect(status().ledger_drift).toBeUndefined();
-  });
-
   test("hwt sync: a PR merged outside the queue closes its task and marks its open worktree; a closed PR is drift", () => {
     config({ mainSession: true });
     const m = started("feat/merged");

@@ -187,8 +187,6 @@ export function cmdMq(args: string[]): void | Promise<void> {
       if (prBranch && prBranch !== b) {
         die(`PR #${pr} is from ${prBranch}, but this worktree is on ${b}: line add queues this worktree's own PR. Run it in ${prBranch}'s worktree`);
       }
-      // Where this session's talk stands: cleanup after the merge leaves it if the person talks on with it.
-      const talk = herdr.talkMark(here);
       const initialId = shortId("M");
       let id = initialId;
       let kept: number | undefined;
@@ -239,7 +237,6 @@ export function cmdMq(args: string[]): void | Promise<void> {
           ...(w?.uid && w.path === here ? { wt_uid: w.uid } : {}),
           ...(verify?.length ? { verify } : {}),
           ...(post?.length ? { post_deploy: post } : {}),
-          ...(talk ? { talk } : {}),
           // An approval comes along when it says what it approved: the runner asks again if the change is not that one.
           ...(prev?.approved && prev.approved_patch
             ? { approved: prev.approved, approved_why: prev.approved_why ?? "", approved_patch: prev.approved_patch }
@@ -340,7 +337,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         timeout: Number(a.opt.timeout ?? 3600),
         dryRun: !!a.flag["dry-run"],
         by,
-        remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }),
+        remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true }),
       });
       return printJson(report, true);
     }
@@ -418,8 +415,6 @@ export function cmdMq(args: string[]): void | Promise<void> {
       const text = sub === "release" ? (a.opt.result ?? a.pos.join(" ")) : a.pos.join(" ");
       if (sub === "problem" && !text) die(`say what is wrong; usage: ${usage}`);
       const by = herdr.myTerminal() || selfId(l) || "user";
-      // The [post-deploy check] made a turn of its own: the talk is measured from this one on.
-      const talk = sub === "release" ? herdr.talkMark(l.merges?.find((m) => m.id === id)?.path ?? toplevel() ?? "") : null;
       // Checks that can't be seen now (a nightly job, the next app store release): they go to the owning main as
       // tasks, and the worktree is cleaned up instead of waiting for them.
       const defer = lines(a.opt.defer) ?? [];
@@ -429,7 +424,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         if (m.state !== "checking") die(`${id} is ${m.state}, not checking`);
         if (sub === "release") {
           deferred = defer.map((check) => ({ check, task: deferTask(l2, m, check) }));
-          Object.assign(m, { released: stamp(), check_result: text, ...(deferred.length ? { deferred } : {}), ...(talk ? { talk } : {}) });
+          Object.assign(m, { released: stamp(), check_result: text, ...(deferred.length ? { deferred } : {}) });
         } else {
           m.check_result = text;
           move(m, "failed", by, `post-deploy check: ${text}`);
@@ -525,7 +520,7 @@ function cmdDaemon(args: string[]): void | Promise<void> {
       // Started by the daemon, one per repo with work: one pass over that repo's queue.
       const main = rest[0];
       if (!main) die("usage: hwt line daemon worker <repo>");
-      return runWorker(main, (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }));
+      return runWorker(main, (branch) => void removeWorktree(main, branch, { deleteBranch: true }));
     }
     case "status": {
       const d = liveDaemon();

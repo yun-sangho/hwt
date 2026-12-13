@@ -139,7 +139,7 @@ afterAll(() => {
 
 beforeEach(() => {
   main = mkdtempSync(join(home, "main-"));
-  writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeApproval: { paths: ["db/**"] }, mergeLine: { cleanupAsk: 0 } }));
+  writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeApproval: { paths: ["db/**"] } }));
   writeFileSync(join(home, "terminals.json"), JSON.stringify({ terminals: [] }));
   rmSync(stubLog(), { force: true });
   gh = new GitHub();
@@ -274,7 +274,7 @@ describe("the line over runs", () => {
   });
 
   test("a worktree that moved to another branch (git switch -c) doesn't hold its merged-ready PR back; on the branch it does", () => {
-    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0, dirtyGrace: 0 } }));
+    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { dirtyGrace: 0 } }));
     const wa = queue("feat/a", 1);
     const wb = queue("feat/b", 2);
     // a's session started its next branch in the same worktree and works there; b's has uncommitted changes on b.
@@ -286,7 +286,7 @@ describe("the line over runs", () => {
   });
 
   test("an updated item (updating) isn't sent back for its worktree: it merges once its CI passes", () => {
-    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0, dirtyGrace: 0 } }));
+    writeFileSync(join(main, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { dirtyGrace: 0 } }));
     queue("feat/a", 1);
     const wb = queue("feat/b", 2);
     queue("feat/c", 3);
@@ -300,5 +300,43 @@ describe("the line over runs", () => {
     ci(2, "pass");
     expect(line().merged).toEqual(["feat/b"]);
     expect(item("feat/b").history!.some((h) => h.to === "returned")).toBe(false);
+  });
+});
+
+describe("cleanup: the one delete check", () => {
+  test("a live agent session keeps its worktree; the rest is done and the main's [merged] says to ask the person", () => {
+    const wa = queue("feat/a", 1);
+    queue("feat/b", 2);
+    writeFileSync(join(home, "terminals.json"), JSON.stringify({ terminals: [{ address: "t9", agent: "claude-code", status: "done", state: "live", cwd: wa, labels: {} }] }));
+    Object.assign(gh, { behindAllowed: true });
+    // Run by the daemon: a main that runs the line itself reads [merged] in its output, not its inbox.
+    const r = runQueue(main, { watch: false, interval: 0, timeout: 0, dryRun: false, by: "daemon", remove: (b) => void removed.push(b), io: gh.io() });
+    expect(r.merged).toEqual(["feat/a", "feat/b"]);
+    // b had no live session: removed. a's stays, but its merge is done (no state waits on the person).
+    expect(removed).toEqual(["feat/b"]);
+    expect(item("feat/a").state).toBe("done");
+    expect(item("feat/a").history!.at(-1)!.why).toContain("worktree kept: its agent session is still open");
+    const merged = inbox().find((x) => !x.worktree && x.branch === "feat/a" && x.text.startsWith("[merged]"))!;
+    expect(merged.wake).toBe(true);
+    expect(merged.text).toContain("ask the person whether to close it, then hwt rm -D --kill-agents feat-a");
+    // Its session hears the merge too (a record in its own log), with how to go on.
+    const told = inbox().find((x) => x.worktree && x.branch === "feat/a" && x.text.startsWith("[merged]"))!;
+    expect(told.text).toContain("its session is still open");
+    expect(told.text).toContain("git switch -c <new branch> origin/main");
+  });
+
+  test("an item an older hwt left in cleanup_asked retries its cleanup instead of crashing", () => {
+    const wa = queue("feat/a", 1);
+    gh.prs.get(1)!.state = "MERGED";
+    Object.assign(gh.prs.get(1)!, { sha: "merge-1", mergedHead: "feat/a@0" });
+    updateLedger(main, (l) => {
+      const x = l.merges!.find((m) => m.branch === "feat/a")!;
+      Object.assign(x, { state: "cleanup_asked" as MergeState, sha: "merge-1", merged_head: "feat/a@0" });
+    });
+    expect(readLedger(main).merges![0]!.state).toBe("cleaning");
+    line();
+    expect(item("feat/a").state).toBe("done");
+    expect(removed).toEqual(["feat/a"]);
+    expect(gh.worktrees.has(wa)).toBe(true); // the stand-in remove only records the branch
   });
 });
