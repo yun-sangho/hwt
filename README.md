@@ -138,8 +138,7 @@ hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
 hwt ls | send <worktree> TEXT | title <worktree> TEXT
-hwt peek <worktree|terminal> [--turns N | --since 2h] [--tools] [--thinking] [--chars N] [--json]
-hwt peek <worktree|terminal> --screen [--lines N] [--json]
+hwt peek <worktree|terminal> [--turns N | --since 2h] [--chars N] [--json]
 ```
 
 `hwt peek` shows what another session is doing. By default it is the conversation, read from the Claude
@@ -149,14 +148,12 @@ Each message says who it came from: the task (`hwt new --task`, the first prompt
 message such as `[merge returned]`), a letter from another terminal (`<hc from=…>`: `hwt tell`, `hwt send`), or a
 slash command. It shows the last 10 turns (a turn starts at each message to the agent) within about 12,000
 characters, dropping older turns first; long messages are cut in the middle (`--chars N`, 0 for whole).
-`--turns N` or `--since 30m|2h|1d|<date>` choose the range (no length limit then), `--tools` adds one line per
-tool call (its name, what it was asked, and the result's size or error), `--thinking` adds thinking, `--json`
-gives the entries. When the session moved on in the same worktree (`/clear`, a fork, a resume), peek follows the
+`--turns N` or `--since 30m|2h|1d|<date>` choose the range (no length limit then), `--json` gives the entries. When the session moved on in the same worktree (`/clear`, a fork, a resume), peek follows the
 newest transcript there; in a shared folder (the main checkout) it trusts only the ledger's id. The transcript
 holds only what was sent, never the input box's draft.
 
 When there is no transcript to read (Codex, a session the ledger has no id for) peek shows the screen instead,
-as `--screen` (or `--lines N`) always does. Text in an agent's input box is a draft the person typed but hasn't
+(the last 40 lines). Text in an agent's input box is a draft the person typed but hasn't
 sent, so it is not theirs to read yet: the screen view cuts the box and everything under it
 (Claude Code: from the rule above the `❯` box, or the top of a permission/question dialog, which can hold typed
 text too; Codex: from its last `›` prompt line), squeezes blank lines, and prints the last N lines (default 40)
@@ -406,7 +403,7 @@ hwt uninstall claude
     checkout as a main, and tells each new session whether it is a main or a working session and what of the
     ledger is its own.
   - PreToolUse on Bash, running `hwt hook pre-tool-use`. A command that would `hc read` an agent terminal is
-    denied, and Claude is told to use `hwt peek <worktree>` instead (the conversation; `--screen` for the screen). That covers another session's terminal and
+    denied, and Claude is told to use `hwt peek <worktree>` instead (the conversation, or the screen when there is no transcript). That covers another session's terminal and
     the session's own (the person may be typing its next message there), and a read whose terminal can't be
     known from the text (`hc read $t`, `xargs hc read`, a name hc doesn't list). Shell terminals (no agent in
     `hc ls`: dev servers, test runs) stay readable. Only `hc read` in command position counts (also inside
@@ -434,7 +431,7 @@ hook (and for the hook that turns `hc read` into `hwt peek`):
 
 - Make and remove worktrees only with `hwt`, never `git worktree add`. Full usage: the `hwt` skill (`~/.codex/skills/hwt/SKILL.md`).
 - When a session starts in a git repo, first run `hwt hook session-start`: it says whether this session is the main session or a working session and what the ledger holds. Follow it (no output: the repo doesn't use the hwt workflow).
-- See what another session is doing with `hwt peek <worktree|terminal>`, never `hc read`: its conversation by default (messages and answers), `--tools`, `--thinking` or `--screen` only when needed (the screen leaves out the input box, an unsent draft).
+- See what another session is doing with `hwt peek <worktree|terminal>`, never `hc read`: its conversation (messages and answers), or its screen without the input box (an unsent draft) when there is no transcript.
 - A working session reaches the main only with `hwt tell "[…] …"` and never works around the main checkout's git state (`GIT_DIR` …); if a commit is blocked, tell the person.
 - Don't use `-f` (discard changes) or `-D` (delete the branch) on removal without the person's permission.
 ```

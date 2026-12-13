@@ -1,5 +1,5 @@
-// hwt peek <worktree|terminal>: another session's conversation (its transcript: messages to it and its answers,
-// tool calls and thinking only when asked), or with --screen its screen without its input box.
+// hwt peek <worktree|terminal>: another session's conversation (its transcript: messages to it and its answers),
+// or, when there is no transcript hwt can read, its screen without its input box.
 // hwt hook pre-tool-use: Claude Code's PreToolUse hook that turns `hc read` of an agent terminal into hwt peek.
 import { existsSync } from "node:fs";
 import { parse } from "../args.ts";
@@ -14,8 +14,7 @@ import { basename, die, printJson } from "../util.ts";
 import { worktreePath } from "./worktree.ts";
 
 const USAGE =
-  "hwt peek <worktree|branch|terminal> [--turns N | --since 30m|2h|ISO] [--tools] [--thinking] [--chars N] [--json]\n" +
-  "       hwt peek <worktree|branch|terminal> --screen [--lines N] [--json]";
+  "hwt peek <worktree|branch|terminal> [--turns N | --since 30m|2h|ISO] [--chars N] [--json]";
 
 /** Default range: the last turns, at most this many characters in all (older turns go first). */
 const DEFAULT_TURNS = 10;
@@ -74,7 +73,7 @@ const who = (t: Target) => {
 export function cmdPeek(args: string[]): void {
   const a = parse(
     args,
-    { opts: ["lines", "turns", "since", "chars"], flags: ["json", "screen", "tools", "thinking"], alias: { n: "lines" } },
+    { opts: ["turns", "since", "chars"], flags: ["json"] },
     USAGE,
   );
   const target = a.pos[0] ?? die(`usage: ${USAGE}`);
@@ -85,27 +84,21 @@ export function cmdPeek(args: string[]): void {
     if (!Number.isInteger(n) || n < min) die(`--${k} is a whole number${min ? " above 0" : ""}`);
     return n;
   };
-  const lines = whole("lines", 1);
   const turns = whole("turns", 1);
   const chars = whole("chars", 0);
   const since = a.opt.since === undefined ? undefined : (parseSince(a.opt.since) ?? die("--since: 30m, 2h, 1d or a date/time"));
-  const screenOnly = a.flag.screen || lines !== undefined;
-  if (screenOnly && (turns !== undefined || since !== undefined || a.flag.tools || a.flag.thinking || chars !== undefined))
-    die("--screen (--lines) shows the screen: --turns, --since, --tools, --thinking and --chars are for the conversation");
   const t = resolve(target);
-  if (!screenOnly) {
-    const why = conversation(t, { turns, since, chars, tools: !!a.flag.tools, thinking: !!a.flag.thinking, json: !!a.flag.json });
-    if (why === null) return;
-    if (!t.terminal) die(`${who(t)}: ${why}, and no agent terminal is live there to show the screen of`);
-    process.stderr.write(`hwt peek ${who(t)}: ${why}; showing its screen instead\n`);
-  }
-  screen(t, lines ?? 40, !!a.flag.json);
+  const why = conversation(t, { turns, since, chars, json: !!a.flag.json });
+  if (why === null) return;
+  if (!t.terminal) die(`${who(t)}: ${why}, and no agent terminal is live there to show the screen of`);
+  process.stderr.write(`hwt peek ${who(t)}: ${why}; showing its screen instead\n`);
+  screen(t, 40, !!a.flag.json);
 }
 
 /** Show the conversation from the transcript. Returns null when shown, else why it can't be. */
 function conversation(
   t: Target,
-  o: { turns?: number; since?: number; chars?: number; tools: boolean; thinking: boolean; json: boolean },
+  o: { turns?: number; since?: number; chars?: number; json: boolean },
 ): string | null {
   const agent = t.agent ?? t.terminal?.agent ?? null;
   if (agent && !/claude/i.test(agent)) return `no transcript hwt can read for ${agent}`;
@@ -123,8 +116,6 @@ function conversation(
   const s = select(all, {
     turns: o.turns ?? (o.since === undefined ? DEFAULT_TURNS : undefined),
     since: o.since,
-    tools: o.tools,
-    thinking: o.thinking,
     chars: o.chars ?? CHARS,
     budget: ranged ? 0 : BUDGET,
   });
@@ -139,20 +130,14 @@ function conversation(
     });
     return null;
   }
-  const more = [
-    !o.tools && "--tools",
-    !o.thinking && "--thinking",
-    "--turns N",
-    s.cut && "--chars 0 (whole messages)",
-    "--screen",
-  ].filter(Boolean).join(", ");
+  const more = ["--turns N", s.cut && "--chars 0 (whole messages)"].filter(Boolean).join(", ");
   const range =
     o.since !== undefined ? `${s.turnsShown} of ${s.turnsTotal} turns since ${new Date(o.since).toISOString()}`
     : `last ${s.turnsShown} of ${s.turnsTotal} turns${s.dropped ? ` (${s.dropped} more left out for length)` : ""}`;
   const moved = found.via === "latest" && t.session ? `, session ${found.session} (moved on from ${t.session})` : "";
   process.stderr.write(
     `hwt peek ${who(t)}${agent ? ` ${agent}` : ""}${status ? `, ${status}` : ""}: conversation${moved}, ${range}` +
-      `${o.tools || o.thinking ? "" : " (messages only: no tool calls or thinking)"}${s.cut ? `, ${s.cut} long messages cut` : ""}. More: ${more}\n`,
+      ` (messages only: no tool calls or thinking)${s.cut ? `, ${s.cut} long messages cut` : ""}. More: ${more}\n`,
   );
   process.stdout.write(render(s.entries, name));
   return null;
@@ -189,7 +174,7 @@ function denyReason(target: string | null, t: herdr.Terminal | null, self: boole
   return (
     `Blocked: hc read shows an agent's input box, which holds text the person typed but hasn't sent (an unsent draft, not their words). ` +
     `${why}. Use \`${peek}\` instead: its conversation from the transcript (messages to it and its answers; ` +
-    `--tools, --thinking, --turns N for more), or \`${peek} --screen\` for the screen without the input box. ` +
+    `--turns N for more), or its screen without the input box when there is no transcript. ` +
     `Don't work around this, and don't report or act on anything typed in another session's input box.`
   );
 }

@@ -28,13 +28,12 @@ describe("peek: another session's screen without its input box", () => {
 
   test("hwt peek <terminal|worktree>: text without the box, --json, refuses an unreadable box", () => {
     addTerminal("t5", "claude-code", "claude-draft");
-    const r = hwt(["peek", "t5", "--lines", "3"]);
+    const r = hwt(["peek", "t5"]);
     expect(r.code).toBe(0);
-    expect(r.out.trimEnd().split("\n")).toHaveLength(3);
     expect(r.out).toContain("Sautéed");
     expect(r.out).not.toContain("placeholder");
     expect(r.err).toContain("input box and below hidden");
-    expect(fake().calls.find((c) => c.cmd === "hc read")?.arg).toMatchObject({ terminal: "t5", lines: "3" });
+    expect(fake().calls.find((c) => c.cmd === "hc read")?.arg).toMatchObject({ terminal: "t5" });
     const j = json(hwt(["peek", "t5", "--json"]));
     expect(j).toMatchObject({ terminal: "t5", agent: "claude-code", cut: "input-box" });
     expect(JSON.stringify(j)).not.toContain("placeholder");
@@ -105,7 +104,7 @@ describe("peek: the conversation from the transcript", () => {
     return join(d, `${session}.jsonl`);
   };
 
-  test("hwt peek <worktree>: the conversation by default, the screen with --screen, followed after /clear", () => {
+  test("hwt peek <worktree>: the conversation, the screen when there is no transcript, followed after /clear", () => {
     const o = json(hwt(["new", "feat/c", "--task", "fix it"]));
     expect(o.session).toBeTruthy();
     const s = fake();
@@ -129,16 +128,10 @@ describe("peek: the conversation from the transcript", () => {
     expect(r.out).not.toContain("⚙");
     expect(r.out).not.toContain("Sautéed"); // not the screen
     expect(fake().calls.some((c) => c.cmd === "hc read")).toBe(true); // only the earlier fallback read it
-    const callsBefore = fake().calls.filter((c) => c.cmd === "hc read").length;
-    expect(hwt(["peek", o.terminal, "--tools"]).out).toContain("⚙ Bash");
-    expect(fake().calls.filter((c) => c.cmd === "hc read").length).toBe(callsBefore);
+    expect(hwt(["peek", o.terminal, "--tools"]).code).not.toBe(0); // --tools is gone
     const j = json(hwt(["peek", "feat-c", "--turns", "1", "--json"]));
     expect(j).toMatchObject({ source: "transcript", session: o.session, followed: false, turns_total: 5, turns_shown: 1 });
-    // --screen: the screen, as before.
-    const sc = hwt(["peek", "feat-c", "--screen", "--lines", "3"]);
-    expect(sc.out).toContain("Sautéed");
-    expect(sc.err).toContain("screen, input box and below hidden");
-    expect(hwt(["peek", "feat-c", "--screen", "--tools"]).code).toBe(1);
+    expect(hwt(["peek", "feat-c", "--screen"]).code).not.toBe(0); // --screen is gone: the screen shows only without a transcript
     // /clear (or a fork) started a new transcript in the same worktree: peek follows it.
     transcriptOf(o.path, "S2", '{"type":"user","message":{"role":"user","content":"start over please"},"origin":{"kind":"human"},"timestamp":"2026-12-12T09:00:00Z"}\n');
     const moved = hwt(["peek", "feat-c"]);

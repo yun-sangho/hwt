@@ -28,7 +28,7 @@ hwt status [--prs]                     # restore: your tasks, merges, worktrees,
 hwt task add "<title>" --touches a,b   # all the person asks for; then: hwt task decide <id> now|later|after:<branch> --why "…"
 hwt new <branch> --title "<title>" --task "<instructions>" --task-id <id>   # work the person reviews first: --hold "<why>" (kept until hwt hold --release)
 hwt send <worktree> "…"                # to one of your working sessions
-hwt peek <worktree>                    # its conversation; --screen for the screen
+hwt peek <worktree>                    # its conversation (the screen when there is no transcript)
 hwt note [--branch B --ask-merge] [--keep] "…"   # the person's decision, the moment you get it
 hwt inbox / hwt ack <id>               # what needs your decision; an "(FYI, nothing to do …)" entry needs no ack
 hwt line approve <id>... [--why "…"]   # on the person's yes in this conversation
