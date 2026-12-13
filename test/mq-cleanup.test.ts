@@ -14,14 +14,14 @@ describe("merge queue runner", () => {
       sh(["git", "push", "-q", "origin", "main"]);
     });
     /** A worktree with its agent terminal tw (live, or exited) that queues its PR from that terminal. */
-    const session = (branch: string, n: number, state = "live") => {
+    const session = (branch: string, n: number, state = "live", status = "working") => {
       const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
       writeFileSync(join(wt, "f"), "f\n");
       sh(["git", "add", "."], wt);
       sh(["git", "commit", "-qm", branch], wt);
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
-      setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 }));
+      setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status, state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 }));
       expect(hwt(["mq", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
       if (state !== "live") setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state }));
       return wt;
@@ -35,11 +35,28 @@ describe("merge queue runner", () => {
       expect(item("feat/t").state).toBe("done");
     });
 
-    test("its session open: merged and closed out, the worktree and session stay; rm needs --kill-agents", () => {
+    test("its session open and stopped, nothing left: the worktree and the session go", () => {
+      const wt = session("feat/t", 1, "live", "done");
+      expect(run().merged).toEqual(["feat/t"]);
+      expect(item("feat/t").state).toBe("done");
+      expect(existsSync(wt)).toBe(false);
+      expect(twState()).toBe("exited");
+      expect(ledger().worktrees["feat/t"].state).not.toBe("active");
+    });
+
+    test("its session open with no status hc can read: kept, and the main hears why", () => {
+      const wt = session("feat/t", 1, "live", "");
+      expect(run().merged).toEqual(["feat/t"]);
+      expect(item("feat/t").why).toContain("its agent session is still open (its status can't be read)");
+      expect(existsSync(wt)).toBe(true);
+      expect(twState()).toBe("live");
+    });
+
+    test("its session open and working: merged and closed out, the worktree and session stay; rm needs --kill-agents", () => {
       const wt = session("feat/t", 1);
       expect(run().merged).toEqual(["feat/t"]);
       expect(item("feat/t").state).toBe("done");
-      expect(item("feat/t").why).toContain("worktree kept: its agent session is still open — ask the person whether to close it, then hwt rm -D --kill-agents feat-t");
+      expect(item("feat/t").why).toContain("worktree kept: its agent session is still open (working) — ask the person whether to close it, then hwt rm -D --kill-agents feat-t");
       expect(existsSync(wt)).toBe(true);
       expect(twState()).toBe("live");
       expect(ledger().worktrees["feat/t"].state).toBe("active");

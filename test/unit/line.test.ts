@@ -307,7 +307,7 @@ describe("cleanup: the one delete check", () => {
   test("a live agent session keeps its worktree; the rest is done and the main's [merged] says to ask the person", () => {
     const wa = queue("feat/a", 1);
     queue("feat/b", 2);
-    writeFileSync(join(home, "terminals.json"), JSON.stringify({ terminals: [{ address: "t9", agent: "claude-code", status: "done", state: "live", cwd: wa, labels: {} }] }));
+    writeFileSync(join(home, "terminals.json"), JSON.stringify({ terminals: [{ address: "t9", agent: "claude-code", status: "working", state: "live", cwd: wa, labels: {} }] }));
     Object.assign(gh, { behindAllowed: true });
     // Run by the daemon: a main that runs the line itself reads [merged] in its output, not its inbox.
     const r = runQueue(main, { watch: false, interval: 0, timeout: 0, dryRun: false, by: "daemon", remove: (b) => void removed.push(b), io: gh.io() });

@@ -23,8 +23,8 @@ describe("after the merge", () => {
   });
 
   test("keptLive: the worktree stays for its open session; ask the person, then rm --kill-agents", () => {
-    for (const m of [ko, en]) expect(m.keptLive("feat-a")).toEndWith("hwt rm -D --kill-agents feat-a");
-    expect(en.keptLive("feat-a")).toContain("ask the person whether to close it");
+    for (const m of [ko, en]) expect(m.keptLive("feat-a", "working")).toEndWith("hwt rm -D --kill-agents feat-a");
+    expect(en.keptLive("feat-a", "working")).toContain("ask the person whether to close it");
   });
 });
 
