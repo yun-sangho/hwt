@@ -55,15 +55,25 @@ export function followBranch(main: string): string {
   const b = currentBranch(top);
   if (!b || readLedger(main).worktrees[b]) return b;
   updateLedger(main, (l) => {
-    if (l.worktrees[b]) return;
     const old = Object.entries(l.worktrees).find(([, w]) => w.state === "active" && samePath(w.path, top))?.[0];
-    if (!old) return;
-    l.worktrees[b] = l.worktrees[old]!;
-    delete l.worktrees[old];
-    for (const t of l.tasks ?? []) if (t.branch === old && t.state !== "done" && t.state !== "dropped") t.branch = b;
-    for (const n of l.notes) if (n.branch === old) n.branch = b;
+    if (old) moveWorktree(l, old, b);
   });
   return b;
+}
+
+/**
+ * Move the worktree record on <old> to <b> (followBranch), with its open tasks and its notes. What belongs to the
+ * old branch stays behind: its PR, that PR's merge (pr_merged, merged_head) and the work after it. Carried over,
+ * a merge of the old branch's PR would read as the new branch's, and every commit of the new branch as work after it.
+ */
+export function moveWorktree(l: Ledger, old: string, b: string): void {
+  const w = l.worktrees[old];
+  if (!w || l.worktrees[b]) return;
+  const { pr: _pr, pr_merged: _merged, merged_head: _head, after_merge: _after, ...rest } = w;
+  l.worktrees[b] = rest;
+  delete l.worktrees[old];
+  for (const t of l.tasks ?? []) if (t.branch === old && t.state !== "done" && t.state !== "dropped") t.branch = b;
+  for (const n of l.notes) if (n.branch === old) n.branch = b;
 }
 
 /** The main that owns the worktree on <branch>, if any. */
