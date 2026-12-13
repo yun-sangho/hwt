@@ -5,6 +5,7 @@ import { holdReleaseOf } from "../../src/commands/worktree.ts";
 import { afterMergeCandidates, sameWorktree } from "../../src/drift.ts";
 import type { Ledger, Merge, WorktreeRecord } from "../../src/ledger.ts";
 import { uniqueId } from "../../src/mq.ts";
+import { moveWorktree } from "../../src/session.ts";
 
 const w = (x: Partial<WorktreeRecord>) => ({ path: "/w", terminal: null, name: null, session: null, created: "2026-12-01T10:00:00+0900", state: "active", ...x }) as WorktreeRecord;
 const release = (rec: WorktreeRecord | undefined, o: { releaseHold?: boolean }) => holdReleaseOf("feat-h", rec, o);
@@ -75,5 +76,39 @@ describe("sameWorktree: the branch name taken again by a new worktree is new wor
     ["before wt_created: made after it", m({}), w({ created: "2026-12-11T10:00:00+0900" }), false],
   ])("%s", (_, x, rec, want) => {
     expect(sameWorktree(x, rec)).toBe(want);
+  });
+});
+
+describe("a worktree that moved to another branch after its PR merged (git switch -c)", () => {
+  const now = Date.parse("2026-12-13T12:00:00+0900");
+  const merged = () =>
+    ({
+      mains: {}, notes: [{ id: "N1", branch: "refactor/a" }], tasks: [{ id: "T1", branch: "refactor/a", state: "running" }], merges: [],
+      worktrees: {
+        "refactor/a": w({ path: "/wt/a", pr: 83, pr_merged: 83, merged_head: "7af2e54", after_merge: { merged_head: "7af2e54", commits: 1, pushed: false, dirty: false, at: "x" } } as Partial<WorktreeRecord>),
+      },
+    }) as unknown as Ledger;
+
+  test("moved: the new branch carries none of the old branch's PR or merge, so no work-after-merge on it", () => {
+    const l = merged();
+    moveWorktree(l, "refactor/a", "docs/b");
+    expect(l.worktrees["refactor/a"]).toBeUndefined();
+    const moved = l.worktrees["docs/b"]!;
+    expect(moved.path).toBe("/wt/a");
+    for (const k of ["pr", "pr_merged", "merged_head", "after_merge"] as const) expect(moved[k]).toBeUndefined();
+    expect(l.tasks![0]!.branch).toBe("docs/b");
+    expect(l.notes[0]!.branch).toBe("docs/b");
+    expect(afterMergeCandidates(l, now)).toEqual([]);
+  });
+
+  test("a record that followed with the old merge, now queued with its own PR: not looked at", () => {
+    const l = merged();
+    l.worktrees["docs/b"] = { ...l.worktrees["refactor/a"]!, pr: 89 };
+    delete l.worktrees["refactor/a"];
+    expect(afterMergeCandidates(l, now)).toEqual([]);
+  });
+
+  test("still on the merged branch, with commits added: looked at", () => {
+    expect(afterMergeCandidates(merged(), now)).toEqual([{ branch: "refactor/a", pr: 83, path: "/wt/a", head: "7af2e54", active: true }]);
   });
 });

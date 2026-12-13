@@ -155,6 +155,9 @@ export function afterMergeCandidates(l: Ledger, now: number): { branch: string; 
   });
   for (const [b, w] of Object.entries(l.worktrees)) {
     if (w.state !== "active" || !w.pr_merged || !w.merged_head) continue;
+    // A later PR from the worktree (a record that followed it to another branch before moveWorktree left the old
+    // merge behind): that merge isn't this branch's.
+    if (w.pr && w.pr !== w.pr_merged) continue;
     if (merges.some((y) => y.branch === b && y.state !== "dropped")) continue;
     out.push({ branch: b, pr: w.pr_merged, path: w.path, head: w.merged_head, active: true });
   }
