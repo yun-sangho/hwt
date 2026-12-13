@@ -15,8 +15,7 @@ hwt needs a git repo; for a plain folder see [Plain folders](#plain-folders).
 
 On top of that, hwt has an optional **main-session workflow**: main sessions talk to you, keep the task
 list, hand work to agents in worktrees, and merge their PRs one at a time. There can be several mains, each
-owning the worktrees it made: by default every agent in the main checkout is one, and a working session can
-become a main of its own with `hwt claim` in its worktree. State lives in a ledger under `.git/hwt/`, so a
+owning the worktrees it made: every agent in the main checkout is one. State lives in a ledger under `.git/hwt/`, so a
 restarted session picks up where the last one stopped. Writes take a lock and keep the ledger they replace as
 `ledger.json.bak`; a ledger hwt can't read stops the command rather than being read, and overwritten, as empty.
 
@@ -72,7 +71,7 @@ hwt init --main-session     # …and the main-session workflow
 | key | meaning |
 | --- | --- |
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
-| `mainSession` | `new`/`rm` only from a main session (the main checkout, or a worktree that claimed); working sessions report to their own main with `hwt tell`. |
+| `mainSession` | `new`/`rm` only from a main session (the main checkout); working sessions report to their own main with `hwt tell`. |
 | `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
 | `mergeLine` | How `hwt line run` drains the line: `method` (squash), `verify` (deploy check: see [Deploy check](#deploy-check)), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `base`, `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). A PR with no CI checks reported yet waits when the repo has `.github/workflows`, and every check counts. |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. It counts every worktree. |
@@ -173,7 +172,6 @@ hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout
 hwt mains [ls] | mains prune [--release] [--dry-run]
 hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
 hwt note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
-hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep WORD] [--all] [--limit N]
 hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
 hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
@@ -297,25 +295,17 @@ earlier one goes in with `hwt note --replaces <n>`: the old note is hidden (`not
 deleted. Without `--replaces`, `hwt note` lists earlier notes that read alike (`similar`) so the old one doesn't
 stay next to the new one. Over 30 notes shown, the briefing asks for a review in `notes_hint`.
 
-Facts (`hwt fact "…"`) are what a working session did that left a trace outside its branch (a console, a
-production database, a store, a secret, an outside account) and what the person settled with it on its screen
-(scope, decisions). Working sessions don't report progress, so without them a main only knows what reached it
-by `hwt tell`, and tells the person "not done yet" about something done yesterday. A fact wakes no one: it is
-appended to `facts.jsonl` next to the ledger with its worktree, branch, task, time and writer, and never rewritten,
-so it outlives the worktree, the merge and the session. A working session writes about its own worktree; a main
-writes with `--worktree W` (removed worktrees too). `hwt fact ls` lists this main's worktrees' facts (`--all`:
-every main's; `--worktree`, `--grep`, `--limit`, default the newest 50). `hwt status` shows the 10 newest in
-`facts_recent` (the briefing 5, each cut at 160 characters, and they give way like the other lists), and
-`hwt new`, `hwt task decide`, `hwt line approve` and `[merge approval]` requests bring the facts about their branch,
-task or PR (`related_facts`). A main checks `hwt fact ls --grep WORD` before saying something isn't done.
-
 A working session whose work ends without a PR (an investigation, an ops task, getting a bundle ready) tells its
 main once with `hwt tell "<what came of it>"`: nothing else would ever clean up its worktree. The main asks the
 person before it removes the worktree, and a held worktree keeps its hold rule.
 
 A decision a working session relays (`[decision]`) is noted with `hwt note --from <worktree> "…"`: the note
 keeps `from_worktree`, and the briefing and `[merge approval]` show it as `(via <worktree>)`, so it isn't taken
-for something the person said to the main.
+for something the person said to the main. The same goes for what a working session did that left a trace
+outside its branch (a console, a production database, a store, a secret, an outside account) or what the person
+settled with it on its screen: it tells its main once with `hwt tell`, and the main notes it with
+`hwt note --from <worktree>`. Working sessions don't report progress, so a main checks `hwt note ls --grep WORD`
+before saying something isn't done. (Older hwt kept these in `facts.jsonl`; it is no longer read.)
 
 The ledger is kept true to git and GitHub. `hwt status` and the briefing put `ledger_drift` first: records that
 no longer match, each with its `fix`. `task_without_worktree`: a running task whose worktree is gone with no merge
@@ -348,10 +338,10 @@ The agent skill (`skills/hwt/SKILL.md`) holds the rules a session reads every ti
 **Sessions.** A main talks with the person, keeps the task list, makes and removes worktrees and approves
 merges; it doesn't edit files itself. Every agent session in the main checkout is a main (the session-start hook
 claims it). A working session is an agent in one worktree, owned by the main that made it (`owner` in the
-ledger): it reports only to that main, and `hwt new` / `rm` are refused in its worktree until it runs `hwt claim`
-(`HWT_ANYWHERE=1` overrides). A main is known by its agent session id, else its hc terminal: a new session in a
-main's terminal takes over its worktrees, tasks and notes. Yours are the worktrees you made or adopted, with their
-tasks, notes, inbox and merges; records with no owner are every main's. Don't send to, merge or remove another
+ledger): it reports only to that main, and `hwt new` / `rm` are refused in its worktree (`HWT_ANYWHERE=1`
+overrides), and it can't become a main (`hwt claim` there refuses). A main is known by its agent session id,
+else its hc terminal: a new session in a main's terminal takes over its worktrees, tasks and notes. Yours are the
+worktrees you made or adopted, with their tasks, notes, inbox and merges; records with no owner are every main's. Don't send to, merge or remove another
 main's worktrees: ask the person, or `hwt adopt` them with their OK. A repo without `mainSession`: suggest
 `hwt init --main-session` to the person when parallel work starts there.
 
@@ -401,7 +391,6 @@ fixes it there and runs `line add` again.
 | `[merged]` | owning main; the working session when cleanup kept its worktree | what to check in production, why a worktree stayed |
 | `[merge returned]`, `[rebase request]`, `[deploy failed]` | working session (its main: a log line; a failed `batch` check wakes it) | fix and `line add` again |
 | `[after merge]` | working session (its main: a record) | work past the merged head; how to move it to a new PR |
-| `[now a main]` | the old main | a log line |
 | `[merge request]` | owning main, as an FYI log entry (queued again after a return: log only) | a branch joined the line |
 | `[base updated]` | the working session's log only | `git pull` before committing more |
 

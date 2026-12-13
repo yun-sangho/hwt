@@ -57,17 +57,22 @@ describe("tools", () => {
     expect(m.out).toContain('"branch":"feat/h"');
     const w = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: wt }) });
     expect(w.out).toContain("working session of repo (worktree feat-h, branch feat/h)");
-    // With a session id, each session in the main checkout is claimed as a main of its own.
+    // With a session id, each session in the main checkout is claimed as a main.
     for (const id of ["s1", "s2"]) hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: id }) });
     expect(Object.keys(ledger().mains)).toEqual(["s1", "s2"]);
     const s2 = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: repo, session_id: "s2" }) });
     expect(s2.out).toContain('"me":"s2","other_mains":1');
     // feat/h has no owner, so every main sees it.
     expect(s2.out).toContain('"branch":"feat/h"');
-    // A worktree session that claimed itself a main starts as a main again.
-    hwt(["claim"], { cwd: wt, env: { CLAUDE_CODE_SESSION_ID: "w1" } });
+    // A worktree an older hwt made a main of its own (self_main, a main record there) starts as a working session.
+    const f = join(repo, ".git", "hwt", "ledger.json");
+    const l = JSON.parse(readFileSync(f, "utf8"));
+    Object.assign(l.worktrees["feat/h"], { self_main: true, owner: "w1" });
+    l.mains.w1 = { terminal: null, session: "w1", path: wt, claimed: "then" };
+    writeFileSync(f, JSON.stringify(l));
     const p = hwt(["hook", "session-start"], { stdin: JSON.stringify({ cwd: wt, session_id: "w1" }) });
-    expect(p.out).toContain("main session of repo (worktree feat-h)");
+    expect(p.out).toContain("working session of repo (worktree feat-h, branch feat/h)");
+    expect(hwt(["new", "feat/h-sub", "--no-space"], { cwd: wt, env: { CLAUDE_CODE_SESSION_ID: "w1" } }).code).toBe(1);
   });
 
   const brief = (out: string) => JSON.parse(out.trim().split("\n").at(-1)!);

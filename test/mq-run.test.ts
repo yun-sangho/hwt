@@ -43,18 +43,6 @@ describe("merge queue runner", () => {
     expect(item("feat/look")).toMatchObject({ state: "waiting_user", ask_reasons: [{ kind: "note" }] });
   });
 
-  test("a merge approval request and mq approve bring what the working session recorded with hwt fact", () => {
-    const wt = work("feat/f", 3);
-    hwt(["note", "--branch", "feat/f", "--ask-merge", "the person approves this one"], t1);
-    expect(hwt(["fact", "ran the backfill on production (412 rows)"], { cwd: wt }).code).toBe(0);
-    run();
-    const ask = hwt(["inbox"], t1).out;
-    expect(ask).toContain("[merge approval]");
-    expect(ask).toMatch(/facts: \d\d-\d\d \d\d:\d\d feat-f: ran the backfill on production \(412 rows\)/);
-    const r = json(hwt(["mq", "approve", item("feat/f").id], t1));
-    expect(r.results[0].related_facts[0]).toContain("ran the backfill");
-  });
-
   test("daemon: one process, started anywhere, drains every repo hwt has seen", () => {
     const stateHome = join(dir, ".local", "state", "hwt");
     expect(JSON.parse(readFileSync(join(stateHome, "repos.json"), "utf8"))).toEqual([repo]);

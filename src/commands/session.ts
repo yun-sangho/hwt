@@ -7,7 +7,7 @@ import { ack, appendInbox, logInbox, markShown, readInbox, readLedger, shownIds,
 import {
   actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, noteHidden, noteHideDays, ownerOf, owns, readsMessage, recipients, selfId, similarNotes, KEEP_BUDGET,
 } from "../session.ts";
-import type { InboxMessage, Ledger, Note } from "../ledger.ts";
+import type { InboxMessage, Ledger, Note, WorktreeRecord } from "../ledger.ts";
 import type { PrStates } from "../session.ts";
 import { parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
@@ -16,19 +16,26 @@ import { heldSince } from "../hold.ts";
 import { langFor } from "../config.ts";
 import { messages } from "../messages.ts";
 import { basename, die, has, inboxId, printJson, run, sleepMs, stamp, under } from "../util.ts";
-import { factLine, myFacts } from "../facts.ts";
-import { anyChild } from "./fact.ts";
 
 /**
- * hwt claim: this session is a main session. In the main checkout that is the default (the session-start hook
- * does it). In a worktree, its working session becomes a main of its own: it owns the worktree from then on and
- * may hand work to working sessions of its own.
+ * hwt claim: this session is a main session. It runs in the main checkout (the session-start hook does it); a
+ * working session can't become a main.
  */
 export function cmdClaim(): void {
   const main = projectRoot();
-  const k = childKey(main);
-  if (!k && !samePath(workDir(), main)) die("claim runs in the main checkout or a worktree hwt made");
-  printJson(claimMain(main, k || null));
+  if (childKey(main)) die("a working session can't become a main; ask the main");
+  if (!samePath(workDir(), main)) die("claim runs in the main checkout");
+  printJson(claimMain(main));
+}
+
+/**
+ * A worktree record by branch, folder name or terminal name, removed ones included (a note can come from work
+ * whose worktree is gone). An active one wins over a removed one of the same name.
+ */
+function anyChild(l: Ledger, target: string): [string, WorktreeRecord] | null {
+  if (l.worktrees[target]) return [target, l.worktrees[target]!];
+  const hits = Object.entries(l.worktrees).filter(([, w]) => basename(w.path) === target || w.name === target);
+  return hits.find(([, w]) => w.state === "active") ?? hits.at(-1) ?? null;
 }
 
 /** hwt adopt <worktree|branch>...: this main takes over worktrees whose main is gone (or another main's). */
@@ -39,7 +46,7 @@ export function cmdAdopt(args: string[]): void {
   const l0 = readLedger(main);
   const me = selfId(l0);
   if (!me) die("no agent session or hc terminal to own the worktrees by");
-  if (!l0.mains[me]) claimMain(main, childKey(main) || null, me);
+  if (!l0.mains[me]) claimMain(main, me);
   const adopted: { branch: string; from: string | null }[] = [];
   updateLedger(main, (l) => {
     for (const a of args) {
@@ -47,7 +54,6 @@ export function cmdAdopt(args: string[]): void {
       if (!e) die(`no worktree ${a} in the ledger`);
       const [b, w] = e;
       if (w.state !== "active") die(`${a} was removed`);
-      if (w.self_main) die(`${a} is a main session of its own`);
       adopted.push({ branch: b, from: w.owner ?? null });
       w.owner = me;
       for (const t of l.tasks ?? []) if (t.branch === b) t.owner = me;
@@ -125,7 +131,7 @@ function myMessages(main: string, list: InboxMessage[], l: Ledger = readLedger(m
 /**
  * hwt inbox [--all] [--log]: this main's messages that need it, not yet acked (--all: acked ones too), one JSON
  * object per line. --log: the log entries instead (what happened that needs no decision: merge requests,
- * returns, deploy failures, promotions). In a working session, --log is its own worktree's log.
+ * returns, deploy failures). In a working session, --log is its own worktree's log.
  */
 export function cmdInbox(args: string[]): void {
   const main = projectRoot();
@@ -280,7 +286,7 @@ export function cmdNote(args: string[]): void {
       : {}),
     ...(warning ? { warning } : {}),
     ...(from
-      ? { from_hint: `relayed by ${from}, not said here: before it leads to a merge, a deletion or a production change, ask the person here (hwt fact ls --worktree ${from} shows what that session recorded)` }
+      ? { from_hint: `relayed by ${from}, not said here: before it leads to a merge, a deletion or a production change, ask the person here` }
       : {}),
   });
 }
@@ -357,8 +363,6 @@ export function cmdStatus(args: string[]): void {
       inbox_unacked: unacked,
       // The latest log entries, one line each (hwt inbox --log has them all).
       log_recent: myMessages(main, logInbox(main), l).slice(-5).map((m) => `${m.at.slice(11, 16)} ${m.text.split("\n")[0]!.slice(0, 140)}`),
-      // What working sessions did outside their branches or settled with the person on their screens, newest last.
-      ...factsSummary(main, l, me, full ? 1000 : STATUS_FACTS),
       worktrees: wts
         .filter((w) => w.path !== main)
         .map((w) => {
@@ -375,7 +379,6 @@ export function cmdStatus(args: string[]): void {
             path: w.path,
             owner,
             mine: !!r && mine(owner),
-            main_of_its_own: !!r?.self_main,
             ledger: r
               ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r) } : {}) }
               : null,
@@ -391,19 +394,6 @@ export function cmdStatus(args: string[]): void {
     },
     true,
   );
-}
-
-/** How many of the newest facts hwt status shows (--full: all). */
-export const STATUS_FACTS = 10;
-
-/** facts_recent (one line each, newest last) and, when some are left out, facts_total with where to read them. */
-export function factsSummary(main: string, l: Ledger, me: string, max: number, width = 200): Record<string, unknown> {
-  const all = myFacts(main, l, me);
-  if (!all.length) return {};
-  return {
-    facts_recent: all.slice(-max).map((f) => factLine(f, width)),
-    ...(all.length > max ? { facts_total: all.length, facts_hint: "hwt fact ls [--grep WORD] [--worktree W] has them all" } : {}),
-  };
 }
 
 /**
@@ -473,10 +463,7 @@ export function cmdMains(args: string[]): void {
     updateLedger(main, (x) => {
       for (const id of ids) delete x.mains[id];
       for (const w of Object.values(x.worktrees)) {
-        if (w.owner && ids.has(w.owner)) {
-          w.owner = null;
-          w.self_main = false;
-        }
+        if (w.owner && ids.has(w.owner)) w.owner = null;
       }
       for (const t of x.tasks ?? []) if (t.owner && ids.has(t.owner)) t.owner = null;
       for (const n of x.notes) if (n.owner && ids.has(n.owner)) n.owner = null;

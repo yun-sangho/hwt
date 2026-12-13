@@ -17,7 +17,6 @@ import {
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, mainOnly, ownerOf, owns, relatedNotes, selfId } from "../session.ts";
-import { relatedFacts } from "../facts.ts";
 import { showMerge } from "../show.ts";
 import { daemonLog, installService, liveDaemon, runDaemon, runWorker, serviceInstalled, uninstallService } from "../daemon.ts";
 import { knownRepos } from "../repos.ts";
@@ -96,10 +95,7 @@ export function cmdTask(args: string[]): void {
       // The person's earlier decisions about it (or the branch it waits for), to check the decision against.
       const about = { tasks: [id], branches: d.startsWith("after:") ? [d.slice(6)] : [] };
       const related = relatedNotes(main, l, selfId(l), about);
-      const facts = relatedFacts(main, l, about);
-      if (related.length || facts.length) {
-        printJson({ decided: id, decision: d, ...(related.length ? { related_notes: related } : {}), ...(facts.length ? { related_facts: facts } : {}) });
-      }
+      if (related.length) printJson({ decided: id, decision: d, related_notes: related });
       return;
     }
     case "done":
@@ -348,7 +344,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         : [...new Set(a.pos)];
       if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
       if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
-      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes>; related_facts?: string[] };
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string; related_notes?: ReturnType<typeof relatedNotes> };
       const results: Result[] = ids.map((id) => {
         const before = (l.merges ?? []).find((m) => m.id === id);
         if (!before) return { id, error: `no merge request ${id}` };
@@ -364,11 +360,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         });
         const about = { branches: [item.branch], prs: item.pr ? [item.pr] : [] };
         const related = relatedNotes(main, l, me, about);
-        const facts = relatedFacts(main, l, about);
-        return {
-          id, branch: item.branch, state: item.state, approved: true,
-          ...(related.length ? { related_notes: related } : {}), ...(facts.length ? { related_facts: facts } : {}),
-        };
+        return { id, branch: item.branch, state: item.state, approved: true, ...(related.length ? { related_notes: related } : {}) };
       });
       // One id as before: an unknown one is an error.
       if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);

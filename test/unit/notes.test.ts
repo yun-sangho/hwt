@@ -1,8 +1,7 @@
 // Unit tests of which notes status shows (noteHidden: replaced, done, old; noteOver: what a note's text points at
 // is over), what an action touches (expandAbout), similar notes (similarNotes), approval-like text
-// (looksLikeApproval), and facts' lines and owners (factLine, factOwner, factIsAbout).
+// (looksLikeApproval).
 import { describe, expect, test } from "bun:test";
-import { factIsAbout, factLine, factOwner, type Fact } from "../../src/facts.ts";
 import type { Ledger, Merge, MergeState, Note } from "../../src/ledger.ts";
 import { expandAbout, looksLikeApproval, noteHidden, noteIsOver, noteOver, similarNotes } from "../../src/session.ts";
 
@@ -115,25 +114,5 @@ describe("looksLikeApproval", () => {
     ["merge on Friday", false],
   ])("%s", (text, yes) => {
     expect(looksLikeApproval(text)).toBe(yes);
-  });
-});
-
-describe("facts", () => {
-  const f = (x: Partial<Fact> = {}): Fact => ({ id: "F1", at: "2026-12-11T14:03:00+0900", branch: "feat/x", worktree: "feat-x", task: null, owner: "m1", by: "worktree", session: null, terminal: null, text: "ran the backfill", ...x });
-
-  test("factLine: date, time, folder, (main) when a main wrote it, the text on one line and cut", () => {
-    expect(factLine(f())).toBe("12-11 14:03 feat-x: ran the backfill");
-    expect(factLine(f({ by: "main", text: "a\n  b" }))).toBe("12-11 14:03 feat-x (main): a b");
-    expect(factLine(f({ text: "y".repeat(30) }), 10)).toBe(`12-11 14:03 feat-x: ${"y".repeat(10)}…`);
-  });
-
-  test("factOwner: the worktree's owner now (adopt moves it); the one it was written with once the worktree is another", () => {
-    expect(factOwner(ledger({ worktrees: { "feat/x": wt("/w/feat-x", "active", "m2") } }), f())).toBe("m2");
-    expect(factOwner(ledger({ worktrees: { "feat/x": wt("/w/feat-x-2", "active", "m2") } }), f())).toBe("m1");
-    expect(factOwner(ledger(), f())).toBe("m1");
-  });
-
-  test("factIsAbout: its branch or its folder", () => {
-    expect([factIsAbout(f(), "feat/x"), factIsAbout(f(), "feat-x"), factIsAbout(f(), "feat/y")]).toEqual([true, true, false]);
   });
 });

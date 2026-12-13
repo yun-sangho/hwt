@@ -10,7 +10,6 @@ import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
 import { claimMain, isMainSessionRepo, mainOnly, relatedNotes, selfId } from "../session.ts";
-import { relatedFacts } from "../facts.ts";
 import { holdAskDays, parseUntil, UNTIL_USAGE } from "../hold.ts";
 import { basename, die, lines, pidAlive, printJson, run, runOut, shQuote, shellWords, sleepMs, slug, stamp, warn } from "../util.ts";
 
@@ -43,7 +42,7 @@ export function overLimit(
   const max = activeLimit(m);
   if (!max) return null;
   const open = Object.entries(worktrees).filter(
-    ([b, w]) => b !== except && w.state === "active" && !w.self_main && exists(w.path),
+    ([b, w]) => b !== except && w.state === "active" && exists(w.path),
   );
   if (open.length < max) return null;
   return (
@@ -102,7 +101,7 @@ export function cmdNew(args: string[]): void {
   // caller a main if it wasn't one yet (a session that started before the hook could claim it).
   const l0 = readLedger(main);
   const owner = selfId(l0) || null;
-  if (owner && !l0.mains[owner]) claimMain(main, childKey(main) || null, owner);
+  if (owner && !l0.mains[owner]) claimMain(main, owner);
   if (taskId) {
     updateLedger(main, (l) => {
       for (const t of l.tasks ?? []) {
@@ -113,12 +112,9 @@ export function cmdNew(args: string[]): void {
   // The person's earlier decisions about this branch or task: the main checks its --task against them.
   const lNow = readLedger(main);
   const related = relatedNotes(main, lNow, owner ?? "", { branches: [branch], tasks: taskId ? [taskId] : [] });
-  // What was already done for this branch or task (an earlier worktree of it, outside its branch): don't redo it.
-  const facts = relatedFacts(main, lNow, { branches: [branch], tasks: taskId ? [taskId] : [] });
   const base = {
     path: wt, branch, created, owner,
     ...(related.length ? { related_notes: related } : {}),
-    ...(facts.length ? { related_facts: facts } : {}),
   };
 
   if (nospace) {
