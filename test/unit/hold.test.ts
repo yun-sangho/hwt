@@ -1,8 +1,6 @@
-// Unit tests of holds: when one is over (holdOver), what --until reads (parseUntil), and which holds are cleanup's
-// "still talking" ones (isTalkHold), including the reasons written before hold_talk existed.
+// Unit tests of holds: when one is over (holdOver), and what --until reads (parseUntil).
 import { describe, expect, test } from "bun:test";
-import type { WorktreeRecord } from "../../src/ledger.ts";
-import { holdOver, isTalkHold, parseUntil } from "../../src/hold.ts";
+import { holdOver, parseUntil } from "../../src/hold.ts";
 
 describe("holdOver and parseUntil", () => {
   test("holdOver: --until merged, reviewed or a date ends a hold; a hold with no date comes up after the days", () => {
@@ -31,18 +29,5 @@ describe("holdOver and parseUntil", () => {
 
   test("parseUntil refuses what it can't read", () => {
     expect(() => parseUntil("someday")).toThrow();
-  });
-});
-
-describe("isTalkHold", () => {
-  const w = (x: Partial<WorktreeRecord>) => ({ path: "/w", terminal: null, name: null, session: null, created: "now", state: "active", ...x }) as WorktreeRecord;
-  test.each([
-    ["no hold", w({}), false],
-    ["a hold the main set for the person", w({ hold: "the person reads it" }), false],
-    ["a hold with hold_talk", w({ hold: "anything", hold_talk: { turn: 3, sent: 0 } as WorktreeRecord["hold_talk"] }), true],
-    ["from before hold_talk, in English", w({ hold: "still talking after the merge (turn 4→6)" }), true],
-    ["from before hold_talk, in Korean", w({ hold: "머지 뒤에도 대화 중이라 남김 (turn 4→6)" }), true],
-  ])("%s", (_, rec, want) => {
-    expect(isTalkHold(rec)).toBe(want);
   });
 });

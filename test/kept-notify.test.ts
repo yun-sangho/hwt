@@ -1,5 +1,5 @@
-// End-to-end: a worktree the merge line's cleanup keeps (on hold, still talking) — its live session hears its PR
-// merged; and hwt status says whether the person talked with a held session since the hold (talk_since_hold).
+// End-to-end: a worktree the merge line's cleanup keeps (on hold, its session still open) — its live session hears
+// its PR merged.
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,11 +35,9 @@ const setFake = (f: (s: FakeState) => void) => {
 const ledger = () => JSON.parse(readFileSync(join(repo, ".git", "hwt", "ledger.json"), "utf8"));
 const inbox = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x));
 const t1 = { env: { HC_TERMINAL_ID: "t1" } };
-const tw = (address: string, status: string, turn: number) =>
-  setFake((s) => Object.assign(s.terminals.find((t) => t.address === address)!, { status, turn }));
 const sentTo = (address: string) => fake().sent.filter((x) => x.to === address).map((x) => x.text);
 
-/** A worktree owned by t1 with its agent terminal (address, idle at turn 3), one pushed commit and PR n in line. */
+/** A worktree owned by t1 with its agent terminal (address, idle), one pushed commit and PR n in line. */
 function work(branch: string, n: number, address: string, hold?: string): string {
   const wt = json(hwt(["new", branch, "--no-space", ...(hold ? ["--hold", hold] : [])], t1)).path;
   writeFileSync(join(wt, branch.replace("/", "-")), "x\n");
@@ -48,7 +46,7 @@ function work(branch: string, n: number, address: string, hold?: string): string
   sh(["git", "push", "-q", "-u", "origin", branch], wt);
   setFake((s) => {
     s.prs = { ...s.prs, [n]: { head: branch, base: "main", state: "OPEN", checks: "pass" } };
-    s.terminals.push({ address, name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2, turn: 3 });
+    s.terminals.push({ address, name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
   });
   expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: address } }).code).toBe(0);
   return wt;
@@ -74,8 +72,7 @@ beforeEach(() => {
   sh(["git", "commit", "-q", "--allow-empty", "-m", "init"]);
   sh(["git", "init", "-q", "--bare", "-b", "main", origin], dir);
   sh(["git", "remote", "add", "origin", origin]);
-  // A removed worktree's session isn't asked first here (that is test/cleanup-ask.test.ts).
-  writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true, mergeLine: { cleanupAsk: 0 } }));
+  writeFileSync(join(repo, ".hwt.json"), JSON.stringify({ mainSession: true }));
   sh(["git", "add", "-A"]);
   sh(["git", "commit", "-qm", "config"]);
   sh(["git", "push", "-q", "-u", "origin", "main"]);
@@ -86,15 +83,15 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("[merged] to the session of a worktree cleanup keeps", () => {
-  test("on hold, still talking: each live session hears it, with the merge commit, also in its log; a removed one doesn't", () => {
+  test("on hold, session open: each live session hears it, with the merge commit, also in its log; a removed one doesn't", () => {
     // One at a time: each starts from the main the last one merged into (none goes behind).
     const merged = (b: string) => expect(json(hwt(["line", "run"], t1)).merged).toEqual([b]);
     const held = work("docs/h", 1, "th", "person reviews it");
     merged("docs/h");
     const talked = work("feat/t", 2, "tt");
-    tw("tt", "done", 5); // the person talked with it after it queued its PR
     merged("feat/t");
     const gone = work("feat/g", 3, "tg");
+    setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tg")!, { state: "exited" }));
     merged("feat/g");
     expect(existsSync(held)).toBe(true);
     expect(existsSync(talked)).toBe(true);
@@ -119,8 +116,6 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     // The worker's notice goes to the worker only; what the main hears is unchanged.
     expect(sentTo("t1").filter((t) => t.includes("don't go into the PR"))).toEqual([]);
     expect(inbox().filter((m) => !m.worktree && m.text.includes("don't go into the PR"))).toEqual([]);
-    // The notice's turn isn't the person's: counted apart from the main's sends.
-    expect(ledger().worktrees["feat/t"].hold_talk).toMatchObject({ terminal: "tt", turn: 5, notified: 1 });
   });
 
   test("kept on hold, no live session: the worktree stays, says so, and nothing is sent", () => {
@@ -132,29 +127,5 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     expect(ledger().merges.find((m: { branch: string }) => m.branch === "docs/n").why).toContain("on hold");
     expect(sentTo("tn")).toEqual([]);
     expect(inbox().filter((m) => m.worktree && m.text.startsWith("[merged]"))).toEqual([]);
-  });
-});
-
-describe("hwt status: talk_since_hold", () => {
-  const status = () => json(hwt(["status"], t1)).worktrees.find((w: { branch: string }) => w.branch === "docs/s").ledger;
-
-  test("turns past hwt hold that aren't the main's sends; left out when they can't be read", () => {
-    const wt = json(hwt(["new", "docs/s", "--no-space"], t1)).path;
-    setFake((s) => s.terminals.push({ address: "ts", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2, turn: 3 }));
-    expect(hwt(["hold", "docs-s", "person decides the scope", "--until", "reviewed"], t1).code).toBe(0);
-    expect(ledger().worktrees["docs/s"].hold_mark).toMatchObject({ terminal: "ts", turn: 3, working: false });
-    expect(status().talk_since_hold).toEqual({ turns: 0 });
-    // The main's own send is not the person's talk.
-    expect(hwt(["send", "docs-s", "a question"], t1).code).toBe(0);
-    tw("ts", "done", 4);
-    expect(status().talk_since_hold).toEqual({ turns: 0 });
-    // The person talked with it twice and it works on a third.
-    tw("ts", "working", 6);
-    expect(status().talk_since_hold).toEqual({ turns: 2, working: true });
-    expect(json(hwt(["status"], t1)).ledger_drift ?? []).not.toContainEqual(expect.objectContaining({ worktree: "docs-s" }));
-    // A restarted session: its turns don't compare.
-    setFake((s) => Object.assign(s.terminals.find((t) => t.address === "ts")!, { address: "ts2" }));
-    expect(status().talk_since_hold).toBeUndefined();
-    expect(status().hold).toBe("person decides the scope");
   });
 });

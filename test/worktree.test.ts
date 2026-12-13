@@ -124,15 +124,14 @@ describe("new / rm", () => {
     expect(hwt(["new", "feat/b", "--no-space"], { cwd: wt, env: { HWT_ANYWHERE: "1" } }).code).toBe(0);
   });
 
-  test("rm refuses while an agent is live in the checkout", () => {
+  test("rm refuses while an agent session is open in the checkout, unless --kill-agents (the person said to close it)", () => {
     const o = json(hwt(["new", "feat/live"]));
     const r = hwt(["rm", "feat/live"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("agent terminals are live");
-    // --kill-agents asks the live session first ([cleanup check]) and stops; --no-ask removes it now.
-    expect(json(hwt(["rm", "feat/live", "--kill-agents"]))).toMatchObject({ removed: null, asked: true });
+    expect(r.err).toContain("agent sessions are open");
+    expect(r.err).toContain("ask the person whether to close them");
     expect(existsSync(o.path)).toBe(true);
-    const ok = hwt(["rm", "feat/live", "--kill-agents", "--no-ask"]);
+    const ok = hwt(["rm", "feat/live", "--kill-agents"]);
     expect(json(ok)).toMatchObject({ spaces_closed: 1, terminals_killed: 1 });
     expect(existsSync(o.path)).toBe(false);
   });

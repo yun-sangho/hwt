@@ -4,25 +4,16 @@
 //   reviewed  its session reported to the main after the hold, and the main handled every such report (acked)
 //   <date>    that day came (YYYY-MM-DD; --until 3d is stored as the date three days on)
 // A hold with no date (none, merged or reviewed) is also over once holds.askAfterDays have passed since it was set,
-// so none stays forgotten. A "still talking" hold (the merge line's cleanup: the person was talking with its
-// session after the merge) ends when the person says the talk is over, so only a date or the default applies to
-// it, and its release still needs their words. An over hold isn't released by hwt: ledger_drift lists it
-// (hold_over) for the main to ask the person in one line.
+// so none stays forgotten. An over hold isn't released by hwt: ledger_drift lists it (hold_over) for the main to
+// ask the person in one line.
 import { mainConfig } from "./config.ts";
-import { messages } from "./messages.ts";
 import { readInbox, unackedInbox, type Ledger, type WorktreeRecord } from "./ledger.ts";
 import { die, stamp } from "./util.ts";
 
 export const UNTIL_USAGE = "--until merged|reviewed|YYYY-MM-DD|<n>d";
 
-/** Hold reasons cleanup wrote before hold_talk existed (0.4.13–0.4.17): "still talking after the merge (…)". */
-const TALK_REASONS = (["en", "ko"] as const).map((x) => messages(x).stillTalking("").replace(/\s*\(\)$/, ""));
-
-/** The hold is cleanup's "still talking after the merge" (not one the main set for the person to look at). */
-export const isTalkHold = (w: WorktreeRecord): boolean => !!w.hold && (!!w.hold_talk || TALK_REASONS.some((r) => w.hold!.startsWith(r)));
-
 /** States a merge request is in once its PR merged. */
-const MERGED = ["verifying", "checking", "cleaning", "cleanup_asked", "done", "failed"];
+const MERGED = ["verifying", "checking", "cleaning", "done", "failed"];
 
 /** The stored form of --until: merged, reviewed, or a local date. Dies on anything else. */
 export function parseUntil(v: string, now = new Date()): string {
@@ -40,8 +31,8 @@ export function holdAskDays(main: string): number {
   return typeof d === "number" && d >= 0 ? d : 7;
 }
 
-/** When the hold was set: recorded since --until, else the talk mark's time, else the worktree's. */
-export const heldSince = (w: WorktreeRecord): string => w.hold_at ?? w.hold_talk?.at ?? w.created;
+/** When the hold was set: recorded since --until, else the worktree's creation. */
+export const heldSince = (w: WorktreeRecord): string => w.hold_at ?? w.created;
 
 export interface HoldCheck {
   /** Where the merge line and hwt sync record merges. */

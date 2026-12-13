@@ -1,18 +1,13 @@
-// Unit tests of letting a worktree go: when a hold may be released (holdReleaseOf, with the talk check given), the
-// talk mark taken at line add (markOf), a merge request's id (uniqueId), and which merged branches are looked at
-// for work after the merge (afterMergeCandidates, sameWorktree).
+// Unit tests of letting a worktree go: when a hold may be released (holdReleaseOf), a merge request's id
+// (uniqueId), and which merged branches are looked at for work after the merge (afterMergeCandidates, sameWorktree).
 import { describe, expect, test } from "bun:test";
 import { holdReleaseOf } from "../../src/commands/worktree.ts";
 import { afterMergeCandidates, sameWorktree } from "../../src/drift.ts";
-import { markOf, type Terminal } from "../../src/herdr.ts";
 import type { Ledger, Merge, WorktreeRecord } from "../../src/ledger.ts";
 import { uniqueId } from "../../src/mq.ts";
 
 const w = (x: Partial<WorktreeRecord>) => ({ path: "/w", terminal: null, name: null, session: null, created: "2026-12-01T10:00:00+0900", state: "active", ...x }) as WorktreeRecord;
-const talkHold = w({ hold: "still talking after the merge (turn 4→6)", hold_talk: { terminal: "tw", turn: 6 } as WorktreeRecord["hold_talk"] });
-const noTalk = () => null;
-const release = (rec: WorktreeRecord | undefined, o: { releaseHold?: boolean; personSaid?: string }, talk: () => string | null = noTalk) =>
-  holdReleaseOf("feat-h", rec, o, "rm", talk);
+const release = (rec: WorktreeRecord | undefined, o: { releaseHold?: boolean }) => holdReleaseOf("feat-h", rec, o);
 
 describe("holdReleaseOf", () => {
   test("nothing held: nothing to release", () => {
@@ -20,48 +15,9 @@ describe("holdReleaseOf", () => {
     expect(release(w({}), { releaseHold: true })).toBeNull();
   });
 
-  test("a hold goes only when the person said so (--release-hold or their words)", () => {
+  test("a hold goes only with --release-hold (the person said so)", () => {
     expect(() => release(w({ hold: "the person reads it" }), {})).toThrow("feat-h is on hold: the person reads it");
-    expect(release(w({ hold: "the person reads it", hold_until: "reviewed" }), { releaseHold: true })).toMatchObject({ hold: "the person reads it", until: "reviewed" });
-    expect(release(w({ hold: "the person reads it" }), { personSaid: "it can go" })).toMatchObject({ person_said: "it can go" });
-  });
-
-  test("kept by its working session at cleanup: only the person's words release it", () => {
-    const kept = w({ hold: "keeps notes in /tmp", hold_by: "session" });
-    expect(() => release(kept, { releaseHold: true })).toThrow("That is the session's answer, not the person's");
-    expect(release(kept, { personSaid: "fine, remove it" })).toMatchObject({ hold: "keeps notes in /tmp", person_said: "fine, remove it" });
-  });
-
-  test("still talking: their words release it; empty words don't count", () => {
-    expect(release(talkHold, { releaseHold: true, personSaid: "다 끝났어" })).toMatchObject({ person_said: "다 끝났어" });
-    expect(() => release(talkHold, { personSaid: " " })).toThrow("--person-said-done needs the person's words");
-  });
-
-  test("still talking, no words: released when the terminal shows no talk since; refused with why when it may", () => {
-    expect(release(talkHold, { releaseHold: true })).toMatchObject({ talk: "no talk since the hold" });
-    const refused = () => release(talkHold, { releaseHold: true }, () => "1 turn since the hold (turn 6→7)");
-    expect(refused).toThrow("they may still be: 1 turn since the hold (turn 6→7)");
-    expect(refused).toThrow("Ask the person");
-  });
-
-  test("the talk check runs only for a still-talking hold without words", () => {
-    let asked = 0;
-    const count = () => (asked++, null);
-    release(w({ hold: "the person reads it" }), { releaseHold: true }, count);
-    release(talkHold, { personSaid: "done" }, count);
-    expect(asked).toBe(0);
-  });
-});
-
-describe("markOf: where a talk stands at line add", () => {
-  const t = (status: string, turn?: number) => ({ address: "tw", status, ...(turn === undefined ? {} : { turn }) }) as unknown as Terminal;
-  test.each([
-    ["idle: the turn it is at", t("done", 3), { terminal: "tw", turn: 3 }],
-    ["working: the turn it reaches when this one ends", t("working", 3), { terminal: "tw", turn: 4 }],
-    ["no turn to read", t("working"), null],
-    ["no agent", null, null],
-  ])("%s", (_, term, want) => {
-    expect(markOf(term)).toEqual(want);
+    expect(release(w({ hold: "the person reads it", hold_until: "reviewed" }), { releaseHold: true })).toEqual({ at: expect.any(String), hold: "the person reads it", until: "reviewed" });
   });
 });
 

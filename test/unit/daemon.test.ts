@@ -9,7 +9,7 @@ const m = (state: MergeState, x: Partial<Merge> = {}): Merge => ({ id: "M1", bra
 const l = (...merges: Merge[]) => ({ mains: {}, notes: [], worktrees: {}, merges }) as unknown as Ledger;
 
 describe("hasWork", () => {
-  test.each(["queued", "updating", "merging", "verifying", "cleaning", "cleanup_asked"] as const)("%s: work", (s) => {
+  test.each(["queued", "updating", "merging", "verifying", "cleaning"] as const)("%s: work", (s) => {
     expect(hasWork(l(m(s)))).toBe(true);
   });
 

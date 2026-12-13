@@ -17,7 +17,6 @@ const reads = (x: Partial<ShowReads> & { prs?: Record<string, GhPr> } = {}): Sho
     pr: (ref) => (asked.push(ref), x.prs?.[ref] ?? null),
     deploy: x.deploy ?? (() => noRuns),
     preview: x.preview ?? (() => []),
-    cleanupAsk: x.cleanupAsk ?? (() => 300),
   };
 };
 const ghMerged = (n: number, branch: string, sha = SHA): GhPr => ({ number: n, state: "MERGED", sha, branch });
@@ -135,13 +134,6 @@ describe("showMerge: past the merge", () => {
     const x = m({ state: "checking", sha: SHA, verify: ["page loads"], checking_since: "2026-12-12T10:00:00+0900" });
     expect(show(l([x]), "1")!.line).toBe("merged (abcdef1) and deployed; waits for its working session's post-deploy check (hwt line release) since 2026-12-12T10:00:00+0900: verify: page loads");
     expect(show(l([{ ...x, released: "now", check_result: "ok" }]), "1")!.line).toBe("merged (abcdef1) and deployed; post-deploy check released (ok); cleaned up on the line's next pass");
-  });
-
-  test("cleanup_asked: waits for the session's answer, at most mergeLine.cleanupAsk", () => {
-    const x = m({ state: "cleanup_asked", sha: SHA });
-    const ask = (answer?: object) => ({ "feat/a": { cleanup_ask: { at: "2026-12-12T10:00:00+0900", terminal: "t", by: "line", ...(answer ? { answer } : {}) } } });
-    expect(show(l([x], ask()), "1", reads({ cleanupAsk: () => 120 }))!.line).toEndWith("waits for its answer (hwt cleanup --ok | --keep) since 2026-12-12T10:00:00+0900, at most 120 s");
-    expect(show(l([x], ask({ at: "now", ok: true })), "1")!.line).toEndWith("it answered hwt cleanup --ok; removed on the line's next pass");
   });
 });
 

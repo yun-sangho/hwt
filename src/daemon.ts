@@ -56,7 +56,7 @@ export function liveDaemon(): DaemonInfo | null {
 export function hasWork(l: Ledger): boolean {
   return (l.merges ?? []).some(
     (x) => IN_FLIGHT.includes(x.state) || x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && !!x.approved) ||
-      (x.state === "checking" && (!!x.released || !x.check_overdue)) || x.state === "cleanup_asked",
+      (x.state === "checking" && (!!x.released || !x.check_overdue)),
   );
 }
 

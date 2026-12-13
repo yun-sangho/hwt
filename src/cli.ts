@@ -8,7 +8,6 @@ import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
 import { cmdInstall, cmdUninstall } from "./commands/install.ts";
 import { cmdPeek } from "./commands/peek.ts";
 import { cmdFact } from "./commands/fact.ts";
-import { cmdCleanup } from "./commands/cleanup.ts";
 import { HwtError } from "./util.ts";
 
 const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
@@ -17,8 +16,10 @@ Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
                    [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
                    [--no-hooks] [--over-limit]
-  hwt rm [<branch>] [-f] [-D] [--kill-agents [--no-ask]] [--release-hold [--person-said-done TEXT]] [--task done|drop]
-  hwt hold <worktree|branch> REASON [--until merged|reviewed|DATE|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
+  hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
+                   refuses uncommitted changes, unpushed commits (-f) and a hold (--release-hold); a live agent
+                   session in it only goes with --kill-agents, once the person said to close it
+  hwt hold <worktree|branch> REASON [--until merged|reviewed|DATE|<n>d] | hold --release <worktree|branch>
   hwt ls
   hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
   hwt peek <worktree|terminal> [--turns N|--since 2h] [--tools] [--thinking] [--chars N] [--json]
@@ -31,9 +32,6 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
   hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
-  hwt cleanup --ok | --keep "WHY"
-                   a working session's answer to [cleanup check] (sent before its worktree goes: the merge line's
-                   cleanup, hwt rm --kill-agents): --keep when something of its work is outside the worktree
   hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep W] [--all] [--limit N]
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
@@ -71,7 +69,6 @@ async function main(argv: string[]): Promise<void> {
     case "mains": return cmdMains(args);
     case "main": return cmdMain();
     case "tell": return cmdTell(args);
-    case "cleanup": return cmdCleanup(args);
     case "inbox": return cmdInbox(args);
     case "ack": return cmdAck(args);
     case "note": return cmdNote(args);

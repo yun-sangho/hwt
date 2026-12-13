@@ -76,28 +76,8 @@ export interface WorktreeRecord {
   hold_until?: string;
   /** When the hold was set (holds from before --until have none: see heldSince). */
   hold_at?: string;
-  /**
-   * The hold is cleanup's "still talking after the merge": the person was talking with its session when the merge
-   * queue cleaned up. Its agent terminal then, the hc turn it had finished, whether it was working, and how many
-   * hwt sends the main has put into it since (each is a turn that isn't the person's). hold --release and
-   * rm --release-hold read the terminal again and refuse if the person may still be talking, unless
-   * --person-said-done carries what the person said.
-   */
-  hold_talk?: HoldTalk;
-  /**
-   * Where the talk with its session stood when hwt hold set the hold (same shape as hold_talk): hwt status shows
-   * the turns the person had with it since (talk_since_hold). Information only: it holds nothing back.
-   */
-  hold_mark?: HoldTalk;
-  /** Who set the hold: "session" when its working session kept it (hwt cleanup --keep); else the main or cleanup. */
-  hold_by?: "session";
-  /**
-   * The [cleanup check] sent to its live working session before its worktree goes (the merge line's cleanup, or
-   * hwt rm), and its answer (hwt cleanup --ok | --keep). A --keep answer also holds the worktree (hold_by).
-   */
-  cleanup_ask?: CleanupAsk;
-  /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
-  hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
+  /** Holds released (hold --release, rm --release-hold): what was held. */
+  hold_released?: { at: string; hold: string; until?: string }[];
   /** hwt sync found this branch's PR merged outside the line while the worktree is still open. */
   pr_merged?: number;
   /** That PR's head when it merged (hwt sync), to tell later work on the branch from the merged one. */
@@ -131,30 +111,6 @@ export interface Task {
   pr_closed?: number;
 }
 
-/** A [cleanup check]: when, to which terminal, from where (the line's cleanup of merge <merge>, or hwt rm), the answer. */
-export interface CleanupAsk {
-  at: string;
-  terminal: string;
-  by: "line" | "rm";
-  merge?: string;
-  answer?: { at: string; ok: boolean; reason?: string };
-}
-
-/** A held session's agent terminal, its finished hc turn, whether it was working, the main's hwt sends since. */
-export interface HoldTalk {
-  terminal: string;
-  turn: number;
-  working: boolean;
-  at: string;
-  sent?: number;
-  /**
-   * hwt's own notices put into the session since (the [merged] cleanup sends a kept session): not the person's
-   * turns. hwt status leaves them out of talk_since_hold; the release guard still counts them, so a release
-   * there keeps asking for the person's words.
-   */
-  notified?: number;
-}
-
 /** Merge request states. The allowed moves between them are in mq.ts (MOVES). */
 export type MergeState =
   | "queued" // waiting its turn
@@ -164,7 +120,6 @@ export type MergeState =
   | "verifying" // merged; the repo's deploy check runs
   | "checking" // deployed; the working session checks the live site (verify, post_deploy), then releases it
   | "cleaning" // verified; worktree, agent and branches go
-  | "cleanup_asked" // merged and finished but for its worktree: its live session was asked ([cleanup check]), answers within mergeLine.cleanupAsk
   | "done"
   | "returned" // back to the working session to fix; it mq adds again
   | "failed" // the deploy check failed after the merge
@@ -242,13 +197,6 @@ export interface Merge {
   ask_reasons?: AskReason[];
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;
-  /**
-   * The working session's agent terminal when it queued (line add) or released (line release) this item, and the
-   * hc turn it may reach without anyone having talked to it: its turn then, plus the one it was in. Past that,
-   * cleanup keeps the worktree and its terminal (the person is still talking with it). sent: turns the main's
-   * hwt send put into it since (not the person's).
-   */
-  talk?: { terminal: string; turn: number; sent?: number };
   [stateStamp: string]: unknown;
 }
 
@@ -330,7 +278,10 @@ export function readLedger(main: string): Ledger {
     unreadable(f, (e as Error).message);
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) unreadable(f, "not a JSON object");
-  return { ...empty(), ...(v as Ledger) };
+  const l = { ...empty(), ...(v as Ledger) };
+  // cleanup_asked (an older hwt waited there for a [cleanup check] answer) is gone: such an item retries its cleanup.
+  for (const x of l.merges ?? []) if ((x.state as string) === "cleanup_asked") x.state = "cleaning";
+  return l;
 }
 
 function unreadable(f: string, why: string): never {
