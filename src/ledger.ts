@@ -14,7 +14,6 @@ import { isGit, stateDirFor } from "./project.ts";
 import { rememberRepo } from "./repos.ts";
 import { die, shQuote, sleepMs } from "./util.ts";
 import type { AfterMergeRecord } from "./aftermerge.ts";
-import type { AskReason, Delegation } from "./delegation.ts";
 
 /** A main session. Its id is its agent session id, else its hc terminal (see mainId). */
 export interface MainRecord {
@@ -63,11 +62,6 @@ export interface WorktreeRecord {
   verify?: string[];
   /** Its PR, once the working session queued it (hwt line add --pr): the Herdr space is named "pr-<n> <title>". */
   pr?: number;
-  /**
-   * Its work runs no dev server or tests (research, docs, marketing): hwt new --light, or hwt light. It counts
-   * against .hwt.json maxActive.light, not maxActive.code (a plain-number maxActive counts every worktree).
-   */
-  light?: boolean;
   /** "folder": a child in a plain folder, no checkout of its own. Default: a git worktree. */
   kind?: "worktree" | "folder";
   /** The Herdr space hwt opened for it. */
@@ -188,6 +182,12 @@ export interface MergeEvent {
   why: string | null;
 }
 
+/** Why the line asks: a mergeApproval path or line count, a --ask-merge note, branch protection. */
+export interface AskReason {
+  kind: "path" | "lines" | "note" | "protection";
+  text: string;
+}
+
 export interface Merge {
   id: string;
   branch: string;
@@ -244,8 +244,6 @@ export interface Merge {
   asked_patch?: string;
   /** Why it was asked about ([merge approval]): mergeApproval paths or lines, a --ask-merge note, branch protection. */
   ask_reasons?: AskReason[];
-  /** The delegation (hwt line policy) that let the main say yes itself, when the request was sent. */
-  delegated?: string;
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;
   /**
@@ -289,8 +287,6 @@ export interface Ledger {
   mq?: { seq: number; lease: MqLease | null };
   /** When hwt sync last compared the ledger with GitHub. */
   synced?: string;
-  /** Merge approvals the person handed to a main (hwt line policy): see delegation.ts. */
-  delegations?: Delegation[];
 }
 
 export interface InboxMessage {

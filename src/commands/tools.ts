@@ -1,5 +1,4 @@
 // hwt init / doctor / shell-init / hook session-start
-import { activeDelegations } from "../delegation.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../args.ts";
@@ -335,7 +334,6 @@ export async function cmdHook(args: string[]): Promise<void> {
         tasks: (l.tasks ?? [])
           .filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner))
           .map(({ id, title, state, decision, branch }) => ({ id, title: cut(title), state, decision: cut(decision), branch })),
-        ...activeDelegations(l, id),
         merges: (l.merges ?? [])
           .filter((x) => !["done", "failed", "dropped"].includes(x.state) && mine(l.worktrees[x.branch]?.owner))
           .map(({ id, branch, pr, state }) => ({ id, branch, pr, state })),

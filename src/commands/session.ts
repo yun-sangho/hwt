@@ -1,5 +1,4 @@
 // hwt claim / adopt / main / tell / inbox / ack / note / status / wait
-import { activeDelegations } from "../delegation.ts";
 import { codexAdapter, sessionFromEnv } from "../agents.ts";
 import { samePath, worktreeList } from "../git.ts";
 import { childKey, findChild, isGit, projectRoot, workDir } from "../project.ts";
@@ -362,8 +361,6 @@ export function cmdStatus(args: string[]): void {
       ...(hiddenCount ? { notes_hidden: hiddenCount, notes_hidden_by: shown.hidden } : {}),
       ...(notes.length > 30 ? { notes_hint: `${notes.length} notes: drop the ones no longer true (hwt note --drop <n>)` } : {}),
       tasks: (l.tasks ?? []).filter((t) => ["queued", "decided", "running"].includes(t.state) && mine(t.owner)),
-      // Merge approvals the person handed to this main (hwt line policy): [merge approval] says when they apply.
-      ...activeDelegations(l, me),
       // One queue for the repo (merges go one at a time), each item marked with the main that handles it.
       merges: (l.merges ?? [])
         .filter((m) => !["done", "failed"].includes(m.state))
@@ -394,7 +391,7 @@ export function cmdStatus(args: string[]): void {
             mine: !!r && mine(owner),
             main_of_its_own: !!r?.self_main,
             ledger: r
-              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r), ...talkSinceHoldField(r, live) } : {}), ...(r.done ? { done: r.done } : {}), ...(r.light ? { light: true } : {}) }
+              ? { terminal: r.terminal, name: r.name, session: r.session, task: cut(r.task), created: r.created, state: r.state, ...(r.hold ? { hold: r.hold, hold_until: r.hold_until ?? null, held_since: heldSince(r), ...talkSinceHoldField(r, live) } : {}), ...(r.done ? { done: r.done } : {}) }
               : null,
             // A folder child shares its folder: only its own terminal is its.
             terminals: live

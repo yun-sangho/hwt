@@ -19,13 +19,12 @@ import { hostname } from "node:os";
 import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, dirtyOn, git, gitOut } from "./git.ts";
 import * as herdr from "./herdr.ts";
-import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note } from "./ledger.ts";
+import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note, type AskReason } from "./ledger.ts";
 import { messages } from "./messages.ts";
 import { checkDeploy } from "./deploy.ts";
 import { noteAsksMerge, notifyMain, ownerOf, relatedNotes } from "./session.ts";
 import { relatedFacts } from "./facts.ts";
 import { afterMerge, afterMergeFound, afterMergeKey, describeAfterMerge, type AfterMerge } from "./aftermerge.ts";
-import { delegationsFor, verdict, type AskReason } from "./delegation.ts";
 import { talkSinceQueued } from "./talk.ts";
 import { askCleanup, askState } from "./cleanup.ts";
 import { basename, die, has, inboxId, pidAlive, run, runOut, sleepMs, stamp, warn, type RunResult } from "./util.ts";
@@ -146,7 +145,7 @@ export interface Checks {
   lines: number;
   approval: "auto" | "user";
   approval_why: string[];
-  /** approval_why by kind: what a delegation (hwt line policy) may cover and what stays the person's. */
+  /** approval_why by kind: a mergeApproval path or line count, a --ask-merge note, branch protection. */
   approval_reasons: AskReason[];
   /** The change's patch id (base...head), when it needs the person's approval: what an approval is for. */
   patch: string | null;
@@ -1256,10 +1255,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       case "ask":
         if (x.state !== "waiting_user") {
           const reasons = s.reasons ?? [];
-          const owner0 = ownerOf(readLedger(main), x.branch);
-          // A delegation the person gave the main (hwt line policy): the main may say yes itself, unless only the
-          // person (a --ask-merge note) or GitHub (branch protection) can.
-          const v = verdict(reasons, delegationsFor(readLedger(main), x.branch, owner0 ?? null));
           moveItem(x.id, "waiting_user", s.why, (y) => {
             // An approval of another change no longer holds; the person is asked about this one.
             delete y.approved;
@@ -1268,8 +1263,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
             if (s.patch) y.asked_patch = s.patch;
             else delete y.asked_patch;
             y.ask_reasons = reasons;
-            if (v.delegated) y.delegated = v.by.id;
-            else delete y.delegated;
           });
           const lNow = readLedger(main);
           const owner = ownerOf(lNow, x.branch);
@@ -1282,7 +1275,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt line approve ${x.id}` +
             (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
             (reasons.length ? `\n${m.approvalReasons(reasons)}` : "") +
-            `\n${m.approvalVerdict(v, x.id)}` +
             (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
             (facts.length ? `\nfacts: ${facts.join(" | ")}` : "");
           if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
