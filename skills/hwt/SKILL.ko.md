@@ -28,7 +28,7 @@ hwt status [--prs]                     # 복구: 내 태스크·머지·워크�
 hwt task add "<제목>" --touches a,b    # 사용자가 시킨 것 전부. 다음: hwt task decide <id> now|later|after:<branch> --why "…"
 hwt new <branch> --title "<제목>" --task "<지시>" --task-id <id>   # 사용자가 먼저 볼 일: --hold "<이유>" (hwt hold --release 까지 남는다)
 hwt send <worktree> "…"                # 내 작업 세션에게
-hwt peek <worktree>                    # 그 세션의 대화. 화면은 --screen
+hwt peek <worktree>                    # 그 세션의 대화(트랜스크립트가 없으면 화면)
 hwt note [--branch B --ask-merge] [--keep] "…"   # 사용자의 결정을 받는 즉시
 hwt inbox / hwt ack <id>               # 판단할 것. "(알림: 할 일 없음 …)" 은 ack 하지 않는다
 hwt line approve <id>... [--why "…"]   # 이 대화에서 사용자가 승인했을 때만
