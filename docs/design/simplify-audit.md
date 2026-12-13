@@ -12,12 +12,12 @@ src·test 줄 수는 그 기능을 빼면 함께 사라지는 줄을 코드를 �
 |---|---|---|---|---|---|---|
 | 1 | 정리 확인 `[정리 확인]`·`hwt cleanup --ok/--keep`·`cleanup_asked`·`mergeLine.cleanupAsk` | ~320 | ~250 | (d) | 정리 확인을 31번 보냈다. 답은 모두 `--ok` 이거나 시간 초과였고 `--keep` 은 0번(장부의 `cleanup_ask.answer.ok=false` 0건). 12-12 오후(#62)에 생겨 쓴 기간이 반나절이다: 판단하기 이르다 | 작업 세션이 워크트리 밖(scratchpad 의 패치, 돌고 있는 측정)에 둔 것이 정리 때 사라질 수 있다. "대화 중이면 남김"(대화 보호, 아래 3번)이 같은 경우를 일부 막는다 |
 | 2 | 승인 위임 `hwt line policy`·`delegation.ts` | ~240 | ~185 | (c) | 세 장부 모두 `delegations` 0건, `merge.delegated` 0건. `line policy` 호출 10번은 모두 hwt 레포 개발 세션에서 나왔다 | "알아서 승인해"를 장부에 남기는 길이 없어진다. 메인이 그 말을 `hwt note` 로 남기고 `line approve --why` 하면 된다 |
-| 3 | GitHub merge queue 대응 (`nativeAdmission`, 동시 빌드 한도) | ~95 | ~200 | (c) | 데몬 로그에 GitHub merge queue 를 탄 항목이 없다. seedbook 은 비공개 무료 레포라 rulesets API 가 403 이다 | GitHub merge queue 를 쓰는 레포(유료 플랜, 다른 사용자)가 그 큐와 같이 돌 수 없다 |
+| 3 | GitHub merge queue 대응 (`nativeAdmission`, 동시 빌드 한도) → **가이드로** | ~95 | ~200 | (c) | 데몬 로그에 GitHub merge queue 를 탄 항목이 없다. seedbook 은 비공개 무료 레포라 rulesets API 가 403 이다 | 잃는 사람은 거의 없다. GitHub merge queue 가 이미 줄 세우기·갱신·CI 를 하므로, 그 레포는 승인 뒤 `gh pr merge --auto` 로 넘기라고 README 에 적는다. 라인은 PR 이 merged 가 된 것을 보고 정리만 한다(이미 있는 라인 밖 머지 감지). 시험 안 함: 큐가 필수인 브랜치에서 `gh pr merge --squash` 가 큐로 들어가는지 거부되는지 |
 | 4 | `hwt done` (`commands/done.ts`, `doneReport`, `worktree.done`) | ~165 | ~65 | (c)(d) | 편지함 `[완료]` 0건, 장부 `done` 0건. 호출 15번은 모두 hwt 레포 개발 세션. 실제 세션들은 `[작업 완료]`·`[조사 완료]`·`[결론 보고]` 같은 태그를 직접 만들어 `tell` 했다 | PR 없이 끝난 워크트리가 "남은 것" 목록과 함께 메인을 깨우는 길. `--hold … --until reviewed` 와 `tell` 이 같은 일을 하고 있다 |
 | 5 | 일반 폴더 모드 (git 아님: `kind: "folder"`, `--dir`, `~/.local/state/hwt/projects`) | ~140 | ~90 | (c) | 프로젝트 장부 1개(`teum-face-blur-poc-…`)에 워크트리·태스크 0건. `new --dir` 호출 0번 | git 이 아닌 폴더에서 hwt 로 자식을 띄우는 사람. `isGit()` 분기 약 30곳이 함께 사라진다 |
 | 6 | 내장 배포 확인 `mergeLine.deploy` (`deploy.ts` 의 확인 부분) | ~95 | ~100 | (c) | 어느 `.hwt.json` 에도 없다. seedbook·teum 은 `verify` 스크립트를 쓴다 | 스크립트 없이 push run 으로 배포를 확인하는 길. `findRuns` 등은 `line show` 가 쓰므로 남는다 |
 | 7 | 예전 이름·예전 장부 호환 코드 (`mergeQueue` 키, `hwt mq`, 0.4.11 이전 메모, `wt_created`, `seq` 없는 항목, `discoverRepos`, 옛 훅 이름 등) | ~85 | ~95 (이름 바꾸기 별도) | (d) | **`mergeQueue` 키는 seedbook·teum 둘 다 쓴다**(`mergeLine` 은 아무도 안 씀). **`hwt mq` 도 실제로 많이 쓴다**(작업 세션이 전체 경로로 부른 `…/hwt mq add` 458번 등). `daemon.ts:110` 이 워커를 `mq` 로 띄운다 | 두 레포 `.hwt.json` 을 고치고 설치된 스킬·AGENTS.md 의 `hwt mq` 를 바꾸기 전에 빼면 그 레포가 멈춘다. 순서만 지키면 위험은 낮다 |
-| 8 | Codex 어댑터 (`agents.ts` 52-97, codex 설치·세션 ID) | ~125 | ~50 | (c) | 세 장부 워크트리 478개 중 codex 0개(claude 472, 빈 값 5, none 1). `--agent codex` 호출 0번 | Codex 로 작업 세션을 띄우려는 사람. 다른 회사 모델 검토(pstack 교차 심사)를 나중에 hwt 로 돌리려면 다시 필요할 수 있다 |
+| 8 | `hwt install codex` (`install.ts` 199-258: `~/.codex/AGENTS.md` 블록과 스킬 복사) → **가이드로**. Codex 어댑터(`agents.ts` 52-97)는 **남긴다** | ~70 | ~20 | (c) | 세 장부 워크트리 478개 중 codex 0개(claude 472, 빈 값 5, none 1). `--agent codex`·`install codex` 호출 0번 | Codex 를 쓰는 사람은 README 의 블록을 `~/.codex/AGENTS.md` 에 붙이고 스킬을 복사한다. `hwt new --agent codex` 는 그대로 된다. 어댑터를 남기는 이유: Codex 의 기본 샌드박스는 워크트리의 git 정보(메인 `.git/worktrees/`)에 쓰지 못해 커밋이 막힌다. 어댑터가 `-s danger-full-access`·`--no-daemon -C <워크트리>` 를 붙이고, 세션을 찾아 `--resume-from` 을 가능하게 한다(~45줄, 가이드로 각자 알아내게 하는 것보다 싸다) |
 | 9 | `maxActive {code, light}` 나누기, `hwt light`, `--light` | ~55 | ~40 | (c) | 어느 `.hwt.json` 도 객체로 쓰지 않는다(seedbook 5, teum 4, 숫자). **숫자로 쓰면 `--light` 는 아무 효과가 없다.** light 워크트리 3개는 모두 hwt 레포(`.hwt.json` 없음) | 조사·문서 세션을 dev 서버 세션과 따로 세는 기능 |
 | 10 | `requireChecks`·`ignoreChecks`·`updateBehind` 설정 | ~25 | ~50 | (c) | 어느 레포에도 없다. 기본값만 돈다 | 끝나지 않는 봇 체크가 있는 레포에서 그 체크를 뺄 방법. 기본 동작은 그대로 남긴다 |
 
@@ -32,8 +32,8 @@ src·test 줄 수는 그 기능을 빼면 함께 사라지는 줄을 코드를 �
 
 | | 지금 | 줄어드는 양 | 뒤 |
 |---|---|---|---|
-| src | 9,043 | ~1,350 | ~7,700 (−15%) |
-| test (.ts) | 5,544 | ~1,100 | ~4,400 (−20%) |
+| src | 9,043 | ~1,300 | ~7,750 (−14%) |
+| test (.ts) | 5,544 | ~1,070 | ~4,450 (−20%) |
 | `.hwt.json` 설정값 | 35개 (아래 3절) | 13개 | 22개 |
 | SKILL.md | 203줄 / 43,564자 | 기능 제거로 ~25줄, README 로 옮기기로 ~90줄 더 (4절) | ~90줄 / ~15,000자 |
 
@@ -42,7 +42,7 @@ Q1 에서 대화 보호와 정리 확인을 하나로 합치고 Q4 에서 한 �
 ### 사용자가 정할 질문
 
 - **Q1. 정리 확인(`[정리 확인]`, `cleanup --keep`)과 대화 보호(hold_talk) 중 하나만 둘까?** 둘 다 "아직 살아 있는 세션의 워크트리를 지우지 않기"다. 정리 확인은 12-12 오후에 생겨 31번 물었고 `--keep` 은 한 번도 안 나왔다(기간이 반나절이라 근거가 약하다). 대화 보호는 그 전부터 4번 실제로 막았다.
-- **Q2. hwt 를 나 혼자 쓰는 도구로 볼까, 다른 사람도 쓰는 도구로 볼까?** 3(GitHub merge queue)·5(폴더)·6(내장 배포 확인)·8(Codex)·영어 문구는 "다른 사람의 레포"를 위한 것이다. 내 레포 세 개만 보면 모두 (c) 다.
+- **Q2. hwt 를 나 혼자 쓰는 도구로 볼까, 다른 사람도 쓰는 도구로 볼까?** 3(GitHub merge queue)·5(폴더)·6(내장 배포 확인)·8(Codex)·영어 문구는 "다른 사람의 레포"를 위한 것이다. 내 레포 세 개만 보면 모두 (c) 다. **3·8 은 답이 정해졌다(12-13)**: 다른 사람의 환경에 맞추는 것은 README 안내로 옮기고, 코드에는 아무도 깨어 있지 않을 때 돌아야 하는 것(머지를 보고 정리)과 터미널에 쳐야 하는 명령(Codex 어댑터)만 둔다. 그래서 3·8 은 이 질문과 상관없이 뺄 수 있다.
 - **Q3. 승인 위임(`line policy`)을 빼고, "알아서 승인해"는 메모(`note --keep`) + `line approve --why` 로 할까?**
 - **Q4. 메시지·스킬을 한국어만 남길까?** 아니면 en 을 정본으로 두고 ko 는 생성할까? 지금은 같은 규칙이 SKILL.md, SKILL.ko.md, `messages.ts` en, `messages.ts` ko 네 곳에 있다.
 - **Q5. `mergeApproval.maxLines: 400` 을 유지할까?** seedbook 승인 요청 301번 중 215번이 "줄 수 > 400" 이었다(경로 때문은 나머지). 사용자 승인 대부분이 줄 수에서 나온다. 이것은 hwt 코드가 아니라 레포 설정의 문제지만, 메인 세션의 턴과 `ack` 호출 수에 가장 크게 영향을 준다.
@@ -203,14 +203,14 @@ Q1 에서 대화 보호와 정리 확인을 하나로 합치고 Q4 에서 한 �
 | 호환 코드 | ~85 | ~95 | (d) | 6절 | 후보 7, Q6 |
 | dirtyGrace | ~35 | ~50 | (a) 동작 | `mq.ts` 655-666 | 설정만 상수로 |
 | updating / maxUpdates / updateBehind | ~85 (updateBehind ~5) | ~150 | (b) | `mq.ts` 686-714·1240-1256 | BEHIND 경로는 남긴다 |
-| GitHub merge queue | ~95 | ~200 | (c) | `mq.ts` 286-308·628-642·734-754 | 후보 3 |
+| GitHub merge queue | ~95 | ~200 | (c) → 가이드 | `mq.ts` 286-308·628-642·734-754 | 후보 3. 승인 뒤 `gh pr merge --auto` 로 넘기는 안내로 |
 | requireChecks / ignoreChecks | ~20 | ~45 | (c) | `config.ts` 58-75, `mq.ts` 178-182 | 후보 10 |
 | 머지 직후 다시 보기(settling) | ~30 | ~30 | (b) | `mq.ts` 1306-1390 | 한 회차에 여러 건 머지 |
 | peek / transcript / guard | ~880 | ~350 (+~700 고정 파일) | (b) | `transcript.ts`, `screen.ts`, `peek.ts`, `guard.ts` | `--screen` 만 ~110 |
 | install / doctor / init / shell-init | 299 + ~200 | ~170 | (b) | `install.ts`, `tools.ts` | shell-init(~28)·setup 추측(~25)만 싸게 뺄 수 있다 |
 | mergeApproval + patch id 재질문 | ~90 | ~210 | (a) | `mq.ts` 151-164·322-361 | 남긴다 |
 | 데몬 + repos.json + mq-waits | ~490 | ~165 | (a) | `daemon.ts`, `repos.ts` | 남긴다. `discoverRepos`(72-98)는 호환 코드 |
-| Codex 어댑터 | ~125 | ~50 | (c) | `agents.ts` 52-97, `install.ts` 201-258 | 후보 8 |
+| `install codex` | ~70 | ~20 | (c) → 가이드 | `install.ts` 199-258 | 후보 8. 어댑터 `agents.ts` 52-97(~45, test ~30)은 남긴다: 샌드박스·`-C`·세션 찾기 |
 | `--resume-from` / `--fork` | ~40 | ~35 | (b) | `agents.ts` 28-42 | 12번 썼다 |
 | `messages.ts` 한 언어 | ~150 | ~10 | Q4 | ko 274-415 | 반이 되지는 않는다: 441 → ~295. `doneSummary`·`looksLikeApproval`·`transcript.ts:93`·`hold.ts` 에도 한국어 문자열이 있다 |
 
@@ -358,14 +358,14 @@ SKILL.md 와 SKILL.ko.md 는 각각 203줄이지만 400자가 넘는 줄이 29�
 | drift 일부 (hold_over, keep_note_over 등) | ~100 | ~60 |
 | 메모 기능 일부 (replaces, from, similar, 숨김, related) | ~200 | ~200 |
 | 독립 메인, light, `main`, shell-init | ~165 | ~90 |
-| GitHub merge queue, 내장 배포 확인, 체크 설정 3개 | ~215 | ~345 |
+| GitHub merge queue(→ 가이드), 내장 배포 확인, 체크 설정 3개 | ~215 | ~345 |
 | peek 의 `--screen`·`--tools`·`--thinking` | ~150 | ~100 |
-| Codex 어댑터 | ~125 | ~50 |
+| `install codex`(→ 가이드. 어댑터는 남긴다) | ~70 | ~20 |
 | 호환 코드, 죽은 코드·중복 | ~135 | ~95 |
-| **합계** | **~2,950** | **~2,350** |
+| **합계** | **~2,900** | **~2,320** |
 | 한 언어만 남기면 (Q4) | +~150 | |
 
-- src 9,043 → **~6,000**(−33%), test 5,544 → **~3,200**(−42%). SKILL 은 203줄 → **~50줄**(아래).
+- src 9,043 → **~6,100**(−32%), test 5,544 → **~3,200**(−42%). SKILL 은 203줄 → **~50줄**(아래).
 - 남는 몸통: 머지 러너(`mq.ts` 의 대부분, ~1,000), 데몬(~490), 장부·편지함(~450), 워크트리 만들기·지우기(~600), peek 대화 모드와 hc read 차단(~700), 태스크·메모·상태, 설치·훅. 머지 러너와 데몬이 있는 한 hwt 는 수천 줄 아래로 내려가지 않는다. 이 둘을 빼는 것(머지를 사람이나 GitHub auto-merge 에 맡기기)은 이 안에 넣지 않았다. 데몬 전 `line set` 234번이 그 대가였다.
 
 ### 스킬 (~50줄)
@@ -387,12 +387,19 @@ SKILL.md 와 SKILL.ko.md 는 각각 203줄이지만 400자가 넘는 줄이 29�
 - **대화 중인 세션의 보호가 거칠어진다**: 턴을 세지 않으므로, 끝난 세션도 사용자가 "닫아" 할 때까지 남는다(메인이 묻는 한 줄이 는다). 반대로 메인이 그 질문 없이 `--kill-agents` 하면 막을 코드가 없다. 규칙 8 에만 기댄다.
 - **배포 뒤 점검을 잊을 수 있다**: `[점검 미완료]` 알림이 없다. 확인할 것은 `[머지 완료]` 에 실리고, 그 뒤는 메인이 태스크로 남기느냐에 달렸다. seedbook 은 2주에 점검 105번, 미완료 3번이었다.
 - **fact 가 메모로 합쳐진다**: "이미 했다"를 찾는 곳이 메모 하나가 된다. 작업 세션은 메모를 쓰지 못하므로 `tell` 로 알리고 메인이 메모로 남긴다(0.4.18 전 방식).
-- **다른 사람의 레포**: 폴더 모드, GitHub merge queue, 내장 배포 확인, Codex 를 쓰는 사람이 있다면 잃는다(Q2).
+- **다른 사람의 레포**: 폴더 모드, 내장 배포 확인을 쓰는 사람이 있다면 잃는다(Q2). GitHub merge queue 와 Codex 는 아래 안내로 계속 쓸 수 있다.
+
+### 다른 사람의 환경은 가이드로
+
+코드로 맞춰 주던 것을 README 의 짧은 안내로 옮긴다. 기준은 위의 세 가지 그대로다: 아무도 깨어 있지 않을 때 돌아야 하거나, 터미널에 명령을 쳐야 하는 것만 코드에 남는다.
+
+- **GitHub merge queue 를 쓰는 레포**: GitHub 의 큐가 이미 줄 세우기·베이스 갱신·CI 재실행을 한다. hwt 라인은 승인(`mergeApproval`)까지만 맡고, 승인 뒤 `gh pr merge --auto` 로 GitHub 큐에 넘긴다. 머지되면 라인이 merged 를 보고 정리한다. 동시 빌드 한도를 세는 코드는 필요 없다. 시험할 것: 큐가 필수인 브랜치에서 지금 러너의 `gh pr merge --squash` 가 큐로 들어가는지, 거부되는지(거부되면 그 경우에만 `--auto` 를 붙이는 몇 줄이 남는다).
+- **Codex**: `hwt new --agent codex` 는 그대로 된다(어댑터가 샌드박스 끄기, 워크트리 폴더, 세션 찾기를 맡는다). `hwt install codex` 가 하던 일은 안내로: `skills/hwt` 를 `~/.codex/skills/hwt` 에 복사하고, `~/.codex/AGENTS.md` 에 다섯 줄 블록(세션 시작 때 `hwt hook session-start` 실행, `hc read` 대신 `hwt peek`, `-f`·`-D` 는 사용자 허락 뒤)을 붙인다. Codex 에는 훅이 없어서 이 블록이 SessionStart 훅을 대신한다.
 
 ### 순서
 
 1. 동작을 바꾸지 않는 것: 죽은 코드·중복 정리.
 2. seedbook·teum 의 `.hwt.json` 을 `mergeLine` 으로, 그 레포 스킬·AGENTS.md 의 `hwt mq` 를 `hwt line` 으로 바꾼다. 그다음 릴리스에서 호환 코드를 뺀다.
-3. 쓰이지 않은 것(c)을 뺀다: 위임, done, 폴더, light, Codex, merge queue, 내장 배포 확인, 체크 설정.
+3. 쓰이지 않은 것(c)을 뺀다: 위임, done, 폴더, light, `install codex`, merge queue, 내장 배포 확인, 체크 설정. `install codex` 와 merge queue 는 README 안내를 같은 PR 에 넣는다.
 4. 겹치는 안전장치를 합친다: 지우기 검사 하나, 배포 뒤 점검은 메시지로. 이 단계가 동작을 바꾸므로 한 릴리스로 따로 낸다.
 5. 스킬을 ~50줄로 다시 쓰고, `workerInstructions`·README 를 맞춘다.
