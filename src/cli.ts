@@ -14,8 +14,8 @@ const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
 
 Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                   [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
-                   [--no-hooks] [--over-limit]
+                   [--task-id ID] [--verify CHECK]... [--hold REASON [--until U]] [--resume-from ID [--fork]]
+                   [--no-space] [--no-hooks] [--over-limit]
   hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
                    refuses uncommitted changes, unpushed commits (-f) and a hold (--release-hold); a live agent
                    session in it only goes with --kill-agents, once the person said to close it
@@ -31,16 +31,17 @@ Worktrees
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
-  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
+  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
   hwt fact [--worktree W] TEXT | fact ls [--worktree W] [--grep W] [--all] [--limit N]
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
-  hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
+  hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
   hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
   hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
                    (one process per computer that drains every repo's line; install = launchd, macOS)
   hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+  hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...   (a main's: what [merged] lists to check in production)
   hwt mq ...       the old name of hwt line (an alias)
 
 Setup

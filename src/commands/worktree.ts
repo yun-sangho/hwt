@@ -58,7 +58,7 @@ export function cmdNew(args: string[]): void {
     args,
     {
       opts: ["agent", "task", "title", "task-id", "resume-from", "hold", "verify", "until"],
-      flags: ["fork", "no-space", "no-hooks", "light", "over-limit"],
+      flags: ["fork", "no-space", "no-hooks", "over-limit"],
       // Herdr starts every worktree agent on its own (no parent) and can't name a terminal; these are
       // accepted so old callers keep working. `hc run` is the way to get a child agent.
       ignored: { name: true, detach: false, attach: false },
@@ -68,8 +68,6 @@ export function cmdNew(args: string[]): void {
   const branch = a.pos[0];
   if (!branch || a.pos.length > 1) die(`usage: ${NEW_USAGE}`);
   const nospace = !!a.flag["no-space"];
-  // The installed skill may still say hwt new … --light until it is rewritten: accepted, and nothing more.
-  if (a.flag.light) warn("--light no longer does anything; it will be removed");
   let task = a.opt.task ?? "";
   const taskId = a.opt["task-id"];
   // What must hold in production after the deploy: kept in the ledger (worktree, task), listed in [merged] to the main.
@@ -461,24 +459,18 @@ function unpushed(wt: string, branch: string): number {
 export function cmdRm(args: string[]): void {
   const a = parse(
     args,
-    { opts: ["task", "person-said-done"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
+    { opts: ["task"], flags: ["force", "delete-branch", "kill-agents", "release-hold"], alias: { "-f": "--force", "-D": "--delete-branch" }, ignored: { "no-hooks": false } },
     RM_USAGE,
   );
   const task = a.opt.task;
   if (task !== undefined && task !== "done" && task !== "drop") die(`usage: ${RM_USAGE}`);
   const main = projectRoot();
   mainOnly(main, "rm");
-  ignorePersonSaid(a.opt["person-said-done"]);
   printJson(
     removeWorktree(main, a.pos[0], {
       force: a.flag.force, deleteBranch: a.flag["delete-branch"], killAgents: a.flag["kill-agents"], releaseHold: a.flag["release-hold"], task,
     }),
   );
-}
-
-/** --person-said-done is gone (a release no longer reads the session's talk); skills installed before still pass it. */
-function ignorePersonSaid(v: string | undefined): void {
-  if (v !== undefined) warn("--person-said-done is no longer needed and is ignored");
 }
 
 const HOLD_USAGE = `hwt hold <worktree|branch> <reason> [${UNTIL_USAGE}] | hold --release <worktree|branch>`;
@@ -490,7 +482,7 @@ const HOLD_USAGE = `hwt hold <worktree|branch> <reason> [${UNTIL_USAGE}] | hold 
  * date, ledger_drift lists it (hold_over) for the main to ask the person (see hold.ts). Holding again starts anew.
  */
 export function cmdHold(args: string[]): void {
-  const a = parse(args, { opts: ["person-said-done", "until"], flags: ["release"] }, HOLD_USAGE);
+  const a = parse(args, { opts: ["until"], flags: ["release"] }, HOLD_USAGE);
   const [target, ...reason] = a.pos;
   if (!target || (!a.flag.release && !reason.length)) die(`usage: ${HOLD_USAGE}`);
   const main = projectRoot();
@@ -499,7 +491,6 @@ export function cmdHold(args: string[]): void {
   const hit = findChild(l, target) ?? Object.entries(l.worktrees).find(([, w]) => w.state === "active" && worktreeList(main).some((x) => x.branch === target && samePath(x.path, w.path))) ?? null;
   if (!hit || hit[1].state !== "active") die(`no active worktree ${target} in the ledger`);
   const [key, rec] = hit;
-  ignorePersonSaid(a.opt["person-said-done"]);
   if (a.opt.until !== undefined && a.flag.release) die(`--until goes with a reason, not --release: ${HOLD_USAGE}`);
   const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
   const release = a.flag.release ? holdReleaseOf(key, rec, { releaseHold: true }) : null;

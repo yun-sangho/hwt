@@ -87,23 +87,8 @@ const en: Messages = {
       `git push -u origin <new branch>, gh pr create, then hwt line add --pr <n>. If the person says to drop them instead, ask them and tell the main with hwt tell.`;
   },
   workerInstructions: (self) =>
-    `[hwt] Don't report progress, status or completion to the main session: every tell is a turn in its conversation. ` +
-    `Tell it only what it has to decide, with \`${self} tell "..."\` (never hc send): ` +
-    `[worktree request], [task proposal] (\`${self} task add\`), and anything that affects other work. ` +
-    `To merge, push, open the PR and right away run \`${self} line add --pr <n>\` (don't wait for CI: the line waits for it): that is the whole report. Questions that only matter inside this task go straight to the person ` +
-    `on this screen, not through the main session. If their answer is a decision other work depends on, tell the main session with [decision]. ` +
-    `Not a report, but a record: the moment you do something that leaves a trace outside this branch (a console, a production database, a store, a secret or env file value, an outside account) or the person settles scope or a decision with you here, write it down with \`${self} fact "what, where"\` (no secret values). It wakes no one and the main reads it before saying something isn't done. ` +
-    `After line add, end your turn: don't wait for or poll CI, the merge or the deploy (no gh pr view/checks loops, no sleep; ${self} wait, ack and inbox are the main session's, except inbox --log for this worktree's log). ` +
-    `The merge line does all of that and sends you a message only when you have something to do. When merged it removes this worktree, but not while this session is open: the main asks the person whether to close it. ` +
-    `Anything you keep outside the worktree (scratchpad patches, plans) is not protected at cleanup: commit it or tell the main. ` +
-    `If your change carries a risk only production shows (a migration, deploy or infra, native server.url, a live integration), add what to check: line add --post-deploy "…" (repeatable); it goes to the main in [merged]. ` +
-    `If the work ends without a PR (an investigation, an ops task, getting something ready), tell the main once with \`${self} tell "<what came of it>"\` and end your turn: the main asks the person whether to remove this worktree. ` +
-    `If a [rebase request], [merge returned] or [deploy failed] comes back, fix it here and line add again, without telling the main; ` +
-    `while the PR is in line, a change is just commit and push: the line reads the PR's latest commits (no line add again, no line drop). ` +
-    `But a commit is in the PR only if it was pushed before the merge: after pushing, look once (gh pr view <n>, not a loop) that the PR was still open before saying it is in; merged already, it isn't: say so and put it in a new PR ([after merge] tells you how). ` +
-    `If the person is still polishing it with you on this screen (a held task, or they keep asking for changes), line add when they say it is done. ` +
-    `When its turn comes the line may merge the base into your PR branch without a message (a [base updated] record in ${self} inbox --log): after line add, git pull before committing more. ` +
-    `If the person wants this session to become a main session of its own (to split its work further), run \`${self} claim\` here.`,
+    `[hwt] Follow the hwt skill: change only this worktree, and reach your main session only with \`${self} tell "…"\` for what it has to decide (no progress reports). ` +
+    `When you open the PR, run \`${self} line add --pr <n>\` right away and end your turn: the merge line messages you if something needs fixing.`,
   taskProposal: (id, title, touches) =>
     `[task proposal] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — please decide with hwt task ls`,
   keptLive: (wt) => `worktree kept: its agent session is still open — ask the person whether to close it, then hwt rm -D --kill-agents ${wt}`,
@@ -118,20 +103,13 @@ const en: Messages = {
     `A working session reports with: hwt tell "[worktree request|task proposal|merge request|decision] ..." ` +
     `(merge: hwt line add --pr <n> right after opening the PR, then end your turn; the line messages you if needed)${now ? `  (main session now: ${now})` : ""}`,
   sessionStartMain: (repo, claimed) =>
-    `[hwt] This session is a main session of ${repo}${claimed ? " (claimed: the worktrees it makes report here with hwt tell)" : ""}. ` +
-    `There can be other main sessions, each with its own working sessions: hwt status, task, inbox and line next show this one's; ` +
-    `take over a gone main's worktrees with hwt adopt. ` +
-    `Work the hwt way: the task list is hwt task, record the person's decisions and permissions right away with hwt note, ` +
-    `hand implementation to working sessions with hwt new, merge one at a time through hwt line, and run the repo's gc after hwt rm. ` +
-    `To see what another session is doing use hwt peek <worktree> (not hc read): its conversation, messages and answers only (--tools, --thinking, --screen when you need more). ` +
-    `Working sessions don't report progress; what they did outside their branch or settled with the person is in hwt fact ls: before saying something isn't done or you don't know, hwt fact ls --grep <word> (--all: every main's). ` +
-    `Below is the ledger (hwt status) in short.`,
+    `[hwt] This session is a main session of ${repo}${claimed ? " (claimed: the worktrees it makes report here with hwt tell)" : ""}; other mains may have their own. ` +
+    `Follow the hwt skill: hand work to working sessions (hwt new), note the person's decisions (hwt note), merge through hwt line, see other sessions with hwt peek (not hc read). ` +
+    `Before saying something isn't done, hwt fact ls --grep <word>. Below is the ledger (hwt status) in short.`,
   sessionStartWorker: (repo, wt, branch, self) =>
-    `[hwt] This session is a working session of ${repo} (worktree ${wt}, branch ${branch}). Change only this worktree; ` +
-    `don't create or remove worktrees and don't merge. Don't report progress or completion to the main session. Reach it only for ` +
-    `what it decides, with ${self} tell "[…] …" (never hc send): [worktree request], [task proposal] (${self} task add), [decision]. What you do outside this branch (consoles, production data, stores, secrets, outside accounts) and what the person settles with you here: ${self} fact "…" right away (wakes no one). ` +
-    `To merge: push, open the PR, ${self} line add --pr <n> (that is the report), then end your turn without waiting or polling: what needs fixing comes to you as a message. Work that ends without a PR: ${self} tell "<what came of it>" once, then end your turn. Questions that only matter inside this task go straight to the person. ` +
-    `If the person wants this session to become a main session of its own, run ${self} claim here.`,
+    `[hwt] This session is a working session of ${repo} (worktree ${wt}, branch ${branch}). Follow the hwt skill: change only this worktree; ` +
+    `don't create or remove worktrees and don't merge; reach the main only with ${self} tell "…" for what it decides. ` +
+    `When you open the PR, ${self} line add --pr <n> and end your turn.`,
 };
 
 const ko: Messages = {
@@ -173,21 +151,8 @@ const ko: Messages = {
       `git push -u origin <새 브랜치>, gh pr create, 그다음 hwt line add --pr <n>. 사용자가 버리자고 하면 사용자에게 확인하고 hwt tell 로 메인에 알린다.`;
   },
   workerInstructions: (self) =>
-    `[hwt] 메인 세션에 진행 상황·완료를 보고하지 않는다(tell 하나하나가 메인 대화의 한 턴이 된다). ` +
-    `메인이 판단할 것만 \`${self} tell "..."\` 로 보낸다(hc send 금지): [워크트리 요청]·[작업 제안](\`${self} task add\`)·다른 작업에 영향을 주는 일. ` +
-    `머지는 push 하고 PR 을 열자마자 \`${self} line add --pr <n>\` 만 하면 된다(CI 를 기다리지 않는다, 라인이 기다린다. 그게 보고 전부다). 이 작업 안에서만 필요한 질문은 메인을 거치지 않고 이 화면에서 ` +
-    `사용자에게 직접 묻는다. 그 답이 다른 작업에도 걸리는 결정이면 [결정 공유] 로 메인에 알린다. ` +
-    `보고가 아니라 기록: 이 브랜치 밖에 흔적을 남긴 일(콘솔, 운영 DB, 스토어, 비밀값·env 파일, 외부 계정)을 했거나 사용자가 이 화면에서 범위·결정을 정하면 그 즉시 \`${self} fact "무엇을 어디에"\` 로 남긴다(비밀값 자체는 적지 않는다). 메인을 깨우지 않고, 메인은 "아직 안 했다"고 말하기 전에 이것을 본다. ` +
-    `line add 뒤에는 턴을 끝낸다. CI·머지·배포를 기다리거나 반복 확인하지 않는다(gh pr view/checks 반복, sleep 금지. ${self} wait·ack·inbox 는 메인 전용, 이 워크트리의 기록을 보는 inbox --log 만 된다). ` +
-    `그건 머지 라인이 다 하고, 할 일이 생길 때만 이 세션에 메시지가 온다. 머지되면 라인이 이 워크트리를 정리하지만, 이 세션이 열려 있으면 남기고 메인이 사용자에게 세션을 닫을지 묻는다. ` +
-    `워크트리 밖에 둔 것(scratchpad 의 패치, 계획)은 정리 때 지켜지지 않는다: 커밋하거나 메인에 알린다. ` +
-    `운영에서만 드러나는 위험(마이그레이션, 배포·인프라, 네이티브 server.url, 운영 연동)이 있는 변경이면 line add --post-deploy "…"(여러 번 가능)로 운영에서 확인할 것을 덧붙인다. [머지 완료] 에 실려 메인에 간다. ` +
-    `PR 없이 끝나는 일(조사, 운영 작업, 준비 작업)이면 끝났을 때 \`${self} tell "<결과>"\` 로 메인에 한 번 알리고 턴을 끝낸다. 이 워크트리를 지울지는 메인이 사용자에게 묻는다. ` +
-    `[리베이스 요청]·[머지 반려]·[배포 확인 실패] 가 오면 메인에 알리지 말고 여기서 고쳐 다시 line add 한다. ` +
-    `줄에 있는 동안 고친 것은 commit·push 만 하면 된다(라인이 PR 의 최신 커밋을 읽는다. 다시 line add·line drop 하지 않는다). ` +
-    `단 커밋은 머지 전에 push 됐을 때만 PR 에 들어간다: push 한 뒤 PR 이 아직 열려 있었는지 한 번(gh pr view <n>, 반복 금지) 확인하고 나서 들어 있다고 말한다. 이미 머지됐으면 들어 있지 않다: 그렇게 말하고 새 PR 로 올린다([머지 뒤 변경] 이 방법을 알려 준다). ` +
-    `사용자가 이 화면에서 계속 다듬는 중이면(hold 작업, 계속 수정 요청) 사용자가 됐다고 할 때 line add 한다. 차례가 오면 라인이 메시지 없이 베이스를 PR 브랜치에 반영할 수 있다(${self} inbox --log 의 [베이스 반영] 기록). line add 뒤에 더 커밋하려면 먼저 git pull 한다. ` +
-    `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면(작업을 더 나눠 맡기려고) 여기서 \`${self} claim\` 한다.`,
+    `[hwt] hwt 스킬을 따른다: 이 워크트리만 고치고, 메인 세션에는 판단할 것만 \`${self} tell "…"\` 로 보낸다(진행 보고는 하지 않는다). ` +
+    `PR 을 열면 바로 \`${self} line add --pr <n>\` 하고 턴을 끝낸다. 고칠 것이 생기면 머지 라인이 메시지를 보낸다.`,
   taskProposal: (id, title, touches) =>
     `[작업 제안] ${id} ${title}${touches ? ` (touches: ${touches})` : ""} — hwt task ls 로 판단해 주세요`,
   keptLive: (wt) => `워크트리를 남겼다: 그 에이전트 세션이 아직 열려 있다 — 사용자에게 그 세션을 닫을지 묻고, 닫으라고 하면 hwt rm -D --kill-agents ${wt}`,
@@ -202,18 +167,13 @@ const ko: Messages = {
     `작업 세션은 hwt tell "[워크트리 요청|작업 제안|머지 요청|결정 공유] ..." 로 보고한다 ` +
     `(머지: PR 을 열자마자 hwt line add --pr <n> 하고 턴을 끝낸다. 할 일이 생기면 라인이 메시지를 보낸다)${now ? `  (지금 메인 세션: ${now})` : ""}`,
   sessionStartMain: (repo, claimed) =>
-    `[hwt] 이 세션은 ${repo} 의 메인 세션 중 하나다${claimed ? " (hwt claim 완료, 이 세션이 만든 워크트리의 hwt tell 이 여기로 온다)" : ""}. ` +
-    `메인 세션은 여럿일 수 있고 각자 자기 작업 세션을 둔다: hwt status·task·inbox·line next 는 이 세션 것만 보여 준다. ` +
-    `사라진 메인의 워크트리는 hwt adopt 로 넘겨받는다. ` +
-    `작업 방식은 hwt 를 따른다: 작업 목록은 hwt task, 사용자 결정·허락은 받는 즉시 hwt note, 구현은 hwt new 로 작업 세션에 맡기고 ` +
-    `머지는 hwt line 으로 하나씩, hwt rm 뒤에는 레포의 gc. ` +
-    `다른 세션이 하는 일은 hc read 가 아니라 hwt peek <worktree> 로 본다: 대화(메시지와 답)만 보여 준다(더 필요할 때만 --tools·--thinking·--screen). ` +
-    `작업 세션은 진행을 보고하지 않는다. 브랜치 밖에서 한 일과 사용자와 정한 것은 hwt fact ls 에 있다: "아직 안 했다/모른다"고 말하기 전에 hwt fact ls --grep <단어>(--all: 모든 메인 것)부터 본다. 아래는 장부(hwt status) 요약이다.`,
+    `[hwt] 이 세션은 ${repo} 의 메인 세션 중 하나다${claimed ? " (hwt claim 완료, 이 세션이 만든 워크트리의 hwt tell 이 여기로 온다)" : ""}. 다른 메인도 자기 작업 세션을 둘 수 있다. ` +
+    `hwt 스킬을 따른다: 구현은 작업 세션에 맡기고(hwt new), 사용자 결정은 hwt note, 머지는 hwt line, 다른 세션은 hwt peek 으로 본다(hc read 금지). ` +
+    `"아직 안 했다"고 말하기 전에 hwt fact ls --grep <단어> 를 본다. 아래는 장부(hwt status) 요약이다.`,
   sessionStartWorker: (repo, wt, branch, self) =>
-    `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). 자기 워크트리만 고치고, 워크트리를 만들거나 지우거나 ` +
-    `머지하지 않는다. 메인에 진행 상황·완료를 보고하지 않고, 메인이 판단할 것만 ${self} tell "[…] …" 로 보낸다(hc send 금지): ` +
-    `[워크트리 요청]·[작업 제안](${self} task add)·[결정 공유]. 브랜치 밖에서 한 일(콘솔, 운영 데이터, 스토어, 비밀값, 외부 계정)과 사용자가 여기서 정한 범위·결정은 그 즉시 ${self} fact "…" 로 남긴다(아무도 깨우지 않는다). 머지는 push·PR 뒤 ${self} line add --pr <n> 이 보고 전부이고, 그 뒤에는 기다리거나 반복 확인하지 않고 턴을 끝낸다(고칠 것이 생기면 메시지가 온다). PR 없이 끝나는 일은 ${self} tell "<결과>" 로 한 번 알리고 턴을 끝낸다. 이 작업 안에서만 필요한 질문은 사용자에게 직접 묻는다. ` +
-    `사용자가 이 세션을 독립된 메인 세션으로 만들자고 하면 여기서 ${self} claim 한다.`,
+    `[hwt] 이 세션은 ${repo} 의 작업 세션이다(워크트리 ${wt}, 브랜치 ${branch}). hwt 스킬을 따른다: 자기 워크트리만 고치고, ` +
+    `워크트리를 만들거나 지우거나 머지하지 않는다. 메인에는 판단할 것만 ${self} tell "…" 로 보낸다. ` +
+    `PR 을 열면 ${self} line add --pr <n> 하고 턴을 끝낸다.`,
 };
 
 export function messages(lang: Lang): Messages {
