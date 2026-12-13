@@ -13,7 +13,7 @@ import { die, stamp } from "./util.ts";
 export const UNTIL_USAGE = "--until merged|reviewed|YYYY-MM-DD|<n>d";
 
 /** States a merge request is in once its PR merged. */
-const MERGED = ["verifying", "checking", "cleaning", "done", "failed"];
+const MERGED = ["verifying", "cleaning", "done", "failed"];
 
 /** The stored form of --until: merged, reviewed, or a local date. Dies on anything else. */
 export function parseUntil(v: string, now = new Date()): string {

@@ -6,10 +6,8 @@
 //   plan      a pure function from an item and its checks to the next step (merge, update, wait, return, ask).
 //   runner    `hwt line run`: one runner per repo at a time (a lease in the ledger).
 //   batch     mergeLine.batch: merge every ready PR in a pass, then one deploy check for them all.
-//   checking  an item with verify (the main's criteria, hwt new --verify) or post_deploy (the working session's,
-//             line add --post-deploy) waits after its deploy for the working session to check production and
-//             release it (hwt line release) or report a problem (hwt line problem). It holds only its worktree:
-//             the line goes on.
+//   checks    an item's verify (the main's criteria, hwt new --verify) and post_deploy (the working session's,
+//             line add --post-deploy) aren't run by the line: [merged] lists them for the main to check in production.
 //   cleanup  removes the worktree unless something in it isn't safe to lose: a hold, work after the merged head,
 //             or a live agent session (the main asks the person whether to close it). Kept or not, everything else
 //             (remote branch, gc, fast-forward, task) is done, and [merged] says why a worktree stayed.
@@ -33,8 +31,7 @@ export const MOVES: Record<MergeState, MergeState[]> = {
   updating: ["queued", "waiting_user", "merging", "verifying", "returned", "dropped"],
   waiting_user: ["queued", "returned", "dropped"],
   merging: ["verifying", "queued", "returned"],
-  verifying: ["checking", "cleaning", "done", "failed", "returned"],
-  checking: ["cleaning", "done", "failed", "dropped"],
+  verifying: ["cleaning", "done", "failed", "returned"],
   cleaning: ["verifying", "done", "returned"],
   returned: ["queued", "dropped"],
   // A person may fix a failed deploy by hand and call it done.
@@ -48,10 +45,7 @@ export const WAITING: MergeState[] = ["queued", "updating", "waiting_user"];
 /** Requests submitted to GitHub or being finalized locally. */
 export const IN_FLIGHT: MergeState[] = ["merging", "verifying", "cleaning"];
 /** Shown by default (not finished). */
-export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "checking", "returned"];
-
-/** What the working session checks in production after the deploy, if anything. */
-export const checksAfterDeploy = (m: Pick<Merge, "verify" | "post_deploy">) => (m.verify?.length ?? 0) + (m.post_deploy?.length ?? 0) > 0;
+export const OPEN: MergeState[] = [...WAITING, ...IN_FLIGHT, "returned"];
 
 /** The checks, for a message: "verify: a | b; post-deploy: c", or "". */
 export function checkList(m: Pick<Merge, "verify" | "post_deploy">): string {
@@ -589,8 +583,6 @@ export interface RunReport {
   /** Items still in line, with what they wait for. */
   waiting: { id: string; branch: string; state: MergeState; step: Step }[];
   unblocked_tasks: { id: string; title: string; owner: string | null }[];
-  /** Post-deploy checks deferred at release (hwt line release --defer) of items done this run: the main's tasks now. */
-  deferred_tasks?: { id: string; branch: string; check: string; owner: string | null }[];
   dry_run?: boolean;
 }
 
@@ -870,12 +862,13 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     announce(x, why);
   };
 
-  /** [merged] to the owning main (awake), at done. */
+  /** What to check in production, as a line after [merged], or "". */
+  const checksAfter = (x: Merge) => (x.verify?.length || x.post_deploy?.length ? `\n${m.checkInProduction(x.verify ?? [], x.post_deploy ?? [])}` : "");
+
+  /** [merged] to the owning main (awake), at done, with what to check in production: the main decides who checks it. */
   const announce = (x: Merge, why: string | null) => {
     const owner = ownerOf(readLedger(main), x.branch);
-    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}` +
-      (x.deferred?.length ? `\n${m.deferredChecks(x.deferred)}` : "");
-    for (const d of x.deferred ?? []) (report.deferred_tasks ??= []).push({ id: d.task, branch: x.branch, check: d.check, owner });
+    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}${why ? ` (${why})` : ""}${checksAfter(x)}`;
     // A main that ran the runner itself has the result in its output already.
     if (owner && owner !== o.by) notifyMain(main, owner, { branch: x.branch, path: main, text, wake: true });
   };
@@ -886,44 +879,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     io.fastForward();
   };
 
-  /** The owning main hears it, awake. */
-  const tellOwner = (x: Merge, text: string) => {
-    const owner = ownerOf(readLedger(main), x.branch);
-    if (owner) notifyMain(main, owner, { branch: x.branch, path: main, text, wake: true });
-    else warn(text);
-  };
-
-  /** Deployed with checks to make: the working session checks production; the line goes on meanwhile. */
-  const startCheck = (x: Merge) => {
-    fastForward();
-    moveItem(x.id, "checking", checkList(x), (y) => { y.checking_since = stamp(); });
-    const text = `${m.tags.postDeploy} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${m.postDeployCheck(x.id, x.verify ?? [], x.post_deploy ?? [])}`;
-    if (!giveBack(x, text)) {
-      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: deployed, but no live working session to check it (${checkList(x)}). Resume it (hwt new ${x.branch} --resume-from …) or check yourself, then hwt line release ${x.id} --result "…"`);
-      updateLedger(main, (l) => {
-        const y = mergeById(l, x.id);
-        if (y) y.check_overdue = stamp();
-      });
-    }
-  };
-
-  /** An item in checking: released → cleanup; out of time → its main hears it, once. */
-  const tendCheck = (x: Merge): boolean => {
-    if (x.released) {
-      cleanUp(x);
-      return true;
-    }
-    const since = Date.parse(x.checking_since ?? "");
-    if (!x.check_overdue && Number.isFinite(since) && Date.now() - since > (cfg.checkTimeout ?? 7200) * 1000) {
-      updateLedger(main, (l) => {
-        const y = mergeById(l, x.id);
-        if (y) y.check_overdue = stamp();
-      });
-      tellOwner(x, `${m.tags.checkOverdue} ${x.id} ${x.branch}: the post-deploy check isn't done after ${Math.round((cfg.checkTimeout ?? 7200) / 60)} min (${checkList(x)}); the worktree stays until hwt line release ${x.id} or hwt line problem ${x.id} "…"`);
-    }
-    return false;
-  };
-
   /**
    * A worktree cleanup kept (on hold, its session still open): its live working session hears that its PR merged,
    * and how to go on, also in its own log (hwt inbox --log there). No live session: nothing sent.
@@ -932,7 +887,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     const t = herdr.agentIn(x.path);
     if (!t) return;
     const sha = mergeById(readLedger(main), x.id)?.sha ?? x.sha ?? null;
-    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, io.base())}`;
+    const text = `${m.tags.merged} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""} (${why}): ${m.mergedKept(x.pr ?? null, sha, x.branch, io.base())}${checksAfter(x)}`;
     if (!herdr.send(t.address, text)) return;
     appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: x.branch, path: x.path, session: "", wake: false, worktree: true, text });
   };
@@ -945,10 +900,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
   const cleanUp = (x: Merge): void => {
     const { id } = x;
     const verified = x.state === "cleaning";
-    if (!verified && x.state !== "checking" && checksAfterDeploy(x)) {
-      startCheck(x);
-      return;
-    }
     if (!cfg.cleanup) {
       done(x, null);
       return;
@@ -1101,7 +1052,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
           // What its working session did outside the branch (production, consoles, secrets) or settled with the person.
           const facts = relatedFacts(main, lNow, about, 5);
           const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt line approve ${x.id}` +
-            (checks ? ` (after the deploy, checked in production: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
+            (checks ? ` (to check in production after the deploy, listed again in [merged]: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
             (reasons.length ? `\n${m.approvalReasons(reasons)}` : "") +
             (related.length ? `\nnotes about it: ${related.map((r) => `[${r.n}] ${r.from_worktree ? `(via ${r.from_worktree}) ` : ""}${r.text.length > 200 ? `${r.text.slice(0, 200)}…` : r.text}`).join(" | ")}` : "") +
             (facts.length ? `\nfacts: ${facts.join(" | ")}` : "");
@@ -1129,8 +1080,6 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     let l = readLedger(main);
     const pending: PendingMerges = new Map();
     let finalized = false;
-    for (const x of ordered(l).filter((y) => y.state === "checking")) if (tendCheck(x)) finalized = true;
-    l = readLedger(main);
     for (const x of ordered(l).filter((y) => IN_FLIGHT.includes(y.state))) {
       const progress = reconcile(x);
       if (progress === "restart") finalized = true;

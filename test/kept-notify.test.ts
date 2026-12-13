@@ -118,6 +118,25 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
     expect(inbox().filter((m) => !m.worktree && m.text.includes("don't go into the PR"))).toEqual([]);
   });
 
+  test("session open, with checks after the deploy: its [merged] lists them too, and so does the main's", () => {
+    const wt = json(hwt(["new", "feat/c", "--no-space", "--verify", "login works"], t1)).path;
+    writeFileSync(join(wt, "feat-c"), "x\n");
+    sh(["git", "add", "."], wt);
+    sh(["git", "commit", "-qm", "feat/c"], wt);
+    sh(["git", "push", "-q", "-u", "origin", "feat/c"], wt);
+    setFake((s) => {
+      s.prs = { ...s.prs, 1: { head: "feat/c", base: "main", state: "OPEN", checks: "pass" } };
+      s.terminals.push({ address: "tc", name: null, agent: "claude-code", status: "done", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
+    });
+    expect(hwt(["line", "add", "--pr", "1", "--post-deploy", "migration ran"], { cwd: wt, env: { HC_TERMINAL_ID: "tc" } }).code).toBe(0);
+    // Another runner (the daemon, say), so the owning main hears [merged] too.
+    expect(json(hwt(["line", "run"], { env: { HC_TERMINAL_ID: "t9" } })).merged).toEqual(["feat/c"]);
+    expect(existsSync(wt)).toBe(true);
+    const list = "- (main's criterion) login works\n- (implementation risk) migration ran";
+    expect(sentTo("tc").find((t) => t.startsWith("[merged]"))).toContain(list);
+    expect(inbox().find((m) => !m.worktree && m.text.startsWith("[merged]") && m.text.includes("feat/c"))?.text).toContain(list);
+  });
+
   test("kept on hold, no live session: the worktree stays, says so, and nothing is sent", () => {
     const wt = work("docs/n", 1, "tn", "person reviews it");
     setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tn")!, { state: "exited" }));

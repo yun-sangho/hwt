@@ -46,7 +46,14 @@ describe("a working session's words", () => {
   });
 
   test("verifyInTask: the main's criteria, one per line", () => {
-    expect(en.verifyInTask(["signup works", "login works"])).toBe("After the deploy, these must hold in production (you check them when the line sends [post-deploy check]):\n- signup works\n- login works");
+    expect(en.verifyInTask(["signup works", "login works"])).toBe("After the deploy, these must hold in production (the main checks them once [merged] lists them):\n- signup works\n- login works");
     expect(ko.verifyInTask(["signup works"])).toEndWith("\n- signup works");
+  });
+
+  test("checkInProduction: the main's criteria and the working session's risks, labeled", () => {
+    expect(en.checkInProduction(["page loads"], ["migration ran"])).toBe(
+      "check in production (the line doesn't; check it, hand it to a session, or record a task):\n- (main's criterion) page loads\n- (implementation risk) migration ran",
+    );
+    expect(ko.checkInProduction([], ["migration ran"])).toEndWith("\n- (구현 위험) migration ran");
   });
 });

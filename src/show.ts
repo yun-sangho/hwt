@@ -1,13 +1,13 @@
 // hwt line show <id|pr|branch>: where one merge stands, in one word and one line, for answering the person.
 //
-// The word is the ledger's state (queued, updating, waiting_user, merging, verifying, checking, cleaning, done,
+// The word is the ledger's state (queued, updating, waiting_user, merging, verifying, cleaning, done,
 // returned, failed, dropped), corrected by GitHub where the ledger can lag: a PR GitHub reports merged is
 // "merged" whatever the ledger still says (the line records it on its next pass). A PR the ledger never saw is
 // "merged", "open" or "closed" as GitHub has it. `merged` answers "is it merged?" on its own: everything from
-// verifying on is past the merge, and a failed item failed after it (the deploy or the post-deploy check).
+// verifying on is past the merge, and a failed item failed after it (the deploy check).
 import { findRuns, type Run } from "./deploy.ts";
 import type { Ledger, Merge, MergeState } from "./ledger.ts";
-import { blockedBy, checkList, ordered, previewQueue, WAITING, type PreviewEntry } from "./mq.ts";
+import { blockedBy, ordered, previewQueue, WAITING, type PreviewEntry } from "./mq.ts";
 import { has, run } from "./util.ts";
 
 export type ShowState = MergeState | "merged" | "open" | "closed";
@@ -37,7 +37,7 @@ export interface GhPr {
 }
 
 /** After the merge: the line has a merge commit for these. */
-const PAST_MERGE: MergeState[] = ["verifying", "checking", "cleaning", "done", "failed"];
+const PAST_MERGE: MergeState[] = ["verifying", "cleaning", "done", "failed"];
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "?");
 
@@ -178,23 +178,15 @@ export function showMerge(main: string, l: Ledger, ref: string, reads: ShowReads
       const deploy = sha ? reads.deploy(sha) : undefined;
       return shown(`merged (${short(sha)}); deploy check running${deploy ? `: ${deployWords(deploy)}` : ""}`, deploy ? { deploy } : {});
     }
-    case "checking": {
-      const deploy = sha ? reads.deploy(sha) : undefined;
-      const wait = item.released
-        ? `post-deploy check released (${item.check_result ?? ""}); cleaned up on the line's next pass`
-        : `waits for its working session's post-deploy check (hwt line release) since ${item.checking_since ?? since ?? "?"}: ${checkList(item)}`;
-      return shown(`merged (${short(sha)}) and deployed; ${wait}`, deploy ? { deploy } : {});
-    }
     case "cleaning":
       return shown(`merged (${short(sha)}) and deployed; cleaning up the worktree`);
     case "done": {
       const deploy = sha ? reads.deploy(sha) : undefined;
-      return shown(`merged (${short(sha)}) and finished${deploy ? `; ${deployWords(deploy)}` : ""}${item.check_result ? `; post-deploy check: ${item.check_result}` : ""}`, deploy ? { deploy } : {});
+      return shown(`merged (${short(sha)}) and finished${deploy ? `; ${deployWords(deploy)}` : ""}`, deploy ? { deploy } : {});
     }
     case "failed": {
       const deploy = sha ? reads.deploy(sha) : undefined;
-      const what = item.check_result && item.history?.at(-1)?.why?.startsWith("post-deploy check") ? "the post-deploy check found a problem" : "the deploy check failed";
-      return shown(`merged (${short(sha)}), but ${what}${why}; the worktree stays for a fix in a new PR`, deploy ? { deploy } : {});
+      return shown(`merged (${short(sha)}), but the deploy check failed${why}; the worktree stays for a fix in a new PR`, deploy ? { deploy } : {});
     }
     case "returned":
       return shown(`not merged: returned to its working session${why}; it queues again with hwt line add once fixed`);

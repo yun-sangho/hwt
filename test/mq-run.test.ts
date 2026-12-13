@@ -1,8 +1,8 @@
-// End-to-end tests of the merge queue runner: approvals, deploy checks, mq show, post-deploy checks.
+// End-to-end tests of the merge queue runner: approvals, deploy checks, mq show, checks listed in [merged].
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, queueRepo } from "./helpers.ts";
+import { CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, queueRepo, completeNativeMerge } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -284,7 +284,7 @@ describe("merge queue runner", () => {
     });
   });
 
-  describe("post-deploy check", () => {
+  describe("checks after the deploy", () => {
     const inboxTexts = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x)).filter((x) => x.wake !== false).map((x) => x.text as string);
     /** A worktree made with the main's --verify, queued with the working session's --post-deploy. */
     const checked = (branch: string, n: number, verify: string[], post: string[]) => {
@@ -299,82 +299,48 @@ describe("merge queue runner", () => {
       return { wt, add };
     };
 
-    test("waits for the working session's release, without holding up the queue", () => {
-      config({ mainSession: true });
+    test("no wait after the deploy: it is cleaned up, and the main's [merged] lists both kinds of check", () => {
+      config({ mainSession: true, mergeLine: { verify: "true" } });
       sh(["git", "push", "-q", "origin", "main"]);
       const a = checked("feat/a", 1, ["login works", "old data shows"], ["migration ran"]);
       expect(a.add.after_deploy).toBe("verify: login works | old data shows; post-deploy: migration ran");
       expect(item("feat/a")).toMatchObject({ verify: ["login works", "old data shows"], post_deploy: ["migration ran"] });
-      work("feat/b", 2);
-      expect(run().merged).toEqual(["feat/a"]);
-      expect(item("feat/a")).toMatchObject({ state: "checking" });
-      // a's check doesn't hold up b: it is brought up to date and merged while a is still being checked.
-      expect(item("feat/b")).toMatchObject({ state: "updating" });
-      setFake((s) => void (s.prs![2]!.checks = "pass"));
-      run();
-      expect(item("feat/b")).toMatchObject({ state: "done" });
-      expect(item("feat/a")).toMatchObject({ state: "checking" });
-      expect(existsSync(a.wt)).toBe(true);
-      // The main checkout is on the merged base already.
-      expect(existsSync(join(repo, "feat-a"))).toBe(true);
-      // No live working session here (--no-space): the main hears it right away.
-      expect(inboxTexts().some((t) => t.startsWith("[check overdue]") && t.includes("no live working session"))).toBe(true);
-      // A working session can't queue the branch again while it is checked, nor change the main's criteria.
-      expect(hwt(["mq", "add", "--pr", "1"], { cwd: a.wt }).err).toContain("post-deploy check");
+      // A working session doesn't change the main's criteria.
       expect(hwt(["mq", "edit", item("feat/a").id, "--verify", "nothing"], { cwd: a.wt }).code).toBe(1);
-      // Released: the next run cleans it up and the main hears [merged].
-      expect(json(hwt(["mq", "release", "--result", "all three fine"], { cwd: a.wt })).released).toBe(item("feat/a").id);
-      run();
-      expect(item("feat/a")).toMatchObject({ state: "done", check_result: "all three fine" });
+      // Another runner (the daemon, say): the owning main hears [merged].
+      expect(json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } })).merged).toEqual(["feat/a"]);
+      expect(item("feat/a")).toMatchObject({ state: "done" });
+      expect(item("feat/a").history.map((h: { to: string }) => h.to)).toEqual(["queued", "merging", "verifying", "cleaning", "done"]);
       expect(existsSync(a.wt)).toBe(false);
-    });
-
-    test("release --defer: what can't be seen yet goes to the main as tasks, and the worktree is still cleaned up", () => {
-      config({ mainSession: true });
-      sh(["git", "push", "-q", "origin", "main"]);
-      const a = checked("feat/a", 1, ["page loads", "nightly record at 23:59"], ["works in the next app build"]);
-      run();
-      expect(item("feat/a")).toMatchObject({ state: "checking" });
-      // problem takes no --defer
-      expect(hwt(["mq", "problem", "x", "--defer", "y"], { cwd: a.wt }).code).toBe(1);
-      const r = json(hwt(["mq", "release", "--result", "page loads", "--defer", "nightly record at 23:59", "--defer", "works in the next app build"], { cwd: a.wt }));
-      expect(r.released).toBe(item("feat/a").id);
-      expect(r.deferred.map((d: { check: string }) => d.check)).toEqual(["nightly record at 23:59", "works in the next app build"]);
-      const tasks = ledger().tasks.filter((t: { id: string }) => r.deferred.some((d: { task: string }) => d.task === t.id));
-      expect(tasks).toHaveLength(2);
-      const owner = ledger().worktrees["feat/a"].owner;
-      expect(owner).toBeTruthy();
-      for (const t of tasks) expect(t).toMatchObject({ state: "queued", owner, branch: null });
-      expect(tasks[0].title).toContain("nightly record at 23:59");
-      expect(tasks[0].title).toContain("PR #1");
-      // Another runner (the daemon, say): the owning main hears [merged] with the deferred checks.
-      const report = json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } }));
-      expect(report.deferred_tasks.map((d: { id: string }) => d.id)).toEqual(r.deferred.map((d: { task: string }) => d.task));
-      expect(item("feat/a")).toMatchObject({ state: "done", check_result: "page loads" });
-      expect(item("feat/a").deferred).toHaveLength(2);
-      expect(existsSync(a.wt)).toBe(false);
-      // Cleanup closes the branch's own task, not the deferred ones.
-      expect(ledger().tasks.filter((t: { id: string; state: string }) => r.deferred.some((d: { task: string }) => d.task === t.id) && t.state === "queued")).toHaveLength(2);
       const merged = inboxTexts().find((t) => t.startsWith("[merged]") && t.includes("feat/a"));
-      expect(merged).toContain(`${r.deferred[0].task}: nightly record at 23:59`);
-      expect(merged).toContain(`${r.deferred[1].task}: works in the next app build`);
-    });
-
-    test("a problem fails it, keeps the worktree and wakes the main; an overdue check tells the main once", () => {
-      config({ mainSession: true, mergeQueue: { checkTimeout: 0 } });
-      sh(["git", "push", "-q", "origin", "main"]);
-      const a = checked("feat/a", 1, [], ["push still sends"]);
-      run();
-      expect(item("feat/a")).toMatchObject({ state: "checking" });
-      const p = json(hwt(["mq", "problem", "no push arrives on Android"], { cwd: a.wt }));
-      expect(p.state).toBe("failed");
-      expect(item("feat/a")).toMatchObject({ state: "failed", check_result: "no push arrives on Android" });
-      expect(inboxTexts().some((t) => t.startsWith("[post-deploy problem]") && t.includes("no push arrives on Android"))).toBe(true);
-      run();
-      expect(existsSync(a.wt)).toBe(true);
-      // The main may change the checks (say while approving): the lists are replaced.
+      expect(merged).toContain("check in production");
+      expect(merged).toContain("- (main's criterion) login works\n- (main's criterion) old data shows\n- (implementation risk) migration ran");
+      // The main still changes the lists (say while approving): they are replaced.
       const e = json(hwt(["mq", "edit", item("feat/a").id, "--post-deploy", "x", "--post-deploy", "y"], t1));
       expect(e.post_deploy).toEqual(["x", "y"]);
+    });
+
+    test("an item an older hwt left in checking is cleaned up, and [merged] carries its checks", () => {
+      config({ mainSession: true });
+      sh(["git", "push", "-q", "origin", "main"]);
+      const a = checked("feat/a", 1, ["page loads"], []);
+      // Merged and deployed by an older hwt, which then waited in checking.
+      const sha = completeNativeMerge(1, "feat/a");
+      const l = ledger();
+      Object.assign(l.merges.find((m: { branch: string }) => m.branch === "feat/a"), { state: "checking", sha, checking_since: "then" });
+      writeFileSync(join(repo, ".git", "hwt", "ledger.json"), JSON.stringify(l));
+      json(hwt(["mq", "run"], { env: { HC_TERMINAL_ID: "t9" } }));
+      expect(item("feat/a")).toMatchObject({ state: "done" });
+      expect(existsSync(a.wt)).toBe(false);
+      expect(inboxTexts().find((t) => t.startsWith("[merged]") && t.includes("feat/a"))).toContain("- (main's criterion) page loads");
+    });
+
+    test("line release and line problem (an older skill's answer) say the line no longer waits", () => {
+      for (const sub of ["release", "problem"]) {
+        const r = hwt(["line", sub, "x"], t1);
+        expect(r.code).toBe(1);
+        expect(r.err).toContain("the line no longer waits for post-deploy checks");
+      }
     });
   });
 

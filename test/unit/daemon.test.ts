@@ -22,12 +22,6 @@ describe("hasWork", () => {
     expect(hasWork(l(m("waiting_user", { approved: "now" })))).toBe(true);
   });
 
-  test("checking: work while it may run out of time or is released; none once overdue and not released", () => {
-    expect(hasWork(l(m("checking")))).toBe(true);
-    expect(hasWork(l(m("checking", { check_overdue: "then" })))).toBe(false);
-    expect(hasWork(l(m("checking", { check_overdue: "then", released: "now" })))).toBe(true);
-  });
-
   test("no merges, or any one item with work", () => {
     expect(hasWork(l())).toBe(false);
     expect(hasWork(l(m("done"), m("queued", { id: "M2" })))).toBe(true);

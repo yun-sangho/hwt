@@ -72,7 +72,7 @@ export function cmdNew(args: string[]): void {
   if (a.flag.light) warn("--light no longer does anything; it will be removed");
   let task = a.opt.task ?? "";
   const taskId = a.opt["task-id"];
-  // What must hold in production after the deploy: kept in the ledger (worktree, task), checked in [post-deploy check].
+  // What must hold in production after the deploy: kept in the ledger (worktree, task), listed in [merged] to the main.
   const verify = lines(a.opt.verify) ?? [];
   if (a.opt.until !== undefined && !a.opt.hold) die(`--until says when a --hold ends: ${NEW_USAGE}`);
   const until = a.opt.until !== undefined ? parseUntil(a.opt.until) : undefined;
