@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { parse } from "../args.ts";
 import { langFor } from "../config.ts";
 import { currentBranch, samePath, toplevel, touchedPaths } from "../git.ts";
-import { childKey, isGit, projectRoot, requireGit } from "../project.ts";
+import { childKey, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { readLedger, updateLedger, type Ledger, type MergeState } from "../ledger.ts";
 import { messages } from "../messages.ts";
@@ -44,7 +44,7 @@ export function cmdTask(args: string[]): void {
       const touches = a.opt.touches ?? "";
       let id = "";
       const asMain = actsAsMain(main);
-      const from = asMain ? "user" : childKey(main, readLedger(main)) || currentBranch();
+      const from = asMain ? "user" : childKey(main) || currentBranch();
       updateLedger(main, (l) => {
         id = freshId("T", l.tasks ?? []);
         const owner = (asMain ? selfId(l) : ownerOf(l, from)) || null;
@@ -66,9 +66,9 @@ export function cmdTask(args: string[]): void {
       const everyone = rest.includes("--every-main");
       const l = readLedger(main);
       const me = selfId(l);
-      // Overlaps come from git (what each worktree changed); a folder has none to compare.
+      // Overlaps come from git (what each worktree changed).
       const active = Object.entries(l.worktrees)
-        .filter(([, w]) => isGit(main) && w.state === "active" && w.kind !== "folder" && existsSync(w.path))
+        .filter(([, w]) => w.state === "active" && existsSync(w.path))
         .flatMap(([b, w]) => touchedPaths(w.path, main).map((path) => ({ branch: b, path })));
       return printJson(
         (l.tasks ?? [])
@@ -165,7 +165,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
   const [sub = "ls", ...rest] = args;
   const help = [sub, ...rest].some((x) => x === "--help" || x === "-h");
   if (sub === "daemon" && !help) return cmdDaemon(rest);
-  if (!help) requireGit(projectRoot(), "the merge line");
+  if (!help) projectRoot(); // outside a git repo: stops with NOT_GIT
   switch (sub) {
     case "--help":
     case "-h":

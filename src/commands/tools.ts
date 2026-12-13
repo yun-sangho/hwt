@@ -3,8 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../args.ts";
 import { langFor, mainConfig, userConfigPath, worktreesRoot, type RepoConfig } from "../config.ts";
-import { currentBranch, gitOut, realpath, samePath, toplevel } from "../git.ts";
-import { childKey, isGit, projectRoot } from "../project.ts";
+import { currentBranch, gitOut, samePath, toplevel } from "../git.ts";
+import { childKey, isGit, NOT_GIT, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
 import { readLedger, stateDir, unackedInbox } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
@@ -12,7 +12,7 @@ import { claimMain, isMainSessionRepo, mainId, owns } from "../session.ts";
 import { basename, die, has, printJson, run, runOut, warn } from "../util.ts";
 import { liveDaemon, serviceInstalled } from "../daemon.ts";
 import { hookPreToolUse } from "./peek.ts";
-import { claudeDir, claudeHooksMissing, codexBlockInstalled, codexDir, ourSkill } from "./install.ts";
+import { claudeDir, claudeHooksMissing, ourSkill } from "./install.ts";
 import { factsSummary, shownNotes } from "./session.ts";
 import { ledgerDrift } from "../drift.ts";
 
@@ -49,9 +49,8 @@ export function guessSetup(has: (file: string) => boolean): { setup: string; fro
 
 export function cmdInit(args: string[]): void {
   const a = parse(args, { opts: ["setup", "lang"], flags: ["main-session", "force"] }, INIT_USAGE);
-  // A plain folder works too: its .hwt.json makes it the project for everything below it.
-  const main = isGit(process.cwd()) ? projectRoot() : realpath(process.cwd());
-  if (isGit(main) && !samePath(toplevel(), main)) die("run hwt init in the main checkout");
+  const main = projectRoot();
+  if (!samePath(toplevel(), main)) die("run hwt init in the main checkout");
   const f = join(main, ".hwt.json");
   if (existsSync(f) && !a.flag.force) die(`${f} exists (pass --force to rewrite it)`);
   const cfg: RepoConfig = { version: 1 };
@@ -112,10 +111,6 @@ export function cmdDoctor(): void {
       ? `skill, SessionStart and PreToolUse hooks in ${claudeDir()}`
       : `${ourSkill(skill) ? "" : "no hwt skill; "}${missing.map((m) => `no ${m}; `).join("")}run: hwt install claude`);
   }
-  if (has("codex") || existsSync(codexDir())) {
-    const ok = ourSkill(join(codexDir(), "skills", "hwt", "SKILL.md")) && codexBlockInstalled();
-    add("codex integration", ok, false, ok ? `skill and AGENTS.md block in ${codexDir()}` : "run: hwt install codex");
-  }
   {
     const d = liveDaemon();
     const svc = process.platform === "darwin" && serviceInstalled();
@@ -125,7 +120,8 @@ export function cmdDoctor(): void {
   }
   add("user config", true, false, existsSync(userConfigPath()) ? userConfigPath() : `${userConfigPath()} (none, defaults)`);
 
-  {
+  if (!isGit(process.cwd())) add("repo config", true, false, NOT_GIT);
+  else {
     const main = projectRoot();
     const f = join(main, ".hwt.json");
     let detail = "none (defaults; hwt init writes one)";
@@ -133,7 +129,7 @@ export function cmdDoctor(): void {
     if (existsSync(f)) {
       try {
         const c = JSON.parse(readFileSync(f, "utf8")) as RepoConfig & { teardown?: string };
-        detail = `${f}: ${c.mainSession ? "main-session workflow" : "worktrees only"}${c.setup ? `, setup: ${c.setup}` : ""}${isGit(main) ? "" : " (plain folder: children share it)"}`;
+        detail = `${f}: ${c.mainSession ? "main-session workflow" : "worktrees only"}${c.setup ? `, setup: ${c.setup}` : ""}`;
         if (c.teardown) {
           ok = false;
           detail += `; "teardown" is ignored (hwt rm doesn't run it): reclaim with the repo's gc after rm`;
@@ -302,17 +298,15 @@ export async function cmdHook(args: string[]): Promise<void> {
       } catch {}
     }
     process.chdir(cwd);
+    // Outside a git repo (a plain folder) hwt has nothing to say: stay silent.
+    if (!isGit(cwd) || !toplevel()) return;
     const main = projectRoot();
-    const git = isGit(main);
-    if (git && !toplevel()) return;
-    // A plain folder takes part only when configured, or when this session is a child hwt started there
-    // (so a session in any other folder doesn't leave a ledger behind).
-    if (!isMainSessionRepo(main) && (git || !process.env.HWT_CHILD)) return;
+    if (!isMainSessionRepo(main)) return;
     const m = messages(langFor(main));
     const self = selfCommand();
     const id = session || mainId();
     const l0 = readLedger(main);
-    const key = childKey(main, l0);
+    const key = childKey(main);
     // A child whose session became a main (hwt claim there) starts as a main again when resumed.
     const promoted = !!key && !!l0.worktrees[key]?.self_main && (!id || !!l0.mains[id]);
     if (!key || promoted) {
@@ -324,8 +318,8 @@ export async function cmdHook(args: string[]): Promise<void> {
       const others = Object.keys(l.mains).filter((x) => x !== id).length;
       const shown = shownNotes(main, l, { all: false, me: id });
       const hidden = shown.hiddenCount;
-      const drift = ledgerDrift(l, id, { git, main });
-      const intro = m.sessionStartMain(basename(main) + (promoted ? ` (${git ? "worktree" : "child"} ${git ? basename(l.worktrees[key]!.path) : key})` : ""), claimed);
+      const drift = ledgerDrift(l, id, { main });
+      const intro = m.sessionStartMain(basename(main) + (promoted ? ` (worktree ${basename(l.worktrees[key]!.path)})` : ""), claimed);
       const brief = fitBrief(intro, {
         me: id || null,
         other_mains: others,
@@ -348,11 +342,8 @@ export async function cmdHook(args: string[]): Promise<void> {
         ...(hidden ? { notes_hidden: hidden, notes_hidden_by: shown.hidden } : {}),
       }, shown.notes.map((n) => (n.from_worktree ? { ...n, text: `(via ${n.from_worktree}) ${n.text}` } : n)));
       process.stdout.write(`${intro}\n${JSON.stringify(brief)}\n`);
-    } else if (git) {
-      process.stdout.write(m.sessionStartWorker(basename(main), basename(toplevel()!), currentBranch(), self) + "\n");
     } else {
-      const w = l0.worktrees[key]!;
-      process.stdout.write(`${m.sessionStartWorker(basename(main), key, "-", self)}\n${m.folderChild(key, w.path)}\n`);
+      process.stdout.write(m.sessionStartWorker(basename(main), basename(toplevel()!), currentBranch(), self) + "\n");
     }
   } catch {
     // Never fail a session start.

@@ -61,7 +61,7 @@ ${asset("linux", "x64")}
       hwt needs the Herdr app (herdr-app and hc) running for \`hwt new\`.
       Give your agents the hwt skill and session-start wiring, then check:
 
-        hwt install all --lang en    # or ko; claude | codex | all
+        hwt install claude --lang en    # or ko; Codex: see the README
         hwt doctor
     EOS
   end

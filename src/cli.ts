@@ -8,7 +8,6 @@ import { cmdDoctor, cmdHook, cmdInit, cmdShellInit } from "./commands/tools.ts";
 import { cmdInstall, cmdUninstall } from "./commands/install.ts";
 import { cmdPeek } from "./commands/peek.ts";
 import { cmdFact } from "./commands/fact.ts";
-import { cmdDone } from "./commands/done.ts";
 import { cmdCleanup } from "./commands/cleanup.ts";
 import { HwtError } from "./util.ts";
 
@@ -16,9 +15,8 @@ const HELP = `hwt ${pkg.version}: git worktrees as Herdr spaces
 
 Worktrees
   hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T]
-                   [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--dir D] [--no-space]
+                   [--task-id ID] [--hold REASON [--until U]] [--resume-from ID [--fork]] [--no-space]
                    [--no-hooks] [--over-limit]
-                   (plain folder, no git: the child opens in the folder or --dir, no checkout)
   hwt rm [<branch>] [-f] [-D] [--kill-agents [--no-ask]] [--release-hold [--person-said-done TEXT]] [--task done|drop]
   hwt hold <worktree|branch> REASON [--until merged|reviewed|DATE|<n>d] | hold --release <worktree|branch> [--person-said-done TEXT]
   hwt ls
@@ -33,9 +31,6 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
   hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B] [--replaces N] [--from W] TEXT|ls [--grep W]|--drop N
-  hwt done [TEXT]  a working session's work ended without a PR: wakes its main with what is still only in the
-                   worktree (uncommitted, unpushed, not in the base); the main asks the person whether to remove it.
-                   hwt tell "[done] TEXT" does the same
   hwt cleanup --ok | --keep "WHY"
                    a working session's answer to [cleanup check] (sent before its worktree goes: the merge line's
                    cleanup, hwt rm --kill-agents): --keep when something of its work is outside the worktree
@@ -54,7 +49,8 @@ Setup
   hwt init [--main-session] [--setup CMD] [--lang en|ko]
   hwt doctor
   hwt shell-init zsh|bash|fish
-  hwt install|uninstall claude|codex|all [--lang en|ko] [--dry-run]   skill + hooks (session start; hc read → hwt peek)
+  hwt install|uninstall claude [--lang en|ko] [--dry-run]   skill + hooks (session start; hc read → hwt peek)
+                   (Codex: no install; README "Codex" says what to copy)
   hwt hook session-start|pre-tool-use
 
 stdout is JSON (status, ls-style lists pretty-printed); progress goes to stderr.
@@ -75,7 +71,6 @@ async function main(argv: string[]): Promise<void> {
     case "mains": return cmdMains(args);
     case "main": return cmdMain();
     case "tell": return cmdTell(args);
-    case "done": return cmdDone(args);
     case "cleanup": return cmdCleanup(args);
     case "inbox": return cmdInbox(args);
     case "ack": return cmdAck(args);

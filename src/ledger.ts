@@ -1,4 +1,4 @@
-// Main-session state, kept in <git common dir>/hwt/ (a plain folder's: ~/.local/state/hwt/projects/…), shared by
+// Main-session state, kept in <git common dir>/hwt/, shared by
 // every checkout and never committed:
 //   ledger.json  {mains, notes, worktrees, tasks, merges}   rewritten under a lock (the one before: ledger.json.bak)
 //   inbox.jsonl  one line per `hwt tell` (worker → its main), appended, never rewritten
@@ -10,7 +10,7 @@
 // The format is the one the original zsh hwt wrote, so both can read the same ledger.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isGit, stateDirFor } from "./project.ts";
+import { stateDirFor } from "./project.ts";
 import { rememberRepo } from "./repos.ts";
 import { die, shQuote, sleepMs } from "./util.ts";
 import type { AfterMergeRecord } from "./aftermerge.ts";
@@ -62,8 +62,6 @@ export interface WorktreeRecord {
   verify?: string[];
   /** Its PR, once the working session queued it (hwt line add --pr): the Herdr space is named "pr-<n> <title>". */
   pr?: number;
-  /** "folder": a child in a plain folder, no checkout of its own. Default: a git worktree. */
-  kind?: "worktree" | "folder";
   /** The Herdr space hwt opened for it. */
   space?: string | null;
   created: string;
@@ -100,8 +98,6 @@ export interface WorktreeRecord {
   cleanup_ask?: CleanupAsk;
   /** Holds released (hold --release, rm --release-hold): what was held, and what the person said, if given. */
   hold_released?: { at: string; hold: string; until?: string; person_said?: string; talk?: string }[];
-  /** Its working session said the work ended without a PR (hwt done): when, its summary, the message to the main. */
-  done?: { at: string; summary: string; inbox: string };
   /** hwt sync found this branch's PR merged outside the line while the worktree is still open. */
   pr_merged?: number;
   /** That PR's head when it merged (hwt sync), to tell later work on the branch from the merged one. */
@@ -315,7 +311,7 @@ export interface InboxMessage {
 
 const empty = (): Ledger => ({ mains: {}, notes: [], worktrees: {} });
 
-/** <git common dir>/hwt in a repo; a folder under ~/.local/state/hwt for a plain folder (see project.ts). */
+/** <git common dir>/hwt (see project.ts). */
 export function stateDir(main: string, create = true): string {
   return stateDirFor(main, create);
 }
@@ -382,7 +378,7 @@ export function updateLedger(main: string, change: (l: Ledger) => void): Ledger 
     if (existsSync(f)) copyFileSync(f, f + ".bak");
     renameSync(tmp, f);
     // The merge-line daemon looks at every git repo whose ledger hwt writes.
-    if (isGit(main)) rememberRepo(main);
+    rememberRepo(main);
     return l;
   } finally {
     try {
