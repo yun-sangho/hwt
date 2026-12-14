@@ -14,7 +14,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { langFor, mainConfig, warnRemovedLineKeys, type MergeApproval, type MergeQueueConfig } from "./config.ts";
+import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
 import { currentBranch, dirtyOn, git, gitOut } from "./git.ts";
 import * as herdr from "./herdr.ts";
 import { appendInbox, readLedger, updateLedger, type DeployCheckRun, type Ledger, type Merge, type MergeState, type MqLease, type Note, type AskReason } from "./ledger.ts";
@@ -592,7 +592,6 @@ type Progress = "next" | "restart" | PendingMerge;
  */
 export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "dirtyGrace">> & MergeQueueConfig & { requireChecks: boolean } {
   const line = mainConfig(main).mergeLine;
-  warnRemovedLineKeys(line);
   return {
     method: "squash",
     dirtyGrace: 300,

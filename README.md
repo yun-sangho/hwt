@@ -51,9 +51,25 @@ cp dist/hwt ~/.local/bin/
 ```sh
 hwt init                    # .hwt.json with a setup guessed from your lockfiles
 hwt init --main-session     # …and the main-session workflow
+hwt init --local …          # the same, in your personal file instead
 ```
 
-`.hwt.json`:
+Repo settings live in two files, read together:
+
+- `.hwt.json` in the main checkout: commit it when the team shares the setup.
+- `.git/hwt/config.json` (`<git common dir>/hwt/config.json`, next to the ledger): your own settings for
+  this repo. It sits outside every checkout, so it is never committed and needs no `.gitignore` or
+  `.git/info/exclude` entry.
+
+Each top-level key in the personal file replaces the same key in `.hwt.json` (a personal `mergeLine`
+replaces the whole committed `mergeLine`). When a worktree's branch has its own `.hwt.json`, its `setup` is
+used for that checkout, still under the personal file. `hwt doctor` shows which files it read and which keys
+came from each. A setting hwt no longer reads warns once, naming the file.
+
+To keep your personal settings in history anyway, keep the file in your dotfiles and link it:
+`ln -s ~/dotfiles/hwt/<repo>.json .git/hwt/config.json`. A link whose target is gone warns and is skipped.
+
+Both files take the same keys. `.hwt.json`:
 
 ```json
 {

@@ -5,7 +5,7 @@ description: Use when creating or removing git worktrees, or when working the ma
 
 # hwt
 
-`hwt` is on PATH; stdout is JSON. A **main session** talks with the person and hands work out; a **working session** works in one worktree its main made. The session-start hook says which you are. There can be several mains, each with its own worktrees. Full command reference, `.hwt.json` and how the merge line decides: README (`hwt --help` for usage).
+`hwt` is on PATH; stdout is JSON. A **main session** talks with the person and hands work out; a **working session** works in one worktree its main made. The session-start hook says which you are. There can be several mains, each with its own worktrees. Full command reference, `.hwt.json` (and the personal `.git/hwt/config.json` that overrides it) and how the merge line decides: README (`hwt --help` for usage).
 
 ## Rules
 

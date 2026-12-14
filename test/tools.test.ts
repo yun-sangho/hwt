@@ -1,6 +1,6 @@
 // End-to-end tests of init/doctor/hooks, install, and what hwt says outside a git repo.
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dir, repo, env, sh, hwt, json, ledger, config, sandbox } from "./helpers.ts";
 
@@ -40,12 +40,28 @@ describe("tools", () => {
     expect(own.err).not.toContain("from");
   });
 
-  test("doctor reports required tools and the repo config", () => {
-    config({ mainSession: true });
+  test("init --local writes the personal file, outside the checkout, without .hwt.json in mergeApproval (merge order: test/unit/config.test.ts)", () => {
+    const r = hwt(["init", "--local", "--main-session", "--setup", "make"]);
+    const f = join(repo, ".git", "hwt", "config.json");
+    expect(json(r)).toMatchObject({ written: f, config: { setup: "make", mainSession: true, mergeApproval: { paths: [".github/workflows/**"] } } });
+    expect(JSON.parse(readFileSync(f, "utf8")).mainSession).toBe(true);
+    expect(existsSync(join(repo, ".hwt.json"))).toBe(false);
+    expect(hwt(["init", "--local"]).code).toBe(1);
+    expect(json(hwt(["init", "--main-session"])).config.mergeApproval.paths).toContain(".hwt.json");
+  });
+
+  test("doctor reports required tools and the repo config: the files read and which keys each gives", () => {
+    config({ mainSession: true, setup: "make" });
     const r = hwt(["doctor"]);
     const d = json(r);
     expect(d.ok).toBe(true);
     expect(d.checks.find((c: { name: string }) => c.name === "repo config")).toMatchObject({ ok: true });
+    mkdirSync(join(repo, ".git", "hwt"), { recursive: true });
+    writeFileSync(join(repo, ".git", "hwt", "config.json"), JSON.stringify({ setup: "bun install", lang: "ko" }));
+    const rc = json(hwt(["doctor"])).checks.find((c: { name: string }) => c.name === "repo config");
+    expect(rc.detail).toContain(`read ${join(repo, ".hwt.json")}, ${join(repo, ".git", "hwt", "config.json")}`);
+    expect(rc.detail).toContain("keys from .hwt.json: mainSession; .git/hwt/config.json: setup, lang");
+    expect(rc.detail).toContain("setup: bun install");
   });
 
   test("hook session-start: main and worker briefings, silent elsewhere", () => {
