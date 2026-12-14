@@ -1,8 +1,10 @@
-// Settings, in three layers: built-in defaults < user config (~/.config/hwt/config.json) < repo (.hwt.json).
-// Environment variables win over all of them (HWT_ROOT, HWT_AGENT, HWT_LANG).
-import { existsSync, readFileSync } from "node:fs";
+// Settings, in layers: built-in defaults < user config (~/.config/hwt/config.json) < repo (.hwt.json, committed)
+// < personal repo config (<git common dir>/hwt/config.json, never committed). The two repo files merge key by key
+// at the top level. Environment variables win over all of them (HWT_ROOT, HWT_AGENT, HWT_LANG).
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { gitCommonDir } from "./git.ts";
 import { expandHome, warn } from "./util.ts";
 
 export type Lang = "en" | "ko";
@@ -48,7 +50,7 @@ export interface MergeQueueConfig {
   batch?: boolean | number;
 }
 
-/** .hwt.json at the repo root. */
+/** .hwt.json at the repo root, or the personal <git common dir>/hwt/config.json. */
 export interface RepoConfig {
   version?: number;
   /** Runs once in a checkout `hwt new` creates, before the agent starts. */
@@ -78,7 +80,11 @@ export interface UserConfig {
 }
 
 function readJson<T>(path: string): T | null {
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) {
+    // existsSync follows links: a link whose target is gone is there, but can't be read.
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) warn(`can't read ${path}: broken link`);
+    return null;
+  }
   try {
     return JSON.parse(readFileSync(path, "utf8")) as T;
   } catch {
@@ -101,35 +107,88 @@ const REMOVED_KEYS: Record<string, string> = {
   "notes.hideAfterDays": "notes are no longer hidden; the briefing carries the --keep notes and the newest others (hwt note --drop <n> the ones no longer true)",
   "holds.askAfterDays": "a hold lasts until hwt hold --release or hwt rm --release-hold",
 };
-let warnedKeys = false;
 
-/** Warns once per process about .hwt.json settings that are no longer read. */
-function warnRemovedKeys(raw: Record<string, unknown> | null): void {
-  if (warnedKeys || !raw) return;
-  const found = Object.keys(REMOVED_KEYS).filter((k) => {
+/** mergeLine settings hwt no longer reads, and what to do instead. */
+const REMOVED_LINE_KEYS: Record<string, string> = {
+  deploy: 'the built-in deploy check is gone: use a mergeLine.verify script (README "Deploy check")',
+  requireChecks: "a PR with no CI checks reported waits when the repo has .github/workflows",
+  ignoreChecks: "every check counts",
+  updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
+  cleanupAsk: "cleanup no longer asks the working session ([cleanup check]); a worktree whose agent session is still open stays, and the main asks the person",
+  checkTimeout: "the line no longer waits for post-deploy checks: [merged] lists them to the main",
+};
+
+/** Files already warned about, so each warns once per process. */
+const warned = new Set<string>();
+
+/** Warns once per process per file about settings in it that are no longer read. <label> names the file. */
+function warnRemovedKeys(raw: Record<string, unknown> | null, path: string, label: string): void {
+  if (!raw || warned.has(path)) return;
+  warned.add(path);
+  for (const k of Object.keys(REMOVED_KEYS)) {
     const [g, key] = k.split(".") as [string, string];
     const v = raw[g];
-    return !!v && typeof v === "object" && key in v;
-  });
+    if (!!v && typeof v === "object" && key in v) warn(`${label} ${k} is no longer read: ${REMOVED_KEYS[k]}. Remove it`);
+  }
   // The merge line's settings were "mergeQueue" before: unread, a repo would merge with none of them.
-  const oldLine = "mergeQueue" in raw;
-  if (!found.length && !oldLine) return;
-  warnedKeys = true;
-  for (const k of found) warn(`.hwt.json ${k} is no longer read: ${REMOVED_KEYS[k]}. Remove it`);
-  if (oldLine) warn(`.hwt.json mergeQueue is no longer read: rename it to mergeLine`);
+  if ("mergeQueue" in raw) warn(`${label} mergeQueue is no longer read: rename it to mergeLine`);
+  const line = raw.mergeLine;
+  if (!line || typeof line !== "object") return;
+  for (const k of Object.keys(REMOVED_LINE_KEYS)) {
+    if (k in line) warn(`${label} mergeLine.${k} is no longer read: ${REMOVED_LINE_KEYS[k]}. Remove it`);
+  }
 }
 
-/** The main checkout's .hwt.json. Only this copy decides mainSession and mergeApproval. */
+const commonDirs = new Map<string, string | null>();
+
+/** The personal repo config: <git common dir>/hwt/config.json, next to the ledger and outside every checkout. */
+export function localConfigPath(main: string): string | null {
+  if (!commonDirs.has(main)) commonDirs.set(main, gitCommonDir(main));
+  const common = commonDirs.get(main);
+  return common ? join(common, "hwt", "config.json") : null;
+}
+
+/** One repo config file hwt read. */
+export interface RepoConfigFile {
+  path: string;
+  /** How warnings and doctor name it: relative to the main checkout when inside it. */
+  label: string;
+  config: RepoConfig;
+}
+
+/** The repo config files that exist, committed .hwt.json first, then the personal file that overrides it. */
+export function repoConfigFiles(main: string): RepoConfigFile[] {
+  const paths = [join(main, ".hwt.json"), localConfigPath(main)].filter((p): p is string => !!p);
+  const files: RepoConfigFile[] = [];
+  for (const path of paths) {
+    const rel = relative(main, path);
+    const label = rel.startsWith("..") ? path : rel;
+    const raw = readJson<RepoConfig>(path);
+    warnRemovedKeys(raw as Record<string, unknown> | null, path, label);
+    if (raw) files.push({ path, label, config: raw });
+  }
+  return files;
+}
+
+/** Later files win, whole top-level keys at a time (a personal mergeLine replaces the committed one). */
+export function mergeRepoConfigs(files: RepoConfigFile[]): RepoConfig {
+  return Object.assign({}, ...files.map((f) => f.config)) as RepoConfig;
+}
+
+/** The repo's settings: the main checkout's .hwt.json under the personal file. Only these decide mainSession and mergeApproval. */
 export function mainConfig(main: string): RepoConfig {
-  const raw = readJson<RepoConfig>(join(main, ".hwt.json"));
-  warnRemovedKeys(raw as Record<string, unknown> | null);
-  return raw ?? {};
+  return mergeRepoConfigs(repoConfigFiles(main));
 }
 
-/** A checkout's own .hwt.json if it has one, else the main checkout's (for setup). */
+/**
+ * For setup: a checkout's own .hwt.json if it has one (its branch may change setup), else the main checkout's;
+ * the personal file overrides either, since it is the person's for every checkout of the repo.
+ */
 export function checkoutConfig(wt: string, main: string): RepoConfig {
   const own = readJson<RepoConfig>(join(wt, ".hwt.json"));
-  return own ?? mainConfig(main);
+  if (!own) return mainConfig(main);
+  const local = repoConfigFiles(main).filter((f) => f.path !== join(main, ".hwt.json"));
+  return mergeRepoConfigs([{ path: join(wt, ".hwt.json"), label: ".hwt.json", config: own }, ...local]);
 }
 
 /** Herdr's own New worktree destination, so hwt checkouts land next to the ones made in the app. */
@@ -168,24 +227,4 @@ export function activeLimit(m: unknown): number | null {
     }
   }
   return typeof max === "number" && max > 0 ? max : null;
-}
-
-/** mergeLine settings hwt no longer reads, and what to do instead. */
-const REMOVED_LINE_KEYS: Record<string, string> = {
-  deploy: 'the built-in deploy check is gone: use a mergeLine.verify script (README "Deploy check")',
-  requireChecks: "a PR with no CI checks reported waits when the repo has .github/workflows",
-  ignoreChecks: "every check counts",
-  updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
-  cleanupAsk: "cleanup no longer asks the working session ([cleanup check]); a worktree whose agent session is still open stays, and the main asks the person",
-  checkTimeout: "the line no longer waits for post-deploy checks: [merged] lists them to the main",
-};
-let warnedRemoved = false;
-
-/** Warns once per process about mergeLine settings that are no longer read. */
-export function warnRemovedLineKeys(line: object | undefined): void {
-  if (warnedRemoved || !line) return;
-  const found = Object.keys(REMOVED_LINE_KEYS).filter((k) => k in line);
-  if (!found.length) return;
-  warnedRemoved = true;
-  for (const k of found) warn(`.hwt.json mergeLine.${k} is no longer read: ${REMOVED_LINE_KEYS[k]}. Remove it`);
 }

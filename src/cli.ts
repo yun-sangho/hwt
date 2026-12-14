@@ -40,7 +40,7 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...   (a main's: what [merged] lists to check in production)
 
 Setup
-  hwt init [--main-session] [--setup CMD] [--lang en|ko]
+  hwt init [--local] [--main-session] [--setup CMD] [--lang en|ko]
   hwt doctor
   hwt shell-init zsh|bash|fish
   hwt install|uninstall claude [--lang en|ko] [--dry-run]   skill + hooks (session start; hc read → hwt peek)

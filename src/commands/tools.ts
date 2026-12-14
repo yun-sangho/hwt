@@ -1,8 +1,8 @@
 // hwt init / doctor / shell-init / hook session-start
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parse } from "../args.ts";
-import { langFor, mainConfig, userConfigPath, worktreesRoot, type RepoConfig } from "../config.ts";
+import { langFor, localConfigPath, mainConfig, mergeRepoConfigs, repoConfigFiles, userConfigPath, worktreesRoot, type RepoConfig } from "../config.ts";
 import { currentBranch, gitOut, samePath, toplevel } from "../git.ts";
 import { childKey, isGit, NOT_GIT, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
@@ -16,7 +16,7 @@ import { claudeDir, claudeHooksMissing, ourSkill } from "./install.ts";
 import { shownNotes } from "./session.ts";
 import { ledgerDrift } from "../drift.ts";
 
-const INIT_USAGE = "hwt init [--main-session] [--setup CMD] [--lang en|ko] [--force]";
+const INIT_USAGE = "hwt init [--local] [--main-session] [--setup CMD] [--lang en|ko] [--force]";
 
 /**
  * Lockfiles in the repo root, one group per ecosystem, first match wins inside a group. A group counts only
@@ -48,24 +48,28 @@ export function guessSetup(has: (file: string) => boolean): { setup: string; fro
 }
 
 export function cmdInit(args: string[]): void {
-  const a = parse(args, { opts: ["setup", "lang"], flags: ["main-session", "force"] }, INIT_USAGE);
+  const a = parse(args, { opts: ["setup", "lang"], flags: ["local", "main-session", "force"] }, INIT_USAGE);
   const main = projectRoot();
   if (!samePath(toplevel(), main)) die("run hwt init in the main checkout");
-  const f = join(main, ".hwt.json");
+  // --local: the personal file, outside every checkout, so it is never committed.
+  const local = a.flag.local === true;
+  const f = local ? localConfigPath(main)! : join(main, ".hwt.json");
   if (existsSync(f) && !a.flag.force) die(`${f} exists (pass --force to rewrite it)`);
   const cfg: RepoConfig = { version: 1 };
   const guess = a.opt.setup === undefined ? guessSetup((f) => existsSync(join(main, f))) : undefined;
   const setup = a.opt.setup ?? guess?.setup;
   if (setup) cfg.setup = setup;
-  if (guess) warn(`setup: ${guess.setup} (from ${guess.from.join(", ")}); change it in .hwt.json if that's wrong`);
+  if (guess) warn(`setup: ${guess.setup} (from ${guess.from.join(", ")}); change it in ${f} if that's wrong`);
   if (a.flag["main-session"]) {
     cfg.mainSession = true;
-    cfg.mergeApproval = { paths: [".github/workflows/**", ".hwt.json"], maxLines: 400 };
+    // A committed .hwt.json is a merge-line setting a PR can change; the personal file is not in any PR.
+    cfg.mergeApproval = { paths: local ? [".github/workflows/**"] : [".github/workflows/**", ".hwt.json"], maxLines: 400 };
   }
   if (a.opt.lang) {
     if (a.opt.lang !== "en" && a.opt.lang !== "ko") die("--lang is en or ko");
     cfg.lang = a.opt.lang;
   }
+  mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify(cfg, null, 2) + "\n");
   printJson({ written: f, config: cfg });
 }
@@ -123,18 +127,30 @@ export function cmdDoctor(): void {
   if (!isGit(process.cwd())) add("repo config", true, false, NOT_GIT);
   else {
     const main = projectRoot();
-    const f = join(main, ".hwt.json");
-    let detail = "none (defaults; hwt init writes one)";
-    let ok = true;
-    if (existsSync(f)) {
+    const paths = [join(main, ".hwt.json"), localConfigPath(main)].filter((p): p is string => !!p);
+    const bad: string[] = [];
+    for (const p of paths) {
+      if (!existsSync(p)) continue;
       try {
-        const c = JSON.parse(readFileSync(f, "utf8")) as RepoConfig;
-        detail = `${f}: ${c.mainSession ? "main-session workflow" : "worktrees only"}${c.setup ? `, setup: ${c.setup}` : ""}`;
+        JSON.parse(readFileSync(p, "utf8"));
       } catch (e) {
-        ok = false;
-        detail = `${f}: ${e}`;
+        bad.push(`${p}: ${e}`);
       }
     }
+    const files = repoConfigFiles(main);
+    const c = mergeRepoConfigs(files);
+    // Which file each top-level key comes from: the last one that has it.
+    const from = new Map<string, string>();
+    for (const file of files) for (const k of Object.keys(file.config)) from.set(k, file.label);
+    const keys = files.map((file) => {
+      const mine = [...from].filter(([, l]) => l === file.label).map(([k]) => k);
+      return `${file.label}: ${mine.length ? mine.join(", ") : "(all overridden)"}`;
+    });
+    const ok = !bad.length;
+    let detail = files.length
+      ? `${c.mainSession ? "main-session workflow" : "worktrees only"}${c.setup ? `, setup: ${c.setup}` : ""}; read ${files.map((file) => file.path).join(", ")}; keys from ${keys.join("; ")}`
+      : "none (defaults; hwt init writes .hwt.json to commit, hwt init --local a personal one)";
+    if (bad.length) detail = `${bad.join("; ")}${files.length ? `; ${detail}` : ""}`;
     add("repo config", ok, false, detail);
     try {
       const l = readLedger(main);
