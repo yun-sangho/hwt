@@ -94,7 +94,7 @@ else if (args[0] === "api" && args[1] === "graphql") {
       statusCheckRollup: pr.rollup ?? (pr.checks === "none" ? [] : [{ name: "ci", conclusion: pr.checks === "pass" ? "SUCCESS" : pr.checks === "fail" ? "FAILURE" : "", state: pr.checks === "pending" ? "PENDING" : "" }]),
     });
   } else if (sub === "merge") {
-    if (pr.state !== "OPEN" || pr.checks !== "pass") process.exit(1);
+    if (pr.state !== "OPEN" || (pr.checks !== "pass" && pr.checks !== "none")) process.exit(1);
     // A branch that requires a merge queue: gh pr merge adds the PR to it.
     if (pr.mergeQueue) {
       pr.mergeQueue = "queued";

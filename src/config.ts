@@ -111,7 +111,7 @@ const REMOVED_KEYS: Record<string, string> = {
 /** mergeLine settings hwt no longer reads, and what to do instead. */
 const REMOVED_LINE_KEYS: Record<string, string> = {
   deploy: 'the built-in deploy check is gone: use a mergeLine.verify script (README "Deploy check")',
-  requireChecks: "a PR with no CI checks reported waits when the repo has .github/workflows",
+  requireChecks: "a PR with no CI checks reported waits when a workflow in .github/workflows runs for PRs",
   ignoreChecks: "every check counts",
   updateBehind: "a PR that is only behind merges as it is, updated only when GitHub requires it",
   cleanupAsk: "cleanup no longer asks the working session ([cleanup check]); a worktree whose agent session is still open stays, and the main asks the person",

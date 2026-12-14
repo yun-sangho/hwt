@@ -11,7 +11,7 @@
 //   cleanup  removes the worktree unless something in it isn't safe to lose: a hold, work after the merged head,
 //             or a live agent session (the main asks the person whether to close it). Kept or not, everything else
 //             (remote branch, gc, fast-forward, task) is done, and [merged] says why a worktree stayed.
-import { existsSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { langFor, mainConfig, type MergeApproval, type MergeQueueConfig } from "./config.ts";
@@ -587,8 +587,62 @@ export type PendingMerges = Map<string, PendingMerge>;
 type Progress = "next" | "restart" | PendingMerge;
 
 /**
- * mergeLine with its defaults. requireChecks is not a setting: a PR with no CI checks reported waits when the repo
- * has .github/workflows (right after a push, GitHub shows no checks until CI starts).
+ * Whether a workflow file runs for a PR, read from its on: triggers. pull_request, pull_request_target and
+ * merge_group do; so does push, unless its filters keep it off PR branches: branches listing only plain names (the
+ * long-lived branches, such as main) or tags alone. null when the file doesn't read as a workflow.
+ */
+export function workflowRunsOnPr(text: string): boolean | null {
+  let doc: unknown;
+  try {
+    doc = Bun.YAML.parse(text);
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc) || !("on" in doc)) return null;
+  const on = (doc as { on: unknown }).on;
+  const events: [string, unknown][] =
+    typeof on === "string" ? [[on, null]]
+    : Array.isArray(on) && on.every((e) => typeof e === "string") ? on.map((e) => [e, null])
+    : on && typeof on === "object" && !Array.isArray(on) ? Object.entries(on)
+    : [];
+  if (!events.length) return null;
+  return events.some(([event, filter]) => {
+    if (["pull_request", "pull_request_target", "merge_group"].includes(event)) return true;
+    if (event !== "push") return false;
+    if (!filter || typeof filter !== "object") return true;
+    const f = filter as Record<string, unknown>;
+    if (f["branches-ignore"] !== undefined) return true;
+    const branches = f.branches;
+    if (branches === undefined) return f.tags === undefined && f["tags-ignore"] === undefined;
+    const names = typeof branches === "string" ? [branches] : branches;
+    return !Array.isArray(names) || !names.every((b) => typeof b === "string" && /^[\w.\/-]+$/.test(b));
+  });
+}
+
+/**
+ * Whether the repo has a workflow that runs for a PR (see workflowRunsOnPr), so a PR with no checks reported yet
+ * is waiting for CI to start. A file that doesn't read counts as one that does.
+ */
+export function prCiExpected(main: string): boolean {
+  let files: string[];
+  try {
+    files = readdirSync(join(main, ".github", "workflows")).filter((f) => /\.ya?ml$/.test(f));
+  } catch {
+    return false;
+  }
+  return files.some((f) => {
+    try {
+      return workflowRunsOnPr(readFileSync(join(main, ".github", "workflows", f), "utf8")) !== false;
+    } catch {
+      return true;
+    }
+  });
+}
+
+/**
+ * mergeLine with its defaults. requireChecks is not a setting: a PR with no CI checks reported waits when a workflow
+ * in .github/workflows runs for PRs (right after a push, GitHub shows no checks until CI starts). Workflows that run
+ * only on main, on tags or on deployments never report on a PR, so the line doesn't wait for them.
  */
 export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "method" | "verifyTimeout" | "cleanup" | "maxUpdates" | "dirtyGrace">> & MergeQueueConfig & { requireChecks: boolean } {
   const line = mainConfig(main).mergeLine;
@@ -599,7 +653,7 @@ export function queueConfig(main: string): Required<Pick<MergeQueueConfig, "meth
     cleanup: true,
     maxUpdates: 3,
     ...line,
-    requireChecks: existsSync(join(main, ".github", "workflows")),
+    requireChecks: prCiExpected(main),
   };
 }
 
