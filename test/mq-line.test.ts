@@ -405,6 +405,18 @@ describe("merge queue runner", () => {
     expect(run().merged).toEqual(["feat/n"]);
   });
 
+  test("with workflows that run only on main, a PR with no checks merges: no CI will report on it", () => {
+    sh(["mkdir", "-p", ".github/workflows"]);
+    writeFileSync(join(repo, ".github", "workflows", "build.yml"), "on:\n  push:\n    branches: [main]\n");
+    writeFileSync(join(repo, ".github", "workflows", "deploy.yml"), "on: deployment\n");
+    sh(["git", "add", "-A"]);
+    sh(["git", "commit", "-qm", "ci"]);
+    sh(["git", "push", "-q", "origin", "main"]);
+    work("feat/m", 1);
+    checks(1, "none");
+    expect(run().merged).toEqual(["feat/m"]);
+  });
+
   test("a working session can't run the queue", () => {
     const wt = work("feat/w", 1);
     expect(hwt(["line", "run"], { cwd: wt }).err).toContain("main session's");
