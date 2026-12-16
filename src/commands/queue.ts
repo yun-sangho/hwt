@@ -127,6 +127,14 @@ const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        line approve <id>... | --all-waiting [--why T] | return <id> <what to fix> | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
+/**
+ * How a merge-line runner (hwt line run, or the daemon's worker) removes a merged worktree. The runner already kept
+ * any worktree whose session is open and not stopped (keepSession), so what reaches here closes its stopped sessions too.
+ */
+function removeMerged(main: string): (branch: string) => void {
+  return (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true });
+}
+
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
   let found: Merge | undefined;
   updateLedger(main, (l) => {
@@ -308,7 +316,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         timeout: Number(a.opt.timeout ?? 3600),
         dryRun: !!a.flag["dry-run"],
         by,
-        remove: (branch) => void removeWorktree(main, branch, { deleteBranch: true, killAgents: true }),
+        remove: removeMerged(main),
       });
       return printJson(report, true);
     }
@@ -478,7 +486,7 @@ function cmdDaemon(args: string[]): void | Promise<void> {
       // Started by the daemon, one per repo with work: one pass over that repo's queue.
       const main = rest[0];
       if (!main) die("usage: hwt line daemon worker <repo>");
-      return runWorker(main, (branch) => void removeWorktree(main, branch, { deleteBranch: true }));
+      return runWorker(main, removeMerged(main));
     }
     case "status": {
       const d = liveDaemon();

@@ -59,6 +59,16 @@ describe("merge queue runner", () => {
       expect(ledger().worktrees["feat/t"].state).not.toBe("active");
     });
 
+    test("the daemon's worker, its session open and stopped, nothing left: the worktree and the session go", () => {
+      const wt = session("feat/t", 1, "live", "done");
+      const r = hwt(["line", "daemon", "worker", repo], t1);
+      expect(r.code).toBe(0);
+      expect(item("feat/t").state).toBe("done");
+      expect(r.err).not.toContain("hwt rm failed");
+      expect(existsSync(wt)).toBe(false);
+      expect(twState()).toBe("exited");
+    });
+
     test("its session open with no status hc can read: kept, and the main hears why", () => {
       const wt = session("feat/t", 1, "live", "");
       expect(run().merged).toEqual(["feat/t"]);
