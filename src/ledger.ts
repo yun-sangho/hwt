@@ -99,7 +99,7 @@ export interface Task {
 export type MergeState =
   | "queued" // waiting its turn
   | "updating" // the runner brought the PR up to date with its base; waiting for CI again
-  | "waiting_user" // needs the person's yes (hwt line approve)
+  | "waiting_user" // ready: waits for its main's decision (hwt line approve | hwt line return)
   | "merging"
   | "verifying" // merged; the repo's deploy check runs
   | "cleaning" // verified; worktree, agent and branches go
@@ -116,7 +116,7 @@ export interface MergeEvent {
   why: string | null;
 }
 
-/** Why the line asks: a mergeApproval path or line count, a --ask-merge note, branch protection. */
+/** Why the main asks the person too (a mergeApproval path or line count, a --ask-merge note), or GitHub's branch protection. */
 export interface AskReason {
   kind: "path" | "lines" | "note" | "protection";
   text: string;
@@ -155,9 +155,9 @@ export interface Merge {
   approved_why?: string;
   /** What was approved: the patch id of the PR's change (base...head). A different change asks again. */
   approved_patch?: string;
-  /** The patch id the person was asked about ([merge approval]); approve records it. */
+  /** The patch id the main was asked about ([merge decision]); approve records it. */
   asked_patch?: string;
-  /** Why it was asked about ([merge approval]): mergeApproval paths or lines, a --ask-merge note, branch protection. */
+  /** Why the person is asked too ([merge decision]): mergeApproval paths or lines, a --ask-merge note; branch protection. */
   ask_reasons?: AskReason[];
   /** When the runner first saw its worktree dirty or with unpushed commits (cleared once it is clean and pushed). */
   dirty_since?: string;

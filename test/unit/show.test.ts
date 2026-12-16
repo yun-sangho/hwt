@@ -47,13 +47,13 @@ describe("showMerge: in line", () => {
     expect(previewed).toBe(false);
   });
 
-  test("waiting for the person: the approve command, and the why", () => {
+  test("waiting for its main's decision: the approve and return commands, and the why", () => {
     const s = show(l([m({ state: "waiting_user", why: "db/**: db/m.sql" })]), "1");
     expect(s).toMatchObject({ state: "waiting_user", merged: false });
-    expect(s!.line).toBe("not merged: waits for the person's approval (hwt line approve M1): db/**: db/m.sql");
+    expect(s!.line).toBe(`not merged: ready, waits for its main's decision (hwt line approve M1 --why "…" | hwt line return M1 "what to fix"): db/**: db/m.sql`);
   });
 
-  test("approved ahead while it waited for the person: in line, not asking again", () => {
+  test("approved ahead while it waited for its main: in line, not asking again", () => {
     expect(show(l([m({ state: "waiting_user", approved: "now" })]), "M1")!.line).toStartWith("not merged: approved; in line (place 1)");
   });
 

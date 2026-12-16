@@ -194,11 +194,12 @@ describe("main-session workflow", () => {
     const add = json(hwt(["line", "add", "schema", "change"], { cwd: wt }));
     expect(add).toMatchObject({ branch: "feat/m", state: "queued" });
     let n = json(hwt(["line", "next"])).next;
-    expect(n.checks).toMatchObject({ approval: "user", approval_why: ["db/**: db/schema.sql"], ahead: 1, behind: 0, conflict: false, ready: true });
+    expect(n.checks).toMatchObject({ approval_why: ["db/**: db/schema.sql"], files: 1, ahead: 1, behind: 0, conflict: false, ready: true });
     expect(n.may_merge).toBe(false);
     hwt(["line", "set", add.merge, "waiting_user", "--why", "schema"]);
     expect(json(hwt(["line", "next"])).waiting_user[0]).toMatchObject({ id: add.merge });
-    hwt(["line", "approve", add.merge]);
+    expect(hwt(["line", "approve", add.merge]).err).toContain("ask the person first");
+    hwt(["line", "approve", add.merge, "--why", "the person: ok"]);
     n = json(hwt(["line", "next"])).next;
     expect(n.may_merge).toBe(true);
     hwt(["line", "set", add.merge, "merging"]);

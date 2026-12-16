@@ -97,15 +97,22 @@ export const pr = (n: number, head: string, checks: FakePr["checks"] = "pass") =
     s.prs = { ...s.prs, [n]: { head, base: "main", state: "OPEN", checks } };
   });
 export const checks = (n: number, c: FakePr["checks"]) => setFake((s) => void (s.prs![n]!.checks = c));
-/** A worktree owned by t1 with one pushed commit and a PR. */
-export const work = (branch: string, n: number, file = branch.replace("/", "-"), body = "x\n") => {
+/** The main approves the change a line add queued (hwt line approve, no --why). */
+export const approve = (add: { out: string }) => hwt(["line", "approve", json(add).merge], t1);
+/**
+ * A worktree owned by t1 with one pushed commit and a PR, in line. Its main approves the change ahead (hwt line
+ * approve, no --why), unless ask: a change under mergeApproval isn't approved that way, so the line asks about it.
+ */
+export const work = (branch: string, n: number, file = branch.replace("/", "-"), body = "x\n", o: { ask?: boolean } = {}) => {
   const wt = json(hwt(["new", branch, "--no-space"], t1)).path;
   writeFileSync(join(wt, file), body);
   sh(["git", "add", "."], wt);
   sh(["git", "commit", "-qm", branch], wt);
   sh(["git", "push", "-q", "-u", "origin", branch], wt);
   pr(n, branch);
-  expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt }).code).toBe(0);
+  const add = hwt(["line", "add", "--pr", String(n)], { cwd: wt });
+  expect(add.code).toBe(0);
+  if (!o.ask) approve(add);
   return wt;
 };
 export const originMain = (f: string) => sh(["git", "-C", origin, "show", `main:${f}`]);

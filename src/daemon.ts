@@ -47,7 +47,7 @@ export function liveDaemon(): DaemonInfo | null {
   return Date.now() - d.beat < Math.max(3 * d.interval * 1000, 10 * 60_000) ? d : null;
 }
 
-/** Work the daemon would do in this repo now. waiting_user without approval waits for a person. */
+/** Work the daemon would do in this repo now. waiting_user without approval waits for its main. */
 export function hasWork(l: Ledger): boolean {
   return (l.merges ?? []).some(
     (x) => IN_FLIGHT.includes(x.state) || x.state === "queued" || x.state === "updating" || (x.state === "waiting_user" && !!x.approved),

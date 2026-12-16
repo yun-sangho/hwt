@@ -6,14 +6,14 @@ import { langFor } from "../config.ts";
 import { currentBranch, samePath, toplevel, touchedPaths } from "../git.ts";
 import { childKey, isGit, projectRoot } from "../project.ts";
 import * as herdr from "../herdr.ts";
-import { readLedger, updateLedger, type MergeState } from "../ledger.ts";
-import { messages } from "../messages.ts";
-import { basename, die, freshId, lines, pidAlive, printJson, shortId, stamp } from "../util.ts";
+import { appendInbox, readLedger, updateLedger, type MergeState } from "../ledger.ts";
+import { messages, personReasons } from "../messages.ts";
+import { basename, die, freshId, inboxId, lines, pidAlive, printJson, shortId, stamp } from "../util.ts";
 import { tell } from "./session.ts";
 import { followBranch } from "../session.ts";
 import { removeWorktree } from "./worktree.ts";
 import {
-  blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
+  approvalHolds, blockedBy, checkList, IN_FLIGHT, leaseLive, move, mqChecks, nextSeq, OPEN, openPrFor, ordered, prHeadBranch, previewQueue, runQueue, STATES, uniqueId, WAITING, type PreviewEntry,
 } from "../mq.ts";
 import type { Merge } from "../ledger.ts";
 import { actsAsMain, mainOnly, ownerOf, owns, selfId } from "../session.ts";
@@ -124,7 +124,7 @@ const MQ_USAGE = `hwt line add [--pr N] [--after b1,b2] [--priority N] [TEXT]
        line ls [--all] | next | log <id> | show <id|pr|branch>
        line run [--watch] [--interval S] [--timeout S] [--dry-run]
        line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-       line approve <id>... | --all-waiting [--why T] | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]`;
+       line approve <id>... | --all-waiting [--why T] | return <id> <what to fix> | edit <id> [--verify C]... [--post-deploy C]... | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]`;
 
 /** Find item <id>, change it under the ledger lock, or die when there is none. */
 function withItem(main: string, id: string, change: (m: Merge) => void): Merge {
@@ -285,7 +285,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
         {
           ...(busy ? { busy } : {}),
           next: next && planned && checks
-            ? { ...next, checks, plan: planned.step, may_merge: checks.approval === "auto" || next.approved != null }
+            ? { ...next, checks, plan: planned.step, may_merge: approvalHolds(next, checks) }
             : null,
           waiting_user: ordered(l)
             .filter((m) => m.state === "waiting_user" && owns(me, ownerOf(l, m.branch)))
@@ -325,25 +325,32 @@ export function cmdMq(args: string[]): void | Promise<void> {
       return printJson({ id: m.id, branch: m.branch, pr: m.pr, state: m.state, history: m.history ?? [] }, true);
     }
     case "approve": {
+      // The main's yes for the change as it is (its patch id). A change under mergeApproval (or a --ask-merge note)
+      // needs the person's yes first: --why carries it. hwt can't check that the person said it; the main asks.
       const usage = "hwt line approve <id>... | --all-waiting [--why TEXT]";
       const a = parse(rest, { opts: ["why"], flags: ["all-waiting"] }, usage);
       const main = projectRoot();
       const l = readLedger(main);
       const me = selfId(l);
       const by = me || "user";
+      const mm = messages(langFor(main));
       // --all-waiting: every item of mine the person was asked about and hasn't answered yet.
       const ids = a.flag["all-waiting"]
         ? (l.merges ?? []).filter((m) => m.state === "waiting_user" && !m.approved && owns(me, ownerOf(l, m.branch))).map((m) => m.id)
         : [...new Set(a.pos)];
       if (!a.flag["all-waiting"] && !ids.length) die(`usage: ${usage}`);
       if (a.flag["all-waiting"] && a.pos.length) die(`give ids or --all-waiting, not both; usage: ${usage}`);
-      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; error?: string };
+      type Result = { id: string; branch?: string; state?: MergeState; approved?: true; person?: string; error?: string };
       const results: Result[] = ids.map((id) => {
         const before = (l.merges ?? []).find((m) => m.id === id);
         if (!before) return { id, error: `no merge request ${id}` };
         if (!OPEN.includes(before.state)) return { id, branch: before.branch, state: before.state, error: `not open (${before.state})` };
-        // The approval is for the change the person was asked about (or, approved ahead, the change as it is now).
-        const patch = before.asked_patch ?? mqChecks(main, before, l).patch;
+        // The approval is for the change the main was asked about (or, approved ahead, the change as it is now).
+        const asked = before.state === "waiting_user" && before.asked_patch;
+        const now = asked ? null : mqChecks(main, before, l);
+        const patch = asked || now!.patch;
+        const person = personReasons(asked ? (before.ask_reasons ?? []) : now!.approval_reasons);
+        if (person.length && !a.opt.why) return { id, branch: before.branch, state: before.state, error: mm.askPersonFirst(id, person) };
         const item = withItem(main, id, (m) => {
           const why = a.opt.why ?? "";
           Object.assign(m, { approved: stamp(), approved_why: why });
@@ -351,7 +358,7 @@ export function cmdMq(args: string[]): void | Promise<void> {
           else delete m.approved_patch;
           if (m.state === "waiting_user") move(m, "queued", by, `approved${why ? `: ${why}` : ""}`);
         });
-        return { id, branch: item.branch, state: item.state, approved: true };
+        return { id, branch: item.branch, state: item.state, approved: true, ...(person.length ? { person: `mergeApproval: recorded as the person's yes (${a.opt.why})` } : {}) };
       });
       // One id as before: an unknown one is an error.
       if (!a.flag["all-waiting"] && ids.length === 1 && results[0]!.error) die(results[0]!.error);
@@ -366,6 +373,29 @@ export function cmdMq(args: string[]): void | Promise<void> {
       });
       if (results.some((r) => r.error)) process.exitCode = 1;
       return;
+    }
+    case "return": {
+      // The main sends a PR in line back to its working session with what to fix: [merge returned], as the line does.
+      const usage = "hwt line return <id> <what to fix>";
+      const main = projectRoot();
+      if (!actsAsMain(main)) die("line return is a main session's");
+      const [id, ...why] = rest;
+      const text = why.join(" ").trim();
+      if (!id || !text) die(`usage: ${usage}`);
+      const mm = messages(langFor(main));
+      const item = withItem(main, id, (m) => {
+        if (!WAITING.includes(m.state)) die(`${id} is ${m.state}: only an item in line (${WAITING.join(", ")}) goes back`);
+        move(m, "returned", selfId(readLedger(main)) || "user", text);
+      });
+      const msg = `${mm.tags.returned} ${item.id} ${item.branch}: ${text}. ${mm.requeue}`;
+      const agent = herdr.agentIn(item.path)?.address;
+      const delivered = !!agent && herdr.send(agent, msg);
+      // Also in the worktree's own log (hwt inbox --log there), for a session that wasn't live.
+      appendInbox(main, { id: inboxId(), at: stamp(), from: "", name: "", branch: item.branch, path: item.path, session: "", wake: false, worktree: true, text: msg });
+      return printJson({
+        id: item.id, branch: item.branch, state: item.state, delivered,
+        ...(delivered ? {} : { note: `no live session in ${basename(item.path)}: reopen it (hwt new ${item.branch} --resume-from <session>) or hwt send it later` }),
+      });
     }
     case "release":
     case "problem":

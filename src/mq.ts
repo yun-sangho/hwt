@@ -4,6 +4,9 @@
 //   blocked   an item waits while a branch in its `after` hasn't merged.
 //   states    only the moves in MOVES are allowed; every move is kept in the item's history.
 //   plan      a pure function from an item and its checks to the next step (merge, update, wait, return, ask).
+//   decision  the line never merges on its own: a PR ready to merge waits (waiting_user) for its main's decision,
+//             [merge decision], until hwt line approve (bound to the change's patch id) or hwt line return. A change
+//             under mergeApproval (or a --ask-merge note) is one the main asks the person about before approving.
 //   runner    `hwt line run`: one runner per repo at a time (a lease in the ledger).
 //   batch     mergeLine.batch: merge every ready PR in a pass, then one deploy check for them all.
 //   checks    an item's verify (the main's criteria, hwt new --verify) and post_deploy (the working session's,
@@ -113,6 +116,7 @@ export interface PrInfo {
   base: string | null;
   head: string | null;
   ref: PullRequestRef | null;
+  title: string | null;
 }
 
 export interface Checks {
@@ -126,12 +130,15 @@ export interface Checks {
   ahead: number;
   behind: number;
   pr: PrInfo | null;
+  /** Files changed (base...head). */
+  files: number;
+  /** Lines changed, files matching mergeApproval.ignore aside. */
   lines: number;
-  approval: "auto" | "user";
+  /** Why the person is asked too (mergeApproval paths or lines, a --ask-merge note); empty: the main decides alone. */
   approval_why: string[];
-  /** approval_why by kind: a mergeApproval path or line count, a --ask-merge note, branch protection. */
+  /** approval_why by kind. */
   approval_reasons: AskReason[];
-  /** The change's patch id (base...head), when it needs the person's approval: what an approval is for. */
+  /** The change's patch id (base...head): what an approval is for. */
   patch: string | null;
   ready: boolean;
 }
@@ -198,7 +205,7 @@ export function ciOf(rollup: Record<string, unknown>[]): Pick<PrInfo, "ci" | "fa
 
 export function prInfo(main: string, pr: number): PrInfo | null {
   if (!has("gh")) return null;
-  const v = readGhJson(main, ["pr", "view", String(pr), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup,baseRefName,headRefOid,id,url"]);
+  const v = readGhJson(main, ["pr", "view", String(pr), "--json", "state,mergeable,mergeStateStatus,statusCheckRollup,baseRefName,headRefOid,id,url,title"]);
   if (!v || typeof v.state !== "string" || typeof v.mergeable !== "string") return null;
   const rollup: unknown = v.statusCheckRollup ?? [];
   if (!Array.isArray(rollup) || !rollup.every(isObject)) return null;
@@ -212,6 +219,7 @@ export function prInfo(main: string, pr: number): PrInfo | null {
     base: nonemptyString(v.baseRefName),
     head: nonemptyString(v.headRefOid),
     ref: pullRequestRef(v),
+    title: nonemptyString(v.title),
   };
 }
 
@@ -303,7 +311,7 @@ export function ignoreMatcher(globs: string[]): (path: string) => boolean {
 }
 
 /**
- * Why a change needs the person's yes: it touches a mergeApproval path, changes more than mergeApproval.maxLines
+ * Why the main asks the person too before approving a change: it touches a mergeApproval path, changes more than mergeApproval.maxLines
  * lines (files matching mergeApproval.ignore aside), or a note holds its branch. files: git diff --name-only;
  * numstat: git diff --numstat (added, deleted, path per line).
  */
@@ -334,9 +342,8 @@ export function approvalReasons(
 
 /**
  * Checks per item: worktree clean, unpushed commits, commits ahead of the base, behind it, conflicts with it
- * now (git merge-tree), PR state and CI (with gh), and who may merge: "user" when it touches a mergeApproval
- * path, changes more than mergeApproval.maxLines lines (files matching mergeApproval.ignore aside), or a note holds
- * its branch (hwt note --branch B --ask-merge).
+ * now (git merge-tree), PR state and CI (with gh), the change's size and patch id, and whether the person is asked
+ * too (approvalReasons).
  */
 export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">, l = readLedger(main)): Checks {
   const prj = m.pr ? prInfo(main, m.pr) : null;
@@ -356,11 +363,10 @@ export function mqChecks(main: string, m: Pick<Merge, "branch" | "pr" | "path">,
   const { lines, reasons } = approvalReasons(mainConfig(main).mergeApproval ?? {}, files, numstat, l.notes, m.branch);
   const why = reasons.map((r) => r.text);
   return {
-    base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, lines,
-    approval: why.length ? "user" : "auto",
+    base, head: headOid, conflict, dirty, unpushed, ahead, behind, pr: prj, files: files.length, lines,
     approval_why: why,
     approval_reasons: reasons,
-    patch: why.length ? patchId(main, base, head) : null,
+    patch: patchId(main, base, head),
     ready: !conflict && dirty !== true && ahead > 0 && (prj === null || (prj.state === "OPEN" && prj.ci === "pass")),
   };
 }
@@ -372,7 +378,7 @@ type QueueStep =
   | { act: "update"; why: string }
   | { act: "wait"; why: string; holds?: true; computing?: true }
   | { act: "blocked"; why: string }
-  | { act: "ask"; why: string; patch?: string | null; reasons?: AskReason[] }
+  | { act: "ask"; why: string; patch?: string | null; reasons?: AskReason[]; changed?: true }
   | { act: "return"; why: string; rebase?: boolean }
   | { act: "merged_elsewhere" }
   | { act: "drop"; why: string };
@@ -395,9 +401,12 @@ export const holdsTurn = (s: Step) => s.act === "update" || (s.act === "wait" &&
  * updated only when GitHub requires it (mergeStateStatus BEHIND).
  *
  * turn (default true): the item is at the head of the line (see holdsTurn): only then is a branch that is to be
- * updated updated; otherwise it waits, and is updated once, when its turn comes. A change that needs the person is
- * asked about as it is (CI passed, no conflict), behind or not: the approval holds for the change (patch id), so
- * an update afterwards doesn't undo it.
+ * updated updated; otherwise it waits, and is updated once, when its turn comes.
+ *
+ * Nothing merges without its main's approval (hwt line approve, for this change's patch id): where it would merge,
+ * it asks instead. A change the person is asked about too (mergeApproval, a --ask-merge note) is asked about as it
+ * is (CI passed, no conflict), behind or not, since the person may take a while: the approval holds for the change,
+ * so an update afterwards doesn't undo it.
  *
  * settling: the worktree has been dirty (or has unpushed commits) for less than mergeLine.dirtyGrace: it waits
  * instead of going back.
@@ -428,7 +437,9 @@ export function plan(
     return { act: "return", why: `conflicts with ${c.base}: rebase and push`, rebase: true };
   }
   if (c.pr.ci === "fail") return { act: "return", why: `CI failed: ${c.pr.failing.join(", ")}` };
-  const ask = c.approval === "user" && !approvalHolds(m, c);
+  const approved = approvalHolds(m, c);
+  // The person is asked too: asked as it is, before any update.
+  const ask = !approved && c.approval_reasons.length > 0;
   // A PR that is only behind merges as it is (no update, so no new CI run), unless GitHub requires branches up to
   // date (BEHIND). The conflict check above runs against the base as it is now, so a base that moved is checked
   // again before the merge.
@@ -445,16 +456,17 @@ export function plan(
   // runner looks again shortly in the same run (see runQueue) rather than leaving them to the next round.
   if (c.pr.mergeable === "UNKNOWN") return { act: "wait", why: COMPUTING_WAIT, computing: true, ...holds };
   if (c.pr.ci === null && o.requireChecks) return { act: "wait", why: "no CI checks reported yet", ...holds };
-  // The person is asked only about a change that can merge as it is (no conflict, CI passed on its own head):
-  // an approval is never followed by a return for CI. Approved ahead (line approve before the ask), it holds.
-  if (ask) {
-    const changed = m.approved ? "changed since it was approved; " : "";
-    return { act: "ask", why: changed + c.approval_why.join("; "), patch: c.patch, reasons: c.approval_reasons };
+  // The main is asked only about a change that can merge as it is (no conflict, CI passed on its own head): an
+  // approval is never followed by a return for CI. Approved ahead (line approve before the ask), it holds.
+  const blocked = c.pr.mergeStateStatus === "BLOCKED";
+  const protection: AskReason[] = blocked ? [{ kind: "protection", text: "branch protection blocks the merge (review?)" }] : [];
+  if (!approved) {
+    const reasons = [...c.approval_reasons, ...protection];
+    const changed = m.approved ? "changed since it was approved" : "";
+    const why = [changed, ...reasons.map((r) => r.text)].filter(Boolean).join("; ") || "ready to merge";
+    return { act: "ask", why, patch: c.patch, reasons, ...(m.approved ? { changed: true as const } : {}) };
   }
-  if (c.pr.mergeStateStatus === "BLOCKED") {
-    const why = "branch protection blocks the merge (review?)";
-    return { act: "ask", why, reasons: [{ kind: "protection", text: why }] };
-  }
+  if (blocked) return { act: "ask", why: protection[0]!.text, patch: c.patch, reasons: protection };
   return { act: "merge" };
 }
 
@@ -1059,7 +1071,23 @@ export function runQueue(main: string, o: RunOptions): RunReport {
     }
   };
 
-  const step = (x: Merge, s: QueueStep): Progress => {
+  /** [merge decision] to the owning main (awake): what it looks at to approve or return the PR. */
+  const askMain = (x: Merge, s: Extract<QueueStep, { act: "ask" }>, c?: Checks) => {
+    const l = readLedger(main);
+    const owner = ownerOf(l, x.branch);
+    const task = (l.tasks ?? []).find((t) => t.branch === x.branch);
+    const text = m.decisionRequest({
+      id: x.id, branch: x.branch, pr: x.pr, title: c?.pr?.title ?? l.worktrees[x.branch]?.title ?? null,
+      files: c?.files ?? null, lines: c?.lines ?? null, task: task ? `${task.id} ${task.title}` : null,
+      checks: checkList(x), notes: l.notes.filter((n) => n.branch === x.branch).map((n) => n.text),
+      reasons: s.reasons ?? [], changed: !!s.changed,
+    });
+    // No main to hear it: it waits in line all the same, and shows in hwt status once a main is back.
+    if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
+    else warn(text);
+  };
+
+  const step = (x: Merge, s: QueueStep, c?: Checks): Progress => {
     switch (s.act) {
       case "merge": {
         moveItem(x.id, "merging", null);
@@ -1097,24 +1125,16 @@ export function runQueue(main: string, o: RunOptions): RunReport {
         return "next";
       case "ask":
         if (x.state !== "waiting_user") {
-          const reasons = s.reasons ?? [];
           moveItem(x.id, "waiting_user", s.why, (y) => {
-            // An approval of another change no longer holds; the person is asked about this one.
+            // An approval of another change no longer holds; the main decides on this one.
             delete y.approved;
             delete y.approved_why;
             delete y.approved_patch;
             if (s.patch) y.asked_patch = s.patch;
             else delete y.asked_patch;
-            y.ask_reasons = reasons;
+            y.ask_reasons = s.reasons ?? [];
           });
-          const lNow = readLedger(main);
-          const owner = ownerOf(lNow, x.branch);
-          const checks = checkList(x);
-          const text = `${m.tags.approval} ${x.id} ${x.branch}${x.pr ? ` PR #${x.pr}` : ""}: ${s.why} — hwt line approve ${x.id}` +
-            (checks ? ` (to check in production after the deploy, listed again in [merged]: ${checks}; change with hwt line edit ${x.id} --verify … --post-deploy …)` : "") +
-            (reasons.length ? `\n${m.approvalReasons(reasons)}` : "");
-          if (owner) notifyMain(main, owner, { branch: x.branch, path: x.path, text, wake: true });
-          else warn(text);
+          askMain(x, s, c);
         }
         return "next";
       case "drop":
@@ -1165,7 +1185,7 @@ export function runQueue(main: string, o: RunOptions): RunReport {
       if (batching && s.act === "merge" && merges >= batchMax) s = { act: "wait", why: `batch is full (${batchMax})` };
       if (s.act === "wait" && s.computing) computing = true;
       if (s.act === "merge") merges++;
-      const progress = step(x, s);
+      const progress = step(x, s, c);
       if (progress === "restart") return progress;
       if (progress !== "next") pending.set(x.id, progress);
     }

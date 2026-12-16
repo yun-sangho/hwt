@@ -19,7 +19,7 @@ owning the worktrees it made: every agent in the main checkout is one. State liv
 restarted session picks up where the last one stopped. Writes take a lock and keep the ledger they replace as
 `ledger.json.bak`; a ledger hwt can't read stops the command rather than being read, and overwritten, as empty.
 
-Mains hear everything as it happens. Decisions (merge approvals, task proposals, unblocked tasks, a working
+Mains hear everything as it happens. Decisions (merge decisions, task proposals, unblocked tasks, a working
 session's `hwt tell`) wait for an ack; returns, rebase requests and a branch's first merge request are log
 entries, put in front of the main marked "FYI, nothing to do" (and kept in `hwt inbox --log`). Re-queuing the same
 branch after a return or failure stays in the log only. The PR, its review and fixes stay in the
@@ -87,7 +87,7 @@ Both files take the same keys. `.hwt.json`:
 | --- | --- |
 | `setup` | Runs once in a checkout `hwt new` creates, in the new space's terminal before the agent starts. Herdr starts that terminal through your login shell, so your PATH (nvm, …) is there. Failing setup is reported, never fatal. |
 | `mainSession` | `new`/`rm` only from a main session (the main checkout); working sessions report to their own main with `hwt tell`. |
-| `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
+| `mergeApproval` | Merges touching these `paths` globs, or bigger than `maxLines`, need the person's yes as well as the main's: `[merge decision]` tells the main to ask the person first, and `line approve` then needs `--why`. Files matching `ignore` (tests, snapshots, lockfiles; a glob without `/` also matches a file name in any folder) don't count toward `maxLines`; `paths` still applies to them. |
 | `mergeLine` | How `hwt line run` drains the line: `method` (squash), `verify` (deploy check: see [Deploy check](#deploy-check)), `verifyTimeout`, `cleanup` (true), `gc`, `maxUpdates` (3), `dirtyGrace` (300: seconds a PR whose worktree is dirty or unpushed waits before it goes back; 0 = at once), `base`, `batch` (false; true or a number: merge every ready PR, then one deploy check for them all with `HWT_MQ_SHAS/_PRS/_IDS/_BRANCHES`, oldest first; a failure fails the whole batch. Needs a deploy that ships every merged commit, not only the last push's diff). A PR with no CI checks reported yet waits when a workflow in `.github/workflows` runs for PRs (`on:` has `pull_request`, `pull_request_target` or `merge_group`, or a `push` not limited to plain branch names such as `main` or to tags; a file that does not parse counts as one that runs), and every check counts. |
 | `maxActive` | Most worktrees open at once (what the machine can run side by side). `hwt new` refuses past it unless `--over-limit`. It counts every worktree. |
 | `agent` | Default agent command for `hwt new`. |
@@ -188,22 +188,29 @@ hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | 
 hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>
 hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
 hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
-hwt line approve <id>... | --all-waiting [--why T] | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
+hwt line approve <id>... | --all-waiting [--why T] | return <id> <what to fix> | drop <id> [--why T] | prio <id> <n> | set <id> <state> [--why T] [--force]
 hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...
 ```
 
-The person is asked only once a PR could merge as it is: no conflict and its own CI passed. A failing CI
-returns it to its working session without a question, and CI still running waits, so an approval is never
-followed by a return for CI. Being behind the base doesn't hold the question back: the PR is asked about as it
-is, and if it needs an update, updated when its turn comes; the approval holds for its change across the update. `line approve` before the question (approving ahead) works too. Several at once:
-`hwt line approve <id> <id>...`, or `--all-waiting` for every item of yours waiting for the person; the JSON
-has one result per item.
+The line prepares merges; the owning main decides them. A PR that could merge (no conflict, its own CI passed,
+up to date if GitHub requires it) is not merged: it waits as `waiting_user` and its main gets `[merge decision]`
+with the PR's number and title, files and lines changed, the linked task, the `--verify`/`--post-deploy` checks,
+the branch's notes, and whether `mergeApproval` (or a `--ask-merge` note) applies and why. The main checks that the
+diff stays in the task's scope and agrees with the notes, then answers:
 
-Every `[merge approval]` says why it asks (`mergeApproval.paths` or `maxLines`, a `--ask-merge` note, branch
-protection).
+- `hwt line approve <id> --why "…"`: the line merges it on its next pass. Under `mergeApproval` the main asks the
+  person first and puts their yes in `--why` (required there; hwt can't check it, the main is trusted to ask).
+- `hwt line return <id> "what to fix"`: `returned`, and the working session gets `[merge returned]` with it.
 
-An approval holds for the change it was given to (its patch id): queued again after a rebase with the same
-change, a PR is not asked about again; once its change differs, it is.
+No answer, no main: it waits in line, never merged on its own; `hwt status` and the session-start briefing show it
+(`waiting_user`, and the `[merge decision]` in the inbox). A change under `mergeApproval` is asked about as it is,
+behind or not, so the person's answer and an update can overlap; others are asked once they could merge as they
+are. A failing CI returns a PR without a question, so an approval is never followed by a return for CI.
+`line approve` before the question (approving ahead) works too. Several at once: `hwt line approve <id> <id>...`,
+or `--all-waiting` for every item of yours waiting; the JSON has one result per item.
+
+An approval holds for the change it was given to (its patch id): updated or rebased with the same change, a PR is
+not asked about again; once its change differs, it is.
 
 A PR that is only behind the base (no conflict) merges as it is, without an update: `gh pr update-branch` makes a
 new commit and runs its CI from the start. The conflict check (`git merge-tree`) runs against the base as it is right
@@ -211,19 +218,19 @@ before each merge, so a base that moved meanwhile is checked again. It is update
 up to date (branch protection says BEHIND), and then only when its turn comes:
 at the head of the line, the next to merge. The rest wait
 ("behind; updated when its turn comes"), so each PR is usually updated once, right before it merges, instead of
-after every merge ahead of it. A PR already updated keeps its turn; one waiting for the person doesn't take one.
+after every merge ahead of it. A PR already updated keeps its turn; one waiting for a decision doesn't take one.
 The update is a `[base updated]` record in the working session's own log (`hwt inbox --log` in its worktree),
 not a message: there is nothing to do but `git pull` before committing more.
 
 The runner reads each PR's head on every pass, so a fix pushed while the PR is in line needs nothing else:
-`hwt line add` again for a branch that is still in line (queued, updating, waiting for the person) keeps the
+`hwt line add` again for a branch that is still in line (queued, updating, waiting for a decision) keeps the
 request as it is (`already_in_line: true`; only the note and `--post-deploy`, if given, change). Queuing again
 after a return or failure makes a new request that keeps the place in line, as before.
 `--pr N` must be the PR of the worktree's own branch: `line add` refuses another branch's PR (it would queue the wrong branch).
 
 The line doesn't check production itself: the main's criteria (`hwt new --verify`) and the working session's
 risks (`line add --post-deploy`) are listed in the owning main's `[merged]` under "check in production". The main
-checks them, hands them to a session, or records a task. `[merge approval]` lists them too; `hwt line edit <id> --verify … --post-deploy …`
+checks them, hands them to a session, or records a task. `[merge decision]` lists them too; `hwt line edit <id> --verify … --post-deploy …`
 (a main's) replaces the lists.
 
 Cleanup after a merge, and `hwt rm`, remove a worktree only when nothing in it can be lost. They leave one with
@@ -367,11 +374,11 @@ the background. Per item, each pass it plans one step:
 
 | step | when | then |
 | --- | --- | --- |
-| merge | CI passed, no conflict, approval not needed or given | `gh pr merge` (`mergeLine.method`), deploy check (`verify`), cleanup: `rm -D` (not a worktree kept as below), remote branch, `gc`, main checkout fast-forwarded, task `done` |
+| merge | CI passed, no conflict, its main approved this change | `gh pr merge` (`mergeLine.method`), deploy check (`verify`), cleanup: `rm -D` (not a worktree kept as below), remote branch, `gc`, main checkout fast-forwarded, task `done` |
 | update | GitHub requires branches up to date, behind, no conflict, head of the line | `gh pr update-branch`, CI again (up to `maxUpdates`, then return) |
 | wait | CI running, mergeability being computed, worktree dirty or unpushed (up to `dirtyGrace`), behind but not its turn | nothing; looks again |
 | blocked | an `--after` branch hasn't merged | nothing |
-| ask | `mergeApproval` paths or lines, an `--ask-merge` note, branch protection | `waiting_user`, `[merge approval]` to the owning main |
+| ask | it could merge but its main hasn't approved this change (under `mergeApproval` or a `--ask-merge` note: asked even while behind), or branch protection blocks it | `waiting_user`, `[merge decision]` to the owning main |
 | return | conflict, CI failed, still dirty after `dirtyGrace`, no PR | `returned`, `[rebase request]` / `[merge returned]` to the working session |
 
 A failed deploy check makes the item `failed`, keeps the worktree and sends the log to the working session, which
@@ -381,11 +388,11 @@ fixes it there and runs `line add` again.
 
 | tag | to | |
 | --- | --- | --- |
-| `[merge approval]` | owning main | waits for an ack |
+| `[merge decision]` | owning main | `line approve` or `line return` |
 | `[task proposal]` | main (a working session's `hwt task add`) | waits for an ack |
 | `[unblocked]` | main (an `after:` task's branch merged) | waits for an ack |
 | `[merged]` | owning main; the working session when cleanup kept its worktree | what to check in production, why a worktree stayed |
-| `[merge returned]`, `[rebase request]`, `[deploy failed]` | working session (its main: a log line; a failed `batch` check wakes it) | fix and `line add` again |
+| `[merge returned]`, `[rebase request]`, `[deploy failed]` | working session (`[merge returned]` also from `line return`) (its main: a log line; a failed `batch` check wakes it) | fix and `line add` again |
 | `[after merge]` | working session, at cleanup (its main reads it in `[merged]`) | work past the merged head; how to move it to a new PR |
 | `[merge request]` | owning main, as an FYI log entry (queued again after a return: log only) | a branch joined the line |
 | `[base updated]` | the working session's log only | `git pull` before committing more |

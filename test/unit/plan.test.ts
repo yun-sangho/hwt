@@ -6,13 +6,15 @@ import type { Ledger, Merge } from "../../src/ledger.ts";
 import { BEHIND_WAIT, COMPUTING_WAIT, blockedBy, holdsTurn, plan, settling, type Checks, type PrInfo } from "../../src/mq.ts";
 
 const merge = (m: Partial<Merge> = {}): Merge => ({ id: "M1", branch: "feat/a", pr: 1, path: "/wt", from: "t1", note: "", requested: "now", state: "queued", why: null, ...m });
-const prInfo = (p: Partial<PrInfo> = {}): PrInfo => ({ state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "pass", failing: [], base: "main", head: "abc", ref: null, ...p });
+/** Approved by its main for the change p1. */
+const ok = (m: Partial<Merge> = {}) => merge({ approved: "now", approved_patch: "p1", ...m });
+const prInfo = (p: Partial<PrInfo> = {}): PrInfo => ({ state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "pass", failing: [], base: "main", head: "abc", ref: null, title: null, ...p });
 const checks = (c: Partial<Checks> = {}, p: Partial<PrInfo> = {}): Checks => ({
-  base: "origin/main", head: "abc", conflict: false, dirty: false, unpushed: 0, ahead: 1, behind: 0, pr: prInfo(p), lines: 1,
-  approval: "auto", approval_why: [], approval_reasons: [], patch: null, ready: true, ...c,
+  base: "origin/main", head: "abc", conflict: false, dirty: false, unpushed: 0, ahead: 1, behind: 0, pr: prInfo(p), files: 1, lines: 1,
+  approval_why: [], approval_reasons: [], patch: "p1", ready: true, ...c,
 });
 /** What a change under a mergeApproval path looks like. */
-const asks: Partial<Checks> = { approval: "user", approval_why: ["db/**: db/s.sql"], approval_reasons: [{ kind: "path", text: "db/**: db/s.sql" }], patch: "p1" };
+const asks: Partial<Checks> = { approval_why: ["db/**: db/s.sql"], approval_reasons: [{ kind: "path", text: "db/**: db/s.sql" }], patch: "p1" };
 const o = { maxUpdates: 3, blockedBy: [] as string[] };
 
 describe("plan: what comes before anything else", () => {
@@ -70,14 +72,14 @@ describe("plan: conflicts and CI go back to the working session", () => {
   });
 
   test("no checks and no requireChecks: merges", () => {
-    expect(plan(merge(), checks({}, { ci: null }), o)).toEqual({ act: "merge" });
+    expect(plan(ok(), checks({}, { ci: null }), o)).toEqual({ act: "merge" });
   });
 });
 
 describe("plan: a PR that is only behind", () => {
   const behind = checks({ behind: 2 });
   test("merges as it is: no update, no new CI run", () => {
-    expect(plan(merge(), behind, o)).toEqual({ act: "merge" });
+    expect(plan(ok(), behind, o)).toEqual({ act: "merge" });
   });
 
   test("GitHub requires it up to date (BEHIND): updated", () => {
@@ -94,7 +96,23 @@ describe("plan: a PR that is only behind", () => {
   });
 });
 
-describe("plan: the person's approval", () => {
+describe("plan: the main decides every merge", () => {
+  test("ready and not approved: asks its main instead of merging", () => {
+    expect(plan(merge(), checks(), o)).toEqual({ act: "ask", why: "ready to merge", patch: "p1", reasons: [] });
+  });
+
+  test("approved for this change: merges; for another: asked again, saying so", () => {
+    expect(plan(ok(), checks(), o)).toEqual({ act: "merge" });
+    expect(plan(ok({ approved_patch: "p0" }), checks(), o)).toEqual({ act: "ask", why: "changed since it was approved", patch: "p1", reasons: [], changed: true });
+  });
+
+  test("not asked before it is ready: updated and waiting for CI first, holding the turn", () => {
+    expect(plan(merge(), checks({ behind: 2 }, { mergeStateStatus: "BEHIND" }), o).act).toBe("update");
+    expect(plan(merge(), checks({}, { ci: "pending" }), o)).toEqual({ act: "wait", why: "CI running", holds: true });
+  });
+});
+
+describe("plan: mergeApproval, the person asked too", () => {
   test("asked about the change once CI passed: why, the patch it is for, the reasons", () => {
     expect(plan(merge(), checks(asks), o)).toEqual({ act: "ask", why: "db/**: db/s.sql", patch: "p1", reasons: asks.approval_reasons });
   });
@@ -113,7 +131,7 @@ describe("plan: the person's approval", () => {
 
   test.each([
     ["approved for this change: merges", { approved: "now", approved_patch: "p1" }, { act: "merge" }],
-    ["approved for another change: asked again, saying so", { approved: "now", approved_patch: "p0" }, { act: "ask", why: "changed since it was approved; db/**: db/s.sql", patch: "p1", reasons: asks.approval_reasons }],
+    ["approved for another change: asked again, saying so", { approved: "now", approved_patch: "p0" }, { act: "ask", why: "changed since it was approved; db/**: db/s.sql", patch: "p1", reasons: asks.approval_reasons, changed: true }],
   ])("%s", (_, m, step) => {
     expect(plan(merge(m), checks(asks), o)).toEqual(step as ReturnType<typeof plan>);
   });
@@ -126,9 +144,11 @@ describe("plan: the person's approval", () => {
     expect(plan(merge({ approved: "now", approved_patch: "p1" }), checks({ ...asks, behind: 1 }, { mergeStateStatus: "BEHIND" }), o).act).toBe("update");
   });
 
-  test("branch protection blocks the merge: asked, as protection", () => {
+  test("branch protection blocks the merge: asked, as protection, approved or not", () => {
     const why = "branch protection blocks the merge (review?)";
-    expect(plan(merge(), checks({}, { mergeStateStatus: "BLOCKED" }), o)).toEqual({ act: "ask", why, reasons: [{ kind: "protection", text: why }] });
+    const reasons = [{ kind: "protection" as const, text: why }];
+    expect(plan(merge(), checks({}, { mergeStateStatus: "BLOCKED" }), o)).toEqual({ act: "ask", why, patch: "p1", reasons });
+    expect(plan(ok(), checks({}, { mergeStateStatus: "BLOCKED" }), o)).toEqual({ act: "ask", why, patch: "p1", reasons });
   });
 });
 

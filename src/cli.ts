@@ -36,7 +36,7 @@ Main-session workflow ("mainSession": true in .hwt.json; several mains, each own
   hwt line run [--watch] [--interval S] [--timeout S] [--dry-run]
   hwt line daemon [--interval S] [--once] | daemon status | daemon install [--interval S] | daemon uninstall
                    (one process per computer that drains every repo's line; install = launchd, macOS)
-  hwt line approve <id>... | --all-waiting | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
+  hwt line approve <id>... | --all-waiting [--why T] | return <id> <what to fix> | drop <id> | prio <id> <n> | set <id> <state> [--why T] [--force]
   hwt line edit <id> [--verify CHECK]... [--post-deploy CHECK]...   (a main's: what [merged] lists to check in production)
 
 Setup

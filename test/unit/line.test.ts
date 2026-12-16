@@ -28,6 +28,9 @@ interface Pr {
   unpushed?: number;
 }
 
+/** The change's patch id: the same through updates (a rebase keeps the change). */
+const patchOf = (p: Pr) => (p.db ? "patch-db" : `patch-${p.branch}`);
+
 /** GitHub as test/fake/gh plays it, in memory. */
 class GitHub {
   version = 0;
@@ -68,15 +71,15 @@ class GitHub {
         const why = p.db ? ["db/**: db/s.sql"] : [];
         return {
           base: "origin/main", head: p.head, conflict: false, dirty: dirtyOn(m.path, m.branch, this.wt), unpushed: p.unpushed ?? 0,
-          ahead: 1, behind, lines: 1,
+          ahead: 1, behind, files: 2, lines: 12,
           pr: {
             state: p.state, mergeable: unknown ? "UNKNOWN" : "MERGEABLE",
             mergeStateStatus: unknown ? "UNKNOWN" : behind && !this.behindAllowed ? "BEHIND" : p.ci === "pending" ? "BLOCKED" : "CLEAN",
-            ci: p.ci, failing: [], base: "main", head: p.head, ref: { id: `PR_${m.pr}`, host: "github.com" },
+            ci: p.ci, failing: [], base: "main", head: p.head, ref: { id: `PR_${m.pr}`, host: "github.com" }, title: `Change ${m.pr}`,
           },
-          approval: p.db ? "user" : "auto", approval_why: why,
+          approval_why: why,
           approval_reasons: why.map((text) => ({ kind: "path" as const, text })),
-          patch: p.db ? "patch-db" : null, ready: p.ci === "pass",
+          patch: patchOf(p), ready: p.ci === "pass",
         } satisfies Checks;
       },
       status: (n) => {
@@ -158,16 +161,21 @@ afterEach(() => {
   expect(log.split("\n").filter((x) => /^(git|gh) /.test(x) && x !== "git rev-parse --path-format=absolute --git-common-dir")).toEqual([]);
 });
 
-/** A worktree of t1's on <branch> with PR n, in line. */
-const queue = (branch: string, n: number, x: Partial<Pr> = {}) => {
-  gh.open(n, branch, x);
+/**
+ * A worktree of t1's on <branch> with PR n, in line, approved ahead by its main (hwt line approve) for its change,
+ * unless it touches db/** (x.db) or x.ask: then the line asks.
+ */
+const queue = (branch: string, n: number, x: Partial<Pr> & { ask?: boolean } = {}) => {
+  const { ask, ...prx } = x;
+  gh.open(n, branch, prx);
+  const approved = ask || x.db ? {} : { approved: stamp(), approved_why: "main: in scope", approved_patch: patchOf(gh.prs.get(n)!) };
   const path = join(main, "wts", branch.replace("/", "-"));
   gh.worktrees.set(path, { branch, dirty: false });
   updateLedger(main, (l) => {
     l.worktrees[branch] = { path, terminal: null, name: null, session: null, owner: "t1", state: "active", created: stamp() } as (typeof l.worktrees)[string];
     l.mq ??= { seq: 0 } as NonNullable<typeof l.mq>;
     const seq = ++l.mq.seq;
-    (l.merges ??= []).push({ id: `M${n}`, branch, pr: n, path, from: "t1", note: "", requested: stamp(), state: "queued", why: null, seq });
+    (l.merges ??= []).push({ id: `M${n}`, branch, pr: n, path, from: "t1", note: "", requested: stamp(), state: "queued", why: null, seq, ...approved });
   });
   return path;
 };
@@ -237,7 +245,7 @@ describe("the line over runs", () => {
     expect(item("feat/db")).toMatchObject({ state: "waiting_user", asked_patch: "patch-db" });
     expect(item("feat/db").updates ?? 0).toBe(0);
     expect(item("feat/c")).toMatchObject({ state: "updating", updates: 1 });
-    expect(inbox().filter((x) => x.text.startsWith("[merge approval]"))).toMatchObject([{ branch: "feat/db", to: "t1", wake: true }]);
+    expect(inbox().filter((x) => x.text.startsWith("[merge decision]"))).toMatchObject([{ branch: "feat/db", to: "t1", wake: true }]);
     // hwt line approve: approved for the change it was asked about.
     updateLedger(main, (l) => {
       const m = l.merges!.find((x) => x.branch === "feat/db")!;
@@ -300,6 +308,73 @@ describe("the line over runs", () => {
     ci(2, "pass");
     expect(line().merged).toEqual(["feat/b"]);
     expect(item("feat/b").history!.some((h) => h.to === "returned")).toBe(false);
+  });
+});
+
+describe("the main decides: the line never merges on its own", () => {
+  /** hwt line approve, as the ledger records it: for the change it was asked about. */
+  const approve = (branch: string) =>
+    updateLedger(main, (l) => {
+      const m = l.merges!.findLast((x) => x.branch === branch)!;
+      Object.assign(m, { approved: stamp(), approved_why: "in scope", approved_patch: m.asked_patch });
+      move(m, "queued", "t1", "approved");
+    });
+  const decisions = () => inbox().filter((x) => x.text.startsWith("[merge decision]"));
+
+  test("a ready PR waits for its main's decision with [merge decision]; approved, it merges", () => {
+    queue("feat/a", 1, { ask: true });
+    updateLedger(main, (l) => {
+      (l.tasks ??= []).push({ id: "T7", title: "Add a", detail: "", touches: [], from: "t1", owner: "t1", added: stamp(), state: "running", decision: "now", why: null, branch: "feat/a" });
+      l.notes.push({ at: stamp(), owner: "t1", branch: "feat/a", text: "keep the old flag" });
+      const m = l.merges!.find((x) => x.branch === "feat/a")!;
+      Object.assign(m, { verify: ["login works"], post_deploy: ["cache warm"] });
+    });
+    const r = line();
+    expect(r.merged).toEqual([]);
+    expect(calls("merge")).toEqual([]);
+    expect(item("feat/a")).toMatchObject({ state: "waiting_user", why: "ready to merge", asked_patch: "patch-feat/a", ask_reasons: [] });
+    expect(r.waiting).toMatchObject([{ branch: "feat/a", step: { act: "ask" } }]);
+    expect(decisions()).toMatchObject([{ branch: "feat/a", to: "t1", wake: true }]);
+    const text = decisions()[0]!.text;
+    for (const part of ["M1 feat/a PR #1 \"Change 1\"", "2 file(s), 12 line(s)", "task: T7 Add a", "verify: login works; post-deploy: cache warm", "notes: keep the old flag", "mergeApproval: no", "hwt line approve M1", "hwt line return M1"]) {
+      expect(text).toContain(part);
+    }
+    // Asked once: the next run doesn't ask again.
+    line();
+    expect(decisions()).toHaveLength(1);
+    approve("feat/a");
+    expect(line().merged).toEqual(["feat/a"]);
+  });
+
+  test("a change under mergeApproval says so in [merge decision], with why: ask the person first", () => {
+    queue("feat/db", 2, { db: true });
+    line();
+    const text = decisions()[0]!.text;
+    expect(text).toContain("mergeApproval: yes");
+    expect(text).toContain("mergeApproval.paths db/**: db/s.sql");
+    expect(text).toContain("ASK THE PERSON FIRST");
+  });
+
+  test("no main to hear it: the PR waits in line, never merged, and shows as waiting_user", () => {
+    queue("feat/a", 1, { ask: true });
+    updateLedger(main, (l) => {
+      delete l.mains.t1;
+      l.worktrees["feat/a"]!.owner = null;
+    });
+    for (let i = 0; i < 3; i++) expect(line().merged).toEqual([]);
+    expect(calls("merge")).toEqual([]);
+    expect(item("feat/a").state).toBe("waiting_user");
+    expect(item("feat/a").history!.filter((h) => h.to === "waiting_user")).toHaveLength(1);
+  });
+
+  test("approved, then the change grows: asked again", () => {
+    queue("feat/a", 1, { ask: true });
+    line();
+    approve("feat/a");
+    Object.assign(gh.prs.get(1)!, { db: true });
+    expect(line().merged).toEqual([]);
+    expect(item("feat/a")).toMatchObject({ state: "waiting_user", why: "changed since it was approved; db/**: db/s.sql" });
+    expect(item("feat/a").approved).toBeUndefined();
   });
 });
 
