@@ -35,6 +35,8 @@ const setFake = (f: (s: FakeState) => void) => {
 const ledger = () => JSON.parse(readFileSync(join(repo, ".git", "hwt", "ledger.json"), "utf8"));
 const inbox = () => readFileSync(join(repo, ".git", "hwt", "inbox.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x));
 const t1 = { env: { HC_TERMINAL_ID: "t1" } };
+/** The main approves the change a line add queued (hwt line approve). */
+const approve = (add: { out: string }) => hwt(["line", "approve", json(add).merge], t1);
 const sentTo = (address: string) => fake().sent.filter((x) => x.to === address).map((x) => x.text);
 
 /** A worktree owned by t1 with its agent terminal (address, idle), one pushed commit and PR n in line. */
@@ -48,7 +50,9 @@ function work(branch: string, n: number, address: string, hold?: string): string
     s.prs = { ...s.prs, [n]: { head: branch, base: "main", state: "OPEN", checks: "pass" } };
     s.terminals.push({ address, name: null, agent: "claude-code", status: "working", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
   });
-  expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: address } }).code).toBe(0);
+  const add = hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: address } });
+  expect(add.code).toBe(0);
+  approve(add);
   return wt;
 }
 
@@ -128,7 +132,9 @@ describe("[merged] to the session of a worktree cleanup keeps", () => {
       s.prs = { ...s.prs, 1: { head: "feat/c", base: "main", state: "OPEN", checks: "pass" } };
       s.terminals.push({ address: "tc", name: null, agent: "claude-code", status: "working", state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 });
     });
-    expect(hwt(["line", "add", "--pr", "1", "--post-deploy", "migration ran"], { cwd: wt, env: { HC_TERMINAL_ID: "tc" } }).code).toBe(0);
+    const add = hwt(["line", "add", "--pr", "1", "--post-deploy", "migration ran"], { cwd: wt, env: { HC_TERMINAL_ID: "tc" } });
+    expect(add.code).toBe(0);
+    approve(add);
     // Another runner (the daemon, say), so the owning main hears [merged] too.
     expect(json(hwt(["line", "run"], { env: { HC_TERMINAL_ID: "t9" } })).merged).toEqual(["feat/c"]);
     expect(existsSync(wt)).toBe(true);

@@ -9,11 +9,13 @@ import {
 } from "../../src/mq.ts";
 
 const merge = (x: Partial<Merge> = {}): Merge => ({ id: "M1", branch: "feat/a", pr: 1, path: "/wt", from: "t1", note: "", requested: "now", state: "queued", why: null, ...x });
-const prInfo = (p: Partial<PrInfo> = {}): PrInfo => ({ state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "pass", failing: [], base: "main", head: "abc", ref: null, ...p });
+const prInfo = (p: Partial<PrInfo> = {}): PrInfo => ({ state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "pass", failing: [], base: "main", head: "abc", ref: null, title: null, ...p });
 const checks = (c: Partial<Checks> = {}, p: Partial<PrInfo> = {}): Checks => ({
-  base: "origin/main", head: "abc", conflict: false, dirty: false, unpushed: 0, ahead: 1, behind: 0, pr: prInfo(p), lines: 1,
-  approval: "auto", approval_why: [], approval_reasons: [], patch: null, ready: true, ...c,
+  base: "origin/main", head: "abc", conflict: false, dirty: false, unpushed: 0, ahead: 1, behind: 0, pr: prInfo(p), files: 1, lines: 1,
+  approval_why: [], approval_reasons: [], patch: "p1", ready: true, ...c,
 });
+/** Approved by its main for the change p1. */
+const ok = (x: Partial<Merge> = {}) => merge({ approved: "now", approved_patch: "p1", ...x });
 const behind = checks({ behind: 1 }, { mergeStateStatus: "BEHIND" });
 const ledger = (merges: Merge[] = []) => ({ mains: {}, notes: [], worktrees: {}, merges }) as unknown as Ledger;
 const cfg = (x: Partial<ScheduleConfig> = {}): ScheduleConfig => ({ maxUpdates: 3, requireChecks: false, dirtyGrace: 300, ...x });
@@ -28,7 +30,7 @@ describe("turns: only the head of the line is updated", () => {
 
   test("an item waiting for its CI holds the turn; one asking the person doesn't", () => {
     const turns = newTurns([]);
-    const asks: Partial<Checks> = { approval: "user", approval_why: ["db/**: db/s.sql"], patch: "p1" };
+    const asks: Partial<Checks> = { approval_why: ["db/**: db/s.sql"], approval_reasons: [{ kind: "path", text: "db/**: db/s.sql" }], patch: "p2" };
     expect(schedule(merge({ id: "DB" }), checks(asks), ledger(), cfg(), none, turns).act).toBe("ask");
     expect(schedule(merge({ id: "C" }), behind, ledger(), cfg(), none, turns).act).toBe("update");
     expect(schedule(merge({ id: "D" }), checks({}, { ci: "pending" }), ledger(), cfg(), none, newTurns([]))).toMatchObject({ act: "wait", holds: true });
@@ -47,7 +49,7 @@ describe("while a merge is on its way (pending)", () => {
   const pending: PendingMerges = new Map([["M0", { why: "waiting for the GitHub merge queue or auto-merge" }]]);
 
   test("what isn't a merge goes ahead: blocked, asked, returned", () => {
-    const asks: Partial<Checks> = { approval: "user", approval_why: ["note: review first"], patch: "p1" };
+    const asks: Partial<Checks> = { approval_why: ["note: review first"], approval_reasons: [{ kind: "note", text: "note: review first" }], patch: "p2" };
     const l = ledger([merge({ id: "R", branch: "feat/root", state: "merging" })]);
     expect(schedule(merge({ after: ["feat/root"] }), checks(), l, cfg(), pending, newTurns([]))).toEqual({ act: "blocked", why: "after feat/root" });
     expect(schedule(merge(), checks(asks), l, cfg(), pending, newTurns([])).act).toBe("ask");
@@ -56,13 +58,13 @@ describe("while a merge is on its way (pending)", () => {
 
   test("a merge, an update or a merge seen elsewhere waits for it (one at a time, a GitHub merge queue included)", () => {
     const wait = { act: "wait", why: "waiting for in-flight merges" } as const;
-    expect(schedule(merge(), checks(), ledger(), cfg(), pending, newTurns([]))).toEqual(wait);
+    expect(schedule(ok(), checks(), ledger(), cfg(), pending, newTurns([]))).toEqual(wait);
     expect(schedule(merge(), behind, ledger(), cfg(), pending, newTurns([]))).toEqual(wait);
     expect(schedule(merge(), checks({}, { state: "MERGED" }), ledger(), cfg(), pending, newTurns([]))).toEqual(wait);
   });
 
   test("nothing on its way: a merge is a merge", () => {
-    expect(schedule(merge(), checks(), ledger(), cfg(), none, newTurns([]))).toEqual({ act: "merge" });
+    expect(schedule(ok(), checks(), ledger(), cfg(), none, newTurns([]))).toEqual({ act: "merge" });
   });
 });
 

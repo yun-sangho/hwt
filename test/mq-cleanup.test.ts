@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
+import { approve, repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, work, originMain, originBranch, run, item, completeNativeMerge, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -22,7 +22,9 @@ describe("merge queue runner", () => {
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
       setFake((s) => s.terminals.push({ address: "tw", name: null, agent: "claude-code", status, state: "live", cwd: wt, labels: {}, parent: null, created_ms: 2 }));
-      expect(hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } }).code).toBe(0);
+      const add = hwt(["line", "add", "--pr", String(n)], { cwd: wt, env: { HC_TERMINAL_ID: "tw" } });
+      expect(add.code).toBe(0);
+      approve(add);
       if (state !== "live") setFake((s) => Object.assign(s.terminals.find((t) => t.address === "tw")!, { state }));
       return wt;
     };

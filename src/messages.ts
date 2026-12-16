@@ -6,6 +6,29 @@ import type { Lang } from "./config.ts";
 import type { AfterMerge } from "./aftermerge.ts";
 import type { AskReason } from "./ledger.ts";
 
+/** What [merge decision] tells the main about a PR the line has ready. */
+export interface DecisionRequest {
+  id: string;
+  branch: string;
+  pr: number | null;
+  title: string | null;
+  files: number | null;
+  lines: number | null;
+  /** The linked task: "T12 title". */
+  task: string | null;
+  /** checkList: "verify: a; post-deploy: b", or "". */
+  checks: string;
+  /** Notes on the branch. */
+  notes: string[];
+  /** Why the main is asked: mergeApproval paths or lines, a --ask-merge note, branch protection. */
+  reasons: AskReason[];
+  /** It was approved for another change. */
+  changed: boolean;
+}
+
+/** Reasons the person is asked about too (mergeApproval, a --ask-merge note), not GitHub's. */
+export const personReasons = (rs: AskReason[]) => rs.filter((r) => r.kind !== "protection");
+
 export interface Messages {
   tags: {
     worktreeRequest: string;
@@ -14,7 +37,7 @@ export interface Messages {
     decisionShare: string;
     rebaseRequest: string;
     returned: string;
-    approval: string;
+    decision: string;
     baseUpdated: string;
     deployFailed: string;
     unblocked: string;
@@ -33,8 +56,12 @@ export interface Messages {
   mergedKept(pr: number | null, sha: string | null, branch: string, base: string): string;
   /** To the working session: work on its branch after the merge isn't in it; how to put it in a new PR. */
   afterMergeWorker(pr: number | null, branch: string, a: AfterMerge, base: string): string;
-  /** [merge approval]: why the line asks, by kind. */
+  /** Why the person is asked too, by kind. */
   approvalReasons(rs: AskReason[]): string;
+  /** [merge decision]: a PR ready to merge waits for its main's approve or return. */
+  decisionRequest(d: DecisionRequest): string;
+  /** hwt line approve without --why for a change the person is asked about too. */
+  askPersonFirst(id: string, rs: AskReason[]): string;
   /** After a return: how to get back in line. */
   requeue: string;
   /** Appended to a log entry put in front of a main: it only keeps the main's picture current. */
@@ -54,7 +81,7 @@ const en: Messages = {
     decisionShare: "[decision]",
     rebaseRequest: "[rebase request]",
     returned: "[merge returned]",
-    approval: "[merge approval]",
+    decision: "[merge decision]",
     baseUpdated: "[base updated]",
     deployFailed: "[deploy failed]",
     unblocked: "[unblocked]",
@@ -75,6 +102,24 @@ const en: Messages = {
       note: `--ask-merge note (${r.text.replace(/^note: /, "")})`,
       protection: "branch protection (GitHub wants its own review)",
     })[r.kind]).join(" · ")}`,
+  decisionRequest: (d) => {
+    const person = personReasons(d.reasons);
+    const blocked = d.reasons.some((r) => r.kind === "protection");
+    return [
+      `${en.tags.decision} ${d.id} ${d.branch}${d.pr ? ` PR #${d.pr}` : ""}${d.title ? ` "${d.title}"` : ""}: ready to merge; the line merges it only once you approve.`,
+      `- change: ${d.files ?? "?"} file(s), ${d.lines ?? "?"} line(s)${d.changed ? " (changed since it was approved)" : ""}; task: ${d.task ?? "none"}`,
+      `- check in production after the deploy: ${d.checks || "none"}${d.checks ? ` (change with hwt line edit ${d.id} --verify … --post-deploy …)` : ""}`,
+      ...(d.notes.length ? [`- notes: ${d.notes.join(" | ")}`] : []),
+      person.length
+        ? `- mergeApproval: yes (${en.approvalReasons(person)}): ASK THE PERSON FIRST; approve only with their yes, and put it in --why`
+        : "- mergeApproval: no: you decide",
+      ...(blocked ? ["- GitHub: branch protection blocks the merge (its review first)"] : []),
+      `Check: the diff (gh pr diff${d.pr ? ` ${d.pr}` : ""}) stays in the task's scope, agrees with the notes, and is fine to run in production.`,
+      `Approve: hwt line approve ${d.id} --why "…"  ·  send back: hwt line return ${d.id} "what to fix"`,
+    ].join("\n");
+  },
+  askPersonFirst: (id, rs) =>
+    `${id} is under mergeApproval (${en.approvalReasons(rs)}): ask the person first, then hwt line approve ${id} --why "<their yes>"`,
   requeue: "Fix it, push, then hwt line add --pr <n> again (you keep your place in line)",
   afterMergeWorker: (pr, branch, a, base) => {
     const h = a.merged_head.slice(0, 7);
@@ -115,7 +160,7 @@ const ko: Messages = {
     decisionShare: "[결정 공유]",
     rebaseRequest: "[리베이스 요청]",
     returned: "[머지 반려]",
-    approval: "[머지 승인 요청]",
+    decision: "[머지 판단 요청]",
     baseUpdated: "[베이스 반영]",
     deployFailed: "[배포 확인 실패]",
     unblocked: "[선행 완료]",
@@ -136,6 +181,24 @@ const ko: Messages = {
       note: `--ask-merge 메모 (${r.text.replace(/^note: /, "")})`,
       protection: "브랜치 보호(GitHub 리뷰가 필요하다)",
     })[r.kind]).join(" · ")}`,
+  decisionRequest: (d) => {
+    const person = personReasons(d.reasons);
+    const blocked = d.reasons.some((r) => r.kind === "protection");
+    return [
+      `${ko.tags.decision} ${d.id} ${d.branch}${d.pr ? ` PR #${d.pr}` : ""}${d.title ? ` "${d.title}"` : ""}: 머지할 준비가 됐다. 메인이 승인해야 라인이 머지한다.`,
+      `- 변경: 파일 ${d.files ?? "?"}개, ${d.lines ?? "?"}줄${d.changed ? " (승인 뒤 바뀌었다)" : ""} · 태스크: ${d.task ?? "없음"}`,
+      `- 배포 뒤 운영 확인: ${d.checks || "없음"}${d.checks ? ` (바꾸려면 hwt line edit ${d.id} --verify … --post-deploy …)` : ""}`,
+      ...(d.notes.length ? [`- 메모: ${d.notes.join(" | ")}`] : []),
+      person.length
+        ? `- mergeApproval: 걸림 (${ko.approvalReasons(person)}). 사용자에게 먼저 묻는다. 사용자가 승인했을 때만 approve 하고 그 답을 --why 에 적는다`
+        : "- mergeApproval: 안 걸림. 메인이 판단한다",
+      ...(blocked ? ["- GitHub: 브랜치 보호가 머지를 막는다(GitHub 리뷰 먼저)"] : []),
+      `확인: diff(gh pr diff${d.pr ? ` ${d.pr}` : ""})가 태스크 범위 안이고 메모와 맞고 운영에 내도 되는가.`,
+      `승인: hwt line approve ${d.id} --why "…"  ·  돌려보내기: hwt line return ${d.id} "고칠 것"`,
+    ].join("\n");
+  },
+  askPersonFirst: (id, rs) =>
+    `${id} 는 mergeApproval 에 걸린다(${ko.approvalReasons(rs)}). 사용자에게 먼저 묻고, 승인받으면 hwt line approve ${id} --why "<사용자의 답>"`,
   requeue: "고쳐서 push 한 뒤 hwt line add --pr <n> 을 다시 한다(줄 순서는 유지된다)",
   afterMergeWorker: (pr, branch, a, base) => {
     const h = a.merged_head.slice(0, 7);

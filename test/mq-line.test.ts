@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, run, item, queueRepo } from "./helpers.ts";
+import { approve, repo, sh, hwt, json, fake, ledger, config, sandbox, t1, setFake, pr, checks, work, originMain, run, item, queueRepo } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -149,9 +149,12 @@ describe("merge queue runner", () => {
     sh(["git", "commit", "-qm", "wip"], wt);
     r = run();
     expect(r.waiting).toMatchObject([{ step: { act: "wait", why: "1 commit(s) not pushed; waiting" } }]);
-    // Pushed: settled, the clock is gone, it merges.
+    // Pushed: settled, the clock is gone. The change grew since its main approved it: asked again, then it merges.
     sh(["git", "push", "-q", "origin", "feat/dirty"], wt);
     setFake((s) => void (s.prs![1]!.head = "feat/dirty"));
+    expect(run().merged).toEqual([]);
+    expect(item("feat/dirty")).toMatchObject({ state: "waiting_user", why: "changed since it was approved" });
+    hwt(["line", "approve", item("feat/dirty").id], t1);
     expect(run().merged).toEqual(["feat/dirty"]);
     expect(item("feat/dirty").dirty_since).toBeUndefined();
 
@@ -186,11 +189,14 @@ describe("merge queue runner", () => {
     expect(merges[0].history).toHaveLength(first.history.length);
     expect(told()).toBe(1);
     checks(1, "pass");
+    // A new commit is a new change: its main decides again.
+    expect(run().merged).toEqual([]);
+    hwt(["line", "approve", first.id], t1);
     expect(run().merged).toEqual(["feat/again"]);
     expect(originMain("more").out).toBe("m\n");
   });
 
-  test("approval paths and notes wait for the person; approve lets it through", () => {
+  test("approval paths and notes: [merge decision] says to ask the person; approve needs --why; return sends it back", () => {
     const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
     sh(["mkdir", "-p", "db"], wt);
     writeFileSync(join(wt, "db", "s.sql"), "x\n");
@@ -199,18 +205,39 @@ describe("merge queue runner", () => {
     sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
     pr(1, "feat/db");
     hwt(["line", "add", "--pr", "1"], { cwd: wt });
-    work("feat/n", 2);
+    const wn = work("feat/n", 2, "n", "x\n", { ask: true });
     hwt(["note", "--branch", "feat/n", "--ask-merge", "hold until Friday"], t1);
     const r = run();
     expect(r.merged).toEqual([]);
     expect(item("feat/db")).toMatchObject({ state: "waiting_user" });
     expect(item("feat/n").why).toBe("note: hold until Friday");
-    expect(hwt(["inbox"], t1).out).toContain("[merge approval]");
+    const inbox = hwt(["inbox"], t1).out;
+    expect(inbox).toContain("[merge decision]");
+    expect(inbox).toContain("mergeApproval: yes (why it asks: mergeApproval.paths db/**: db/s.sql): ASK THE PERSON FIRST");
     // Asked once: a second run doesn't ask again.
     run();
-    expect(hwt(["inbox"], t1).out.trim().split("\n").filter((x) => x.includes("[merge approval]"))).toHaveLength(2);
-    hwt(["line", "approve", item("feat/db").id], t1);
+    expect(hwt(["inbox"], t1).out.trim().split("\n").filter((x) => x.includes("[merge decision]"))).toHaveLength(2);
+    // Under mergeApproval the approve carries the person's yes: without --why it is refused.
+    const bare = hwt(["line", "approve", item("feat/db").id], t1);
+    expect(bare.code).not.toBe(0);
+    expect(bare.err).toContain("ask the person first");
+    expect(item("feat/db").state).toBe("waiting_user");
+    const yes = json(hwt(["line", "approve", item("feat/db").id, "--why", "the person: ok"], t1));
+    expect(yes).toMatchObject({ approved: item("feat/db").id, state: "queued" });
+    expect(yes.results[0].person).toContain("the person's yes");
     expect(run().merged).toEqual(["feat/db"]);
+    // The main sends feat/n back with what to fix: returned, and its session hears [merge returned].
+    setFake((s) => s.terminals.push({ address: "tn", name: null, agent: "claude-code", status: "done", state: "live", cwd: wn, labels: {}, parent: null, created_ms: 2 }));
+    expect(hwt(["line", "return", item("feat/n").id], t1).code).not.toBe(0);
+    const back = json(hwt(["line", "return", item("feat/n").id, "split", "the", "migration"], t1));
+    expect(back).toMatchObject({ id: item("feat/n").id, state: "returned", delivered: true });
+    expect(item("feat/n")).toMatchObject({ state: "returned", why: "split the migration" });
+    expect(fake().sent.filter((m) => m.to === "tn").map((m) => m.text)).toEqual([
+      `[merge returned] ${item("feat/n").id} feat/n: split the migration. Fix it, push, then hwt line add --pr <n> again (you keep your place in line)`,
+    ]);
+    expect(run().merged).toEqual([]);
+    // Only an item in line goes back.
+    expect(hwt(["line", "return", item("feat/db").id, "late"], t1).err).toContain("only an item in line");
   });
 
   test("an approval holds for the change it approved: re-queued unchanged it stands, changed it asks again", () => {
@@ -220,7 +247,7 @@ describe("merge queue runner", () => {
       sh(["git", "add", "."], wt);
       sh(["git", "commit", "-qm", msg], wt);
     };
-    const approvals = () => hwt(["inbox"], t1).out.trim().split("\n").filter((x) => x.includes("[merge approval]"));
+    const approvals = () => hwt(["inbox"], t1).out.trim().split("\n").filter((x) => x.includes("[merge decision]"));
     const wt = json(hwt(["new", "feat/db", "--no-space"], t1)).path;
     db(wt, "x\n", "db");
     sh(["git", "push", "-q", "-u", "origin", "feat/db"], wt);
@@ -240,7 +267,7 @@ describe("merge queue runner", () => {
     expect(approvals()).toHaveLength(1);
     const asked = item("feat/db").asked_patch;
     expect(asked).toBeTruthy();
-    hwt(["line", "approve", item("feat/db").id], t1);
+    hwt(["line", "approve", item("feat/db").id, "--why", "the person: ok"], t1);
     expect(item("feat/db").approved_patch).toBe(asked);
     // Returned anyway (CI rerun failed): the session rewrites its commits (same change) and queues again.
     checks(1, "fail");
@@ -267,7 +294,7 @@ describe("merge queue runner", () => {
     expect(item("feat/db2")).toMatchObject({ state: "queued" });
     expect(item("feat/db2").asked_patch).toBeUndefined();
     expect(approvals()).toHaveLength(1);
-    hwt(["line", "approve", item("feat/db2").id], t1);
+    hwt(["line", "approve", item("feat/db2").id, "--why", "the person: ok"], t1);
     expect(item("feat/db2").approved_patch).toBeTruthy();
     db(w2, "y\nz\n", "db2 more");
     sh(["git", "push", "-q", "origin", "feat/db2"], w2);
@@ -278,7 +305,7 @@ describe("merge queue runner", () => {
     expect(item("feat/db2").approved).toBeUndefined();
     expect(item("feat/db2").asked_patch).toBeTruthy();
     expect(approvals()).toHaveLength(2);
-    hwt(["line", "approve", item("feat/db2").id], t1);
+    hwt(["line", "approve", item("feat/db2").id, "--why", "the person: ok"], t1);
     expect(item("feat/db2").approved_patch).toBe(item("feat/db2").asked_patch);
     expect(run().merged).toEqual(["feat/db2"]);
   });
@@ -302,7 +329,7 @@ describe("merge queue runner", () => {
     ask("feat/other", 4, t2);
     run();
     for (const b of ["feat/a", "feat/b", "feat/c", "feat/other"]) expect(item(b).state).toBe("waiting_user");
-    const two = hwt(["line", "approve", item("feat/a").id, item("feat/b").id, "M0"], t1);
+    const two = hwt(["line", "approve", item("feat/a").id, item("feat/b").id, "M0", "--why", "the person: all fine"], t1);
     expect(two.code).toBe(1);
     const o = json(two);
     expect(o.results).toMatchObject([
@@ -311,8 +338,8 @@ describe("merge queue runner", () => {
       { id: "M0", error: "no merge request M0" },
     ]);
     expect(o.approved_count).toBe(2);
-    const all = json(hwt(["line", "approve", "--all-waiting"], t1));
-    expect(all.results).toEqual([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true }]);
+    const all = json(hwt(["line", "approve", "--all-waiting", "--why", "the person: all fine"], t1));
+    expect(all.results).toMatchObject([{ id: item("feat/c").id, branch: "feat/c", state: "queued", approved: true }]);
     expect(item("feat/other")).toMatchObject({ state: "waiting_user" });
     expect(json(hwt(["line", "approve", "--all-waiting"], t1)).results).toEqual([]);
   });
@@ -332,7 +359,7 @@ describe("merge queue runner", () => {
     sh(["git", "push", "-q", "-u", "origin", "feat/ign"], wt);
     pr(1, "feat/ign");
     hwt(["line", "add", "--pr", "1"], { cwd: wt });
-    expect(c("feat/ign")).toMatchObject({ lines: 2, approval: "auto" });
+    expect(c("feat/ign")).toMatchObject({ files: 3, lines: 2, approval_why: [] });
   });
 
   test("a failed deploy check: failed, the worktree stays, the log goes back", () => {
@@ -360,7 +387,7 @@ describe("merge queue runner", () => {
     sh(["git", "commit", "-qm", "b"], wb);
     sh(["git", "push", "-q", "-u", "origin", "feat/b"], wb);
     pr(2, "feat/b");
-    hwt(["line", "add", "--pr", "2", "--after", "feat/a"], { cwd: wb });
+    approve(hwt(["line", "add", "--pr", "2", "--after", "feat/a"], { cwd: wb }));
     const dry = json(hwt(["line", "run", "--dry-run"]));
     expect(dry.waiting.map((w: { branch: string; step: { act: string } }) => [w.branch, w.step.act])).toEqual([["feat/a", "wait"], ["feat/b", "blocked"]]);
     expect(dry.events).toEqual([]);

@@ -153,7 +153,7 @@ export function showMerge(main: string, l: Ledger, ref: string, reads: ShowReads
       const place = line.findIndex((m) => m.id === item.id) + 1 || undefined;
       const prClosed = gh?.state === "CLOSED" ? "; the PR is closed on GitHub (the line drops it)" : "";
       if (item.state === "waiting_user" && !item.approved) {
-        return shown(`not merged: waits for the person's approval (hwt line approve ${item.id})${why}${prClosed}`, { place });
+        return shown(`not merged: ready, waits for its main's decision (hwt line approve ${item.id} --why "…" | hwt line return ${item.id} "what to fix")${why}${prClosed}`, { place });
       }
       if (item.state === "merging") return shown(`not merged yet: merge submitted to the GitHub merge queue or auto-merge, waiting for it to land${prClosed}`);
       // What the runner would do with it now (the same plan line run --dry-run shows).

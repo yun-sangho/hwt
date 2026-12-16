@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, queueRepo, completeNativeMerge } from "./helpers.ts";
+import { approve, CLI, dir, repo, env, sh, hwt, json, fake, ledger, config, sandbox, origin, t1, setFake, pr, checks, work, originMain, run, item, queueRepo, completeNativeMerge } from "./helpers.ts";
 
 sandbox();
 describe("merge queue runner", () => {
@@ -13,7 +13,7 @@ describe("merge queue runner", () => {
     config({ mainSession: true, mergeApproval: { paths: ["db/**"], maxLines: 2 } });
     sh(["git", "push", "-q", "origin", "main"]);
     work("feat/big", 2, "big", "a\nb\nc\n");
-    work("feat/look", 3, "look");
+    work("feat/look", 3, "look", "x\n", { ask: true });
     hwt(["note", "--branch", "feat/look", "--ask-merge", "내가 볼게"], t1);
     run();
     const ask = hwt(["inbox"], t1).out;
@@ -113,7 +113,9 @@ describe("merge queue runner", () => {
       sh(["git", "commit", "-qm", "quick"], wt2);
       sh(["git", "push", "-q", "-u", "origin", "feat/quick"], wt2);
       pr(2, "feat/quick");
-      expect(hwt(["line", "add", "--pr", "2"], { cwd: wt2 }).code).toBe(0);
+      const add = hwt(["line", "add", "--pr", "2"], { cwd: wt2 });
+      expect(add.code).toBe(0);
+      expect(hwt(["line", "approve", json(add).merge], t2).code).toBe(0);
       const ledger2 = () => JSON.parse(readFileSync(join(repo2, ".git", "hwt", "ledger.json"), "utf8"));
       await until("the other repo's merge", () => ledger2().merges.at(-1).state === "done");
       expect(item("feat/slow")).toMatchObject({ state: "verifying" });
@@ -162,6 +164,11 @@ describe("merge queue runner", () => {
     sh(["git", "push", "-q", "-u", "origin", "feat/a"], wt);
     pr(1, "feat/a");
     hwt(["line", "add", "--pr", "1"], { cwd: wt });
+    // Ready, not merged: its main decides ([merge decision]), then the line merges.
+    expect(run().merged).toEqual([]);
+    expect(item("feat/a").state).toBe("waiting_user");
+    expect(hwt(["inbox"], t1).out).toContain("[merge decision]");
+    expect(json(hwt(["line", "approve", item("feat/a").id, "--why", "in scope"], t1))).toMatchObject({ approved: item("feat/a").id, state: "queued" });
     const r = run();
     expect(r.merged).toEqual(["feat/a"]);
     expect(r.events.map((e: { to: string }) => e.to)).toEqual(["merging", "verifying", "cleaning", "done"]);
@@ -171,7 +178,7 @@ describe("merge queue runner", () => {
     expect(existsSync(join(repo, "gc-ran"))).toBe(true);
     expect(readFileSync(join(repo, "a"), "utf8")).toBe("a\n"); // fast-forwarded
     expect(json(hwt(["task", "ls", "--all"], t1))[0].state).toBe("done");
-    expect(json(hwt(["line", "log", item("feat/a").id])).history.map((h: { to: string }) => h.to)).toEqual(["queued", "merging", "verifying", "cleaning", "done"]);
+    expect(json(hwt(["line", "log", item("feat/a").id])).history.map((h: { to: string }) => h.to)).toEqual(["queued", "waiting_user", "queued", "merging", "verifying", "cleaning", "done"]);
     expect(ledger().mq.lease).toBeNull();
     // A main that ran the runner itself isn't told again; a daemon run tells the owner (see the daemon tests).
     expect(fake().sent.filter((x) => x.text.startsWith("[merged]"))).toHaveLength(0);
@@ -237,7 +244,7 @@ describe("merge queue runner", () => {
       for (const ref of [id, "feat/a"]) {
         expect(json(show(ref))).toMatchObject({ state: "queued", merged: false, id, branch: "feat/a", pr: 1, place: 1 });
       }
-      expect(json(show("1")).line).toStartWith("not merged: in line (place 1); next: merges on the runner's next pass");
+      expect(json(show("1")).line).toStartWith("not merged: approved; in line (place 1); next: merges on the runner's next pass");
       run();
       const done = json(show("1"));
       expect(done).toMatchObject({ state: "done", merged: true, sha: item("feat/a").sha, deploy: { result: "none" } });
@@ -261,8 +268,10 @@ describe("merge queue runner", () => {
       sh(["git", "commit", "-qm", branch], wt);
       sh(["git", "push", "-q", "-u", "origin", branch], wt);
       pr(n, branch);
-      const add = json(hwt(["line", "add", "--pr", String(n), ...post.flatMap((v) => ["--post-deploy", v])], { cwd: wt }));
+      const added = hwt(["line", "add", "--pr", String(n), ...post.flatMap((v) => ["--post-deploy", v])], { cwd: wt });
+      const add = json(added);
       expect(add.code ?? 0).toBe(0);
+      approve(added);
       return { wt, add };
     };
 
