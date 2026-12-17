@@ -295,7 +295,9 @@ few seconds (up to a minute after its last merge) rather than leaving them to th
 says why each item waits, once per change of reason. Only one daemon runs at a time. `hwt line daemon install` keeps it up with
 launchd on macOS (log: `~/Library/Logs/hwt/mq-daemon.log`); it records your current `PATH`, so
 `gh`, `hc` and your repos' `verify`/`gc` commands resolve the same as in your shell. Rerun install
-after changing `PATH`.
+after changing `PATH`. Rerunning install with the same plist (a new binary at the same path) restarts the
+running daemon; a changed plist replaces the service, waiting until launchd has stopped the old process.
+Install answers once the new daemon runs (`pid`, `running`).
 
 Notes (`hwt note`) are the person's decisions and permissions a main must not lose. A merge approval is not
 one: it goes in `hwt line approve <id> --why`, and `hwt note` warns when its text reads like one. A branch note

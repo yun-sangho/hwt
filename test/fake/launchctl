@@ -1,3 +1,20 @@
 #!/bin/sh
-# Fake launchctl for tests: records each call, loads nothing.
+# Fake launchctl for tests: records each call; one service, loaded by bootstrap (pid 4242), gone after bootout, and
+# given a new pid by kickstart. The "daemon" it starts records itself as a beating daemon on another host.
 echo "$*" >> "$HOME/launchctl.calls"
+loaded="$HOME/launchctl.loaded"
+started() {
+  echo "$1" > "$loaded"
+  state="${XDG_STATE_HOME:-$HOME/.local/state}/hwt"
+  mkdir -p "$state"
+  printf '{"pid":%s,"host":"fake-launchd","since":"now","beat":%s000,"interval":45}\n' "$1" "$(date +%s)" > "$state/mq-daemon.json"
+}
+case "$1" in
+  bootstrap) started 4242 ;;
+  bootout) rm -f "$loaded" ;;
+  kickstart) [ -f "$loaded" ] && started $(( $(cat "$loaded") + 1 )) ;;
+  print)
+    [ -f "$loaded" ] || { echo "Could not find service \"${2##*/}\" in domain" >&2; exit 113; }
+    printf '%s = {\n\tstate = running\n\tpid = %s\n}\n' "$2" "$(cat "$loaded")" ;;
+esac
+exit 0
