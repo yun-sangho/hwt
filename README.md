@@ -153,9 +153,19 @@ hwt new <branch|name> [--agent claude|codex|none|<cmd>] [--task TEXT] [--title T
                  [--no-space] [--no-hooks] [--over-limit]
 hwt rm [<branch>] [-f] [-D] [--kill-agents] [--release-hold] [--task done|drop]
 hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
-hwt ls | send <worktree> TEXT | title <worktree> TEXT
+hwt ls | send <worktree|terminal> TEXT | title <worktree> TEXT
 hwt peek <worktree|terminal> [--turns N | --since 2h] [--chars N] [--json]
 ```
+
+`hwt send` is how a main reaches a working session: it names a worktree (branch, folder name or path) or the
+terminal id of the live agent in an active worktree (`t141`), and the text goes to that worktree's live agent.
+A worktree it can't find in this repo is looked for in the other repos hwt knows (the merge-line daemon's list,
+`~/.local/state/hwt/repos.json`): one match gets the message (the result names its `repo`), several are refused
+with their paths. `hwt tell` goes the other way and takes no target: it runs only in a working session's
+worktree and always reaches that worktree's main. From a main checkout it is refused (a main has no main to tell,
+and it never passes the text on to another main), and so is a tell whose text starts with a terminal id or
+another worktree's name, which reads like a send. `--help` or `-h` as the first argument, or as the whole text,
+prints the usage of `tell`, `send` and `title` instead of sending it.
 
 `hwt peek` shows what another session is doing. By default it is the conversation, read from the Claude
 session's transcript (`~/.claude/projects/<cwd>/<session>.jsonl`; the session id is the one `hwt new` gave it,
@@ -182,7 +192,7 @@ Main-session workflow
 ```
 hwt claim | adopt <worktree>... | main | status [--prs] | sync | wait [--timeout S]
 hwt mains [ls] | mains prune [--release] [--dry-run]
-hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all
+hwt tell TEXT (working session → its main) | inbox [--all] [--log] | ack <id>...|--all
 hwt note [--branch B [--ask-merge]] [--keep] [--from W] TEXT | note ls [--all] [--grep WORD] | note --drop N
 hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>
 hwt line add [--pr N] [--after b1,b2] [--priority N] [--post-deploy CHECK]... [TEXT] | ls [--all] | next | log <id> | show <id|pr|branch>

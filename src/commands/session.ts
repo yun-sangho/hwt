@@ -8,7 +8,7 @@ import {
   actsAsMain, claimMain, followBranch, liveTerminal, looksLikeApproval, mainOnly, myMain, noteAsksMerge, ownerOf, owns, readsMessage, recipients, selfId, KEEP_BUDGET,
 } from "../session.ts";
 import type { InboxMessage, Ledger, Note, WorktreeRecord } from "../ledger.ts";
-import { parse } from "../args.ts";
+import { helpForText, parse } from "../args.ts";
 import { liveDaemon } from "../daemon.ts";
 import { ledgerDrift, syncGitHub } from "../drift.ts";
 import { langFor } from "../config.ts";
@@ -116,8 +116,37 @@ export function tell(text: string, o: { wake?: boolean; logOnly?: boolean; after
   return { id, main: to[0] ?? null, owner: ownerOf(l, branch), delivered, inbox: true };
 }
 
+const TELL_USAGE = "hwt tell <text>   (a working session's message to its main; a main reaches a working session with hwt send <worktree> <text>)";
+
+/**
+ * The word a tell's text starts with when it reads like a target (hwt tell t141 "…" meant as hwt send): a terminal
+ * id (t and a digit: t141, t13y) or an active worktree of the ledger other than the one at <here>, by branch or
+ * name. Null otherwise.
+ */
+export function tellTarget(text: string, l: Ledger, here: string): string | null {
+  const word = text.trim().split(/\s+/)[0]?.replace(/[:,]$/, "") ?? "";
+  if (/^t\d[0-9a-z]*$/.test(word)) return word;
+  const other = Object.entries(l.worktrees).some(
+    ([k, w]) => w.state === "active" && !samePath(w.path, here) && (k === word || w.name === word || basename(w.path) === word),
+  );
+  return word && other ? word : null;
+}
+
+/**
+ * hwt tell TEXT from the command line. tell() itself also carries hwt's own messages (a task proposal, a merge
+ * request); only a person's or agent's tell is checked here: a main has no main to tell, and tell takes no target.
+ */
 export function cmdTell(args: string[]): void {
-  printJson(tell(args.join(" ")));
+  helpForText(args, 0, TELL_USAGE);
+  const text = args.join(" ");
+  if (!text) die(`usage: ${TELL_USAGE}`);
+  const main = projectRoot();
+  const m = messages(langFor(main));
+  const branch = childKey(main);
+  if (!branch || actsAsMain(main)) die(m.tellFromMain());
+  const target = tellTarget(text, readLedger(main), workDir());
+  if (target) die(m.tellNamesTarget(target));
+  printJson(tell(text));
 }
 
 /** This main's messages: addressed to it, from worktrees it owns, or from worktrees nobody owns. */

@@ -60,3 +60,16 @@ export function parse(args: string[], spec: Spec, usage: string): Parsed {
   }
   return { pos, opt, flag };
 }
+
+const isHelp = (a: string | undefined) => a === "--help" || a === "-h";
+
+/**
+ * For a command that takes free text from position <textAt> on (tell, send, title), which parse() would read as
+ * options: --help or -h first, or as the whole text, prints the usage and exits instead of sending it as a message.
+ */
+export function helpForText(args: string[], textAt: number, usage: string): void {
+  if (isHelp(args[0]) || (args.length === textAt + 1 && isHelp(args[textAt]))) {
+    process.stdout.write(`usage: ${usage}\n`);
+    process.exit(0);
+  }
+}

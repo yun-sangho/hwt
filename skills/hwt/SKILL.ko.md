@@ -27,7 +27,7 @@ PR 을 물으면("#340 머지됐어?") 기억이 아니라 `hwt line show <pr>` 
 hwt status [--prs]                     # 복구: 내 태스크·머지·워크트리·메모. ledger_drift 가 맨 앞이고 먼저 처리한다
 hwt task add "<제목>" --touches a,b    # 사용자가 시킨 것 전부. 다음: hwt task decide <id> now|later|after:<branch> --why "…"
 hwt new <branch> --title "<제목>" --task "<지시>" --task-id <id>   # 사용자가 먼저 볼 일: --hold "<이유>" (hwt hold --release 까지 남는다)
-hwt send <worktree> "…"                # 내 작업 세션에게
+hwt send <worktree> "…"                # 내 작업 세션에게(worktree·브랜치·터미널 id. hwt tell 은 메인에게만 가므로 쓰지 않는다)
 hwt peek <worktree>                    # 그 세션의 대화(트랜스크립트가 없으면 화면)
 hwt note [--branch B --ask-merge] [--keep] "…"   # 사용자의 결정을 받는 즉시
 hwt inbox / hwt ack <id>               # 판단할 것. "(알림: 할 일 없음 …)" 은 ack 하지 않는다
@@ -45,7 +45,7 @@ hwt note ls --grep <단어>              # "아직 안 했다"고 말하기 전�
 ## 작업 세션
 
 ```sh
-hwt tell "[결정] …"                    # 메인에게(hc send 금지): 판단할 것만, 그리고 브랜치 밖에서 한 일이나 사용자가 여기서 정한 것은 한 번(메인이 메모로 남긴다)
+hwt tell "[결정] …"                    # 메인에게(hc send 금지. 대상 인자가 없다: 터미널 id·worktree 로 시작하는 본문과 메인에서의 tell 은 거절된다): 판단할 것만, 그리고 브랜치 밖에서 한 일이나 사용자가 여기서 정한 것은 한 번(메인이 메모로 남긴다)
 hwt line add --pr <n> ["요약"]         # PR 을 열자마자. 그다음 턴을 끝낸다
 ```
 
