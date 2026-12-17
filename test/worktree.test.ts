@@ -203,6 +203,38 @@ describe("new / rm", () => {
     expect(bad.err).toContain(`hwt peek ${o.terminal}`);
   });
 
+  test("send, title --help show the usage; send never sends --help as a message", () => {
+    const o = json(hwt(["new", "feat/h"]));
+    for (const args of [["send", "--help"], ["send", "-h"], ["send", "feat/h", "--help"], ["title", "feat/h", "-h"]]) {
+      const r = hwt(args);
+      expect(r.code, args.join(" ")).toBe(0);
+      expect(r.out).toContain("usage: hwt");
+    }
+    expect(fake().sent).toEqual([]);
+    expect(json(hwt(["send", o.terminal, "by terminal"]))).toMatchObject({ worktree: "feat-h", terminal: o.terminal, sent: true });
+    expect(hwt(["send", "t999", "nobody"]).code).toBe(1);
+    expect(fake().sent).toEqual([{ to: o.terminal, text: "by terminal" }]);
+  });
+
+  test("send finds a worktree of another repo hwt knows; one in several repos is refused with the candidates", () => {
+    const other = (name: string) => {
+      const r = join(dir, name);
+      sh(["git", "init", "-q", "-b", "main", r], dir);
+      sh(["git", "commit", "-q", "--allow-empty", "-m", "init"], r);
+      return json(hwt(["new", "feat/x"], { cwd: r }));
+    };
+    const a = other("web");
+    expect(hwt(["send", "feat-nope", "hi"]).code).toBe(1);
+    expect(json(hwt(["send", "feat-x", "hi"]))).toMatchObject({ worktree: "feat-x", terminal: a.terminal, repo: join(dir, "web"), sent: true });
+    expect(json(hwt(["send", a.terminal, "by id"]))).toMatchObject({ terminal: a.terminal, repo: join(dir, "web") });
+    const b = other("app");
+    const r = hwt(["send", "feat/x", "which"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(a.path);
+    expect(r.err).toContain(b.path);
+    expect(fake().sent).toEqual([{ to: a.terminal, text: "hi" }, { to: a.terminal, text: "by id" }]);
+  });
+
   const exitAgents = () => {
     const st = fake();
     for (const t of st.terminals) t.state = "exited";

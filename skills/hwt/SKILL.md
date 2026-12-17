@@ -27,7 +27,7 @@ Asked about a PR ("is #340 merged?"), answer with `hwt line show <pr>`'s `state`
 hwt status [--prs]                     # restore: your tasks, merges, worktrees, notes; ledger_drift first, handle it
 hwt task add "<title>" --touches a,b   # all the person asks for; then: hwt task decide <id> now|later|after:<branch> --why "…"
 hwt new <branch> --title "<title>" --task "<instructions>" --task-id <id>   # work the person reviews first: --hold "<why>" (kept until hwt hold --release)
-hwt send <worktree> "…"                # to one of your working sessions
+hwt send <worktree> "…"                # to one of your working sessions (worktree, branch or its terminal id; never hwt tell, which only goes up to a main)
 hwt peek <worktree>                    # its conversation (the screen when there is no transcript)
 hwt note [--branch B --ask-merge] [--keep] "…"   # the person's decision, the moment you get it
 hwt inbox / hwt ack <id>               # what needs your decision; an "(FYI, nothing to do …)" entry needs no ack
@@ -45,7 +45,7 @@ hwt note ls --grep <word>              # before saying it hasn't been done
 ## Working session
 
 ```sh
-hwt tell "[decision] …"                # to your main (never hc send): only what it decides, and once, what you did outside the branch or what the person settled here (the main notes it)
+hwt tell "[decision] …"                # to your main (never hc send; no target: it refuses text starting with a terminal id or worktree, and a main): only what it decides, and once, what you did outside the branch or what the person settled here (the main notes it)
 hwt line add --pr <n> ["summary"]      # right after opening the PR, then end the turn
 ```
 

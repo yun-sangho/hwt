@@ -56,6 +56,47 @@ describe("main-session workflow", () => {
     expect(hwt(["inbox", "--all"], as("t1")).out.trim().split("\n")).toHaveLength(1);
   });
 
+  test("tell from a main checkout is refused: no inbox entry, nothing sent to another main", () => {
+    config({ mainSession: true });
+    terminal("t1", repo);
+    hwt(["claim"], as("t1"));
+    terminal("t6k", repo, 2);
+    hwt(["claim"], as("t6k"));
+    hwt(["new", "feat/m", "--no-space"], as("t1"));
+    const inbox = join(repo, ".git", "hwt", "inbox.jsonl");
+    for (const opts of [as("t1"), {}]) {
+      const r = hwt(["tell", "t141", "fix the login page"], opts);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("hwt send <worktree> <text>");
+    }
+    expect(fake().sent).toEqual([]);
+    expect(existsSync(inbox) ? readFileSync(inbox, "utf8") : "").toBe("");
+  });
+
+  test("tell --help shows the usage; a working session's tell that starts with a target is refused", () => {
+    config({ mainSession: true });
+    terminal("t1", repo);
+    hwt(["claim"], as("t1"));
+    const wt = json(hwt(["new", "feat/a", "--no-space"], as("t1"))).path;
+    hwt(["new", "feat/b", "--no-space"], as("t1"));
+    for (const h of [["--help"], ["-h"]]) {
+      const r = hwt(["tell", ...h], { cwd: wt });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("usage: hwt tell <text>");
+    }
+    for (const text of [["t141", "do x"], ["t13y: do x"], ["feat-b", "do x"], ["feat/b", "do x"]]) {
+      const r = hwt(["tell", ...text], { cwd: wt });
+      expect(r.code, text.join(" ")).toBe(1);
+      expect(r.err).toContain("hwt send <worktree> <text>");
+    }
+    expect(fake().sent).toEqual([]);
+    // Narrow: a tag first, its own worktree, or a word that only starts with t.
+    for (const text of ["[decision] t141 can go", "feat-a is done", "token refresh: done", "t-shirt sizes"]) {
+      expect(hwt(["tell", text], { cwd: wt }).code, text).toBe(0);
+    }
+    expect(fake().sent).toHaveLength(4);
+  });
+
   test("several mains: each keeps its label, gets only its own worktrees' mail, tasks and merges", () => {
     config({ mainSession: true });
     terminal("t1", repo, 1);

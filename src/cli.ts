@@ -20,7 +20,8 @@ Worktrees
                    session in it only goes with --kill-agents, once the person said to close it
   hwt hold <worktree|branch> REASON | hold --release <worktree|branch>
   hwt ls
-  hwt send <worktree|branch> TEXT        hwt title <worktree|branch> TEXT
+  hwt send <worktree|branch|terminal> TEXT   (main → a working session; also another repo hwt knows)
+  hwt title <worktree|branch> TEXT
   hwt peek <worktree|terminal> [--turns N|--since 2h] [--chars N] [--json]
                    another session's conversation from its transcript: messages to it and its answers;
                    with no transcript, its screen without the input box (an unsent draft). Use it, not hc read
@@ -28,7 +29,7 @@ Worktrees
 Main-session workflow ("mainSession": true in .hwt.json; several mains, each owning its worktrees)
   hwt claim | adopt <worktree>... | main | status [--prs] [--full] | sync | wait [--timeout S]
   hwt mains [ls] | mains prune [--release] [--dry-run]
-  hwt tell TEXT | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--from W] TEXT|ls [--grep W]|--drop N
+  hwt tell TEXT (working session → its main; refused in a main) | inbox [--all] [--log] | ack <id>...|--all | note [--branch B [--ask-merge]] [--keep] [--from W] TEXT|ls [--grep W]|--drop N
                    what a working session did outside its branch (console, prod DB, store, secrets, accounts) or
                    settled with the person on its screen; wakes no one, outlives the worktree
   hwt task add TITLE [--touches p1,p2] [--detail T] | ls [--all] [--every-main] | decide <id> now|later|after:<branch> --why T | done|drop <id>

@@ -1,11 +1,12 @@
 // hwt new / rm / ls / send / title
 import { existsSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "../args.ts";
+import { helpForText, parse } from "../args.ts";
 import { adapterFor } from "../agents.ts";
 import { activeLimit, checkoutConfig, defaultAgent, langFor, mainConfig, worktreesRoot, type RepoConfig } from "../config.ts";
 import { currentBranch, git, gitOut, isDirty, newBranchStart, realpath, samePath, toplevel, worktreeList } from "../git.ts";
-import { childKey, findChild, projectRoot } from "../project.ts";
+import { childKey, findChild, isGit, projectRoot } from "../project.ts";
+import { knownRepos } from "../repos.ts";
 import * as herdr from "../herdr.ts";
 import { type Ledger, readLedger, updateLedger, type WorktreeRecord } from "../ledger.ts";
 import { messages, selfCommand } from "../messages.ts";
@@ -499,27 +500,77 @@ export function cmdLs(): void {
   process.stdout.write((gitOut(["worktree", "list"], main) ?? "") + "\n");
 }
 
-/** hwt send <worktree|branch|path|name> TEXT: main → the live agent of that child, whatever its id is now. */
-export function cmdSend(args: string[]): void {
-  const [target, ...rest] = args;
-  if (!target || !rest.length) die("usage: hwt send <worktree|branch|path|name> <text>");
-  const main = projectRoot();
-  const l = readLedger(main);
+const SEND_USAGE = "hwt send <worktree|branch|path|name|terminal> <text>";
+
+interface SendTarget {
+  dir: string;
+  record: WorktreeRecord | undefined;
+  /** The repo it is in, when not this one. */
+  repo?: string;
+  /** The terminal it named, when the target was one. */
+  terminal?: string;
+}
+
+/** The active worktree of a ledger whose folder holds terminal <t>. */
+const holding = (l: Ledger, t: herdr.Terminal) => Object.values(l.worktrees).find((w) => w.state === "active" && herdr.inDir(t, w.path));
+
+/**
+ * Where hwt send goes: a worktree of this repo, as findChild finds it (or a path); else the live agent terminal of
+ * an active worktree, named by its id (t141); else an active worktree of another repo hwt knows (the daemon's
+ * list) by branch or name, when only one has it.
+ */
+function sendTarget(main: string, l: Ledger, target: string): SendTarget {
   const hit = findChild(l, target);
   const dir = hit?.[1].path ?? (existsSync(target) && target.includes("/") ? realpath(target) : worktreePath(main, target));
-  if (!existsSync(dir)) die(`no worktree for ${target}`);
-  const to = agentIn(dir);
+  if (existsSync(dir)) {
+    const record = hit?.[1] ?? l.worktrees[currentBranch(dir)] ?? Object.values(l.worktrees).find((w) => w.state === "active" && samePath(w.path, dir));
+    return { dir, record };
+  }
+  const others: [string, Ledger][] = [];
+  for (const r of knownRepos()) {
+    if (samePath(r, main) || !existsSync(r) || !isGit(r)) continue;
+    try {
+      others.push([r, readLedger(r)]);
+    } catch {}
+  }
+  const t = herdr.terminals().find((x) => x.address === target && herdr.isLive(x) && herdr.isAgent(x));
+  if (t) {
+    for (const [r, led] of [[main, l] as [string, Ledger], ...others]) {
+      const w = holding(led, t);
+      if (w) return { dir: w.path, record: w, terminal: t.address, ...(r === main ? {} : { repo: r }) };
+    }
+  }
+  const hits = others.flatMap(([r, led]) => {
+    const h = findChild(led, target);
+    return h && h[1].state === "active" ? [{ dir: h[1].path, record: h[1], repo: r }] : [];
+  });
+  if (hits.length === 1) return hits[0]!;
+  if (hits.length > 1) die(`${target} is a worktree in more than one repo; give its path:\n${hits.map((h) => `  ${h.dir}`).join("\n")}`);
+  die(`no worktree for ${target}`);
+}
+
+/**
+ * hwt send <worktree|branch|path|name|terminal> TEXT: main → the live agent of that child, whatever its id is now.
+ * A worktree of another repo hwt knows is found too (a main that works across repos).
+ */
+export function cmdSend(args: string[]): void {
+  helpForText(args, 1, SEND_USAGE);
+  const [target, ...rest] = args;
+  if (!target || !rest.length) die(`usage: ${SEND_USAGE}`);
+  const main = projectRoot();
+  const { dir, record, repo, terminal } = sendTarget(main, readLedger(main), target);
+  const to = terminal ?? agentIn(dir);
   const label = basename(dir);
-  const title = (hit?.[1] ?? l.worktrees[currentBranch(dir)] ?? Object.values(l.worktrees).find((w) => w.state === "active" && samePath(w.path, dir)))?.title ?? "";
   if (!to) die(`no live agent in ${label} (reopen it: hwt new <branch> --resume-from <session>)`);
   if (!herdr.send(to, rest.join(" "))) {
     die(`hc send ${to} failed (tried 3 times). It may still have arrived: check with hwt peek ${to} before sending it again`);
   }
-  printJson({ worktree: label, title, terminal: to, sent: true });
+  printJson({ worktree: label, title: record?.title ?? "", terminal: to, ...(repo ? { repo } : {}), sent: true });
 }
 
 /** hwt title <worktree|branch|name> TEXT: rename the work (ledger, and the Herdr space of that child). */
 export function cmdTitle(args: string[]): void {
+  helpForText(args, 1, "hwt title <worktree|branch|name> <text>");
   const [target, ...rest] = args;
   if (!target || !rest.length) die("usage: hwt title <worktree|branch|name> <text>");
   const main = projectRoot();

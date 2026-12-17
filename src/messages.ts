@@ -69,6 +69,10 @@ export interface Messages {
   workerInstructions(self: string): string;
   taskProposal(id: string, title: string, touches: string): string;
   mainOnly(main: string, cmd: string, sessions: string): string;
+  /** hwt tell from a main session: tell only reaches a main, never a working session. */
+  tellFromMain(): string;
+  /** hwt tell whose text starts with a terminal or worktree, as if it named where to go. */
+  tellNamesTarget(word: string): string;
   sessionStartMain(repo: string, claimed: boolean): string;
   sessionStartWorker(repo: string, wt: string, branch: string, self: string): string;
 }
@@ -142,6 +146,12 @@ const en: Messages = {
     `hwt ${cmd} runs only from a main session: in ${main} (this repo's .hwt.json has mainSession).\n` +
     `A working session reports with: hwt tell "[worktree request|task proposal|merge request|decision] ..." ` +
     `(merge: hwt line add --pr <n> right after opening the PR, then end your turn; the line messages you if needed)${now ? `  (main session now: ${now})` : ""}`,
+  tellFromMain: () =>
+    `hwt tell is a working session's message to its main; this is a main session, so nothing was sent. ` +
+    `To a working session: hwt send <worktree> <text>`,
+  tellNamesTarget: (word) =>
+    `hwt tell takes no target: it always goes to this worktree's main, and "${word}" reads like one, so nothing was sent. ` +
+    `Naming where a message goes is the main's hwt send <worktree> <text>. To your main, start with what you want: hwt tell "[decision] …"`,
   sessionStartMain: (repo, claimed) =>
     `[hwt] This session is a main session of ${repo}${claimed ? " (claimed: the worktrees it makes report here with hwt tell)" : ""}; other mains may have their own. ` +
     `Follow the hwt skill: hand work to working sessions (hwt new), note the person's decisions (hwt note), merge through hwt line, see other sessions with hwt peek (not hc read). ` +
@@ -221,6 +231,12 @@ const ko: Messages = {
     `hwt ${cmd} 는 메인 세션에서만 돈다: ${main}(.hwt.json 의 mainSession).\n` +
     `작업 세션은 hwt tell "[워크트리 요청|작업 제안|머지 요청|결정 공유] ..." 로 보고한다 ` +
     `(머지: PR 을 열자마자 hwt line add --pr <n> 하고 턴을 끝낸다. 할 일이 생기면 라인이 메시지를 보낸다)${now ? `  (지금 메인 세션: ${now})` : ""}`,
+  tellFromMain: () =>
+    `hwt tell 은 작업 세션이 자기 메인에게 보내는 메시지다. 여기는 메인 세션이라 아무것도 보내지 않았다. ` +
+    `작업 세션에는 hwt send <worktree> <text>`,
+  tellNamesTarget: (word) =>
+    `hwt tell 에는 대상이 없다(늘 이 워크트리의 메인에게 간다). "${word}" 가 대상처럼 보여 아무것도 보내지 않았다. ` +
+    `대상을 지정하는 건 메인의 hwt send <worktree> <text> 다. 메인에게는 원하는 것부터 쓴다: hwt tell "[결정 공유] …"`,
   sessionStartMain: (repo, claimed) =>
     `[hwt] 이 세션은 ${repo} 의 메인 세션 중 하나다${claimed ? " (hwt claim 완료, 이 세션이 만든 워크트리의 hwt tell 이 여기로 온다)" : ""}. 다른 메인도 자기 작업 세션을 둘 수 있다. ` +
     `hwt 스킬을 따른다: 구현은 작업 세션에 맡기고(hwt new), 사용자 결정은 hwt note, 머지는 hwt line, 다른 세션은 hwt peek 으로 본다(hc read 금지). ` +
