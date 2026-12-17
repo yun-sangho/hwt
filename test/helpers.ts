@@ -71,6 +71,7 @@ export function sandbox(): void {
       HWT_ROOT: join(dir, "wts"),
       HWT_FAKE_STATE: join(dir, "fake.json"),
       XDG_CONFIG_HOME: join(dir, "cfg"),
+      XDG_STATE_HOME: join(dir, ".local", "state"),
       HERDR_APP_HOME: join(dir, "herdr"),
       HWT_SELF: "hwt",
       GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",

@@ -12,14 +12,14 @@
 //             it again from the start.
 //   one only  ~/.local/state/hwt/mq-daemon.json names the live daemon; a second one exits.
 //   service   `hwt line daemon install` keeps it running with launchd (macOS); anywhere, it runs in a terminal.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { isGit } from "./project.ts";
 import { readLedger, stateDir, type Ledger } from "./ledger.ts";
 import { syncGitHub } from "./drift.ts";
 import { IN_FLIGHT, leaseLive, runQueue, type RunReport } from "./mq.ts";
-import { die, pidAlive, run, shellWords, stamp } from "./util.ts";
+import { die, pidAlive, run, shellWords, stamp, type RunResult } from "./util.ts";
 import { selfCommand } from "./messages.ts";
 import { forgetRepos, knownRepos, readJson, stateHome, writeJson } from "./repos.ts";
 
@@ -260,26 +260,131 @@ ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
 }
 
 const domain = () => `gui/${userInfo().uid}`;
+const target = () => `${domain()}/${LABEL}`;
 
-export function installService(interval: number): { plist: string; log: string; loaded: boolean } {
+/** The launchctl and plutil calls of install and uninstall, and the waits between them (the unit tests fake both). */
+export interface Launchd {
+  run(cmd: string[], stdin?: string): RunResult;
+  sleep(ms: number): void;
+}
+
+export const launchd: Launchd = {
+  run: (cmd, stdin) => run(cmd, { stdin }),
+  sleep: (ms) => Bun.sleepSync(ms),
+};
+
+const POLL_MS = 250;
+/** launchd waits ExitTimeOut (20 s by default) before it kills a service that ignores SIGTERM; then some slack. */
+export const GONE_LIMIT_MS = 30_000;
+/** How long a just-loaded service may take to show a pid. */
+export const START_LIMIT_MS = 10_000;
+/** bootstrap tries, a second apart, while launchd answers 5 (I/O error) or 37 (in progress) for a label it is still tearing down. */
+export const BOOTSTRAP_TRIES = 5;
+const TRANSIENT = new Set([5, 37]);
+
+interface Printed {
+  state: string | null;
+  pid: number | null;
+}
+
+/** The service as `launchctl print` shows it, or null when launchd doesn't have it. */
+function printService(io: Launchd): Printed | null {
+  const r = io.run(["launchctl", "print", target()]);
+  if (!r.ok) return null;
+  const n = r.out.match(/^\tpid = (\d+)$/m)?.[1];
+  return { state: r.out.match(/^\tstate = (.+)$/m)?.[1] ?? null, pid: n ? Number(n) : null };
+}
+
+/** Polls until done() returns non-null, or limitMs passes (null). */
+function poll<T>(io: Launchd, limitMs: number, done: () => T | null): T | null {
+  for (let waited = 0; ; waited += POLL_MS) {
+    const v = done();
+    if (v !== null || waited >= limitMs) return v;
+    io.sleep(POLL_MS);
+  }
+}
+
+/** bootout returns while launchd still stops the old process; a bootstrap then fails (5). Waits until it is gone. */
+function bootout(io: Launchd): void {
+  if (!printService(io)) return;
+  io.run(["launchctl", "bootout", target()]);
+  const gone = poll(io, GONE_LIMIT_MS, () => (printService(io) ? null : true));
+  if (!gone) die(`launchctl bootout: ${target()} still loaded after ${GONE_LIMIT_MS / 1000}s (waiting for its process to exit; see launchctl print ${target()})`);
+}
+
+function bootstrap(io: Launchd, f: string): void {
+  for (let i = 1; ; i++) {
+    const r = io.run(["launchctl", "bootstrap", domain(), f]);
+    if (r.ok) return;
+    const msg = (r.err || r.out).trim();
+    const code = Number(msg.match(/failed: (\d+):/)?.[1] ?? r.code);
+    if (!TRANSIENT.has(code) || i >= BOOTSTRAP_TRIES) die(`launchctl bootstrap failed${i > 1 ? ` (${i} tries)` : ""}: ${msg}`);
+    io.sleep(1000);
+  }
+}
+
+export interface ServiceLoad {
+  plist: string;
+  /** restarted: same plist, already loaded, so kickstart -k (a new binary at the same path); loaded: bootout and bootstrap. */
+  action: "restarted" | "loaded";
+  loaded: boolean;
+  state: string | null;
+  pid: number | null;
+}
+
+/**
+ * Puts plist text at f and has launchd run it. A plist launchd already runs unchanged is restarted with kickstart -k;
+ * otherwise the old service is booted out (waiting until launchd lets it go) and the new one bootstrapped (again on a
+ * transient error). The plist is checked with plutil first, so a bad one never takes the running daemon down. Ends
+ * with what launchctl print shows; dies when the service isn't there.
+ */
+export function loadService(io: Launchd, f: string, text: string): ServiceLoad {
+  const lint = io.run(["plutil", "-lint", "-"], text);
+  if (!lint.ok) die(`the daemon's plist is not valid: ${(lint.err || lint.out).trim()}`);
+  const before = printService(io);
+  const same = existsSync(f) && readFileSync(f, "utf8") === text;
+  let action: ServiceLoad["action"];
+  if (same && before) {
+    const r = io.run(["launchctl", "kickstart", "-k", target()]);
+    if (!r.ok) die(`launchctl kickstart failed: ${(r.err || r.out).trim()}`);
+    action = "restarted";
+  } else {
+    bootout(io);
+    writeFileSync(f, text);
+    bootstrap(io, f);
+    action = "loaded";
+  }
+  // RunAtLoad starts it: a pid that differs from the old one, past xpcproxy (launchd shows the pid before the exec).
+  const now = poll(io, START_LIMIT_MS, () => {
+    const p = printService(io);
+    return p?.pid && p.pid !== before?.pid && p.state === "running" ? p : null;
+  }) ?? printService(io);
+  if (!now) die(`launchctl ${action === "restarted" ? "kickstart" : "bootstrap"} went through, but launchd doesn't have ${target()}`);
+  return { plist: f, action, loaded: true, state: now.state, pid: now.pid };
+}
+
+export function installService(interval: number, io: Launchd = launchd): ServiceLoad & { running: boolean; log: string } {
   if (process.platform !== "darwin") die("hwt line daemon install uses launchd (macOS). Elsewhere run `hwt line daemon` in a terminal or a systemd user service");
   const f = plistPath();
   mkdirSync(dirname(f), { recursive: true });
   mkdirSync(dirname(daemonLog()), { recursive: true });
-  run(["launchctl", "bootout", `${domain()}/${LABEL}`]);
-  writeFileSync(f, plist(interval));
-  const r = run(["launchctl", "bootstrap", domain(), f]);
-  if (!r.ok) die(`launchctl bootstrap failed: ${(r.err || r.out).trim()}`);
-  return { plist: f, log: daemonLog(), loaded: true };
+  const r = loadService(io, f, plist(interval));
+  // The process is up; `hwt line daemon status` reads the file it writes as it starts.
+  const running = !!r.pid && poll(io, START_LIMIT_MS, () => (liveDaemon()?.pid === r.pid ? true : null)) === true;
+  return { ...r, running, log: daemonLog() };
 }
 
-export function uninstallService(): { plist: string; removed: boolean } {
-  if (process.platform !== "darwin") die("hwt line daemon uninstall uses launchd (macOS)");
-  const f = plistPath();
-  run(["launchctl", "bootout", `${domain()}/${LABEL}`]);
+/** Boots the service out, waiting until launchd has let it go, and removes the plist at f. */
+export function unloadService(io: Launchd, f: string): { plist: string; removed: boolean } {
+  bootout(io);
   const had = existsSync(f);
   rmSync(f, { force: true });
   return { plist: f, removed: had };
+}
+
+export function uninstallService(io: Launchd = launchd): { plist: string; removed: boolean } {
+  if (process.platform !== "darwin") die("hwt line daemon uninstall uses launchd (macOS)");
+  return unloadService(io, plistPath());
 }
 
 export function serviceInstalled(): boolean {

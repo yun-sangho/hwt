@@ -147,7 +147,11 @@ describe("merge queue runner", () => {
     expect(r.plist).toBe(join(dir, "Library", "LaunchAgents", "dev.hwt.mq-daemon.plist"));
     expect(plist).toContain("<string>line</string>\n    <string>daemon</string>\n    <string>--interval</string>\n    <string>45</string>");
     expect(plist).toMatch(/<array>\n    <string>\/[^<]+<\/string>/); // an absolute program path
+    expect(r).toMatchObject({ action: "loaded", loaded: true, state: "running", pid: 4242, running: true });
     expect(readFileSync(join(dir, "launchctl.calls"), "utf8")).toContain("bootstrap gui/");
+    // The same plist again, loaded: a restart, not bootout and bootstrap.
+    expect(json(hwt(["line", "daemon", "install", "--interval", "45"], { cwd: dir }))).toMatchObject({ action: "restarted", loaded: true, pid: 4243, running: true });
+    expect(readFileSync(join(dir, "launchctl.calls"), "utf8")).toContain("kickstart -k gui/");
     expect(json(hwt(["line", "daemon", "status"], { cwd: dir })).service).toBe(true);
     expect(json(hwt(["line", "daemon", "uninstall"], { cwd: dir }))).toMatchObject({ removed: true });
     expect(existsSync(r.plist)).toBe(false);
